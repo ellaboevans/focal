@@ -122,6 +122,11 @@ for bundle in "$destination" "$destination/Contents/Helpers/Focal Settings.app";
   [ -x "$lsregister" ] && "$lsregister" -f "$bundle" 2>/dev/null || true
   touch "$bundle"
 done
+# Forget the build copy: two apps with one bundle ID can leave the app
+# launcher showing a stale icon.
+for bundle in "$source_app" "$source_app/Contents/Helpers/Focal Settings.app"; do
+  [ -x "$lsregister" ] && "$lsregister" -u "$bundle" 2>/dev/null || true
+done
 printf 'Installed %s\n' "$destination"
 if $was_running; then
   open "$destination"

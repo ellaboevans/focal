@@ -9,6 +9,10 @@ case "$mode" in
   *) printf "Unknown build mode: %s\n" "$mode" >&2; exit 1 ;;
 esac
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+# A new build number every build: macOS caches app icons (the Dock, the
+# app launcher) by bundle ID and build, so with a fixed one a new icon
+# never shows. Commits, then seconds since 1970: always increasing.
+build="$(git rev-list --count HEAD 2>/dev/null || echo 0).$(date +%s)"
 app="build/Focal.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -32,7 +36,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 $icon_key
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>$build</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSBackgroundOnly</key><true/>
 <key>NSHighResolutionCapable</key><true/>
@@ -56,7 +60,7 @@ cat > "$helper/Contents/Info.plist" <<PLIST
 $icon_key
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>$build</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
