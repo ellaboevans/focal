@@ -47,3 +47,6 @@ Run `spikes/s1-material-overlay/target/debug/s1-material-overlay 30` and, while 
 2. Switch Spaces (Ctrl-←/→). The blur should still be there.
 3. Make an app full-screen. The blur should cover it.
 4. Open Mission Control and press Cmd-Tab. The overlay should not appear as a window.
+
+## Addendum from S2 (2026-12-05)
+The empty menu bar in S1's screenshot was not "the menu bar staying above the overlay". S1 used the Accessory activation policy, and S2 showed that such a process **becomes the frontmost app at launch and takes focus**, so the menu bar showed our menu-less app. The menu bar does stay above the overlay (S2 screenshots show the user's app's menus sharp), and overlays render fine under the Prohibited policy. See S2's RESULT and ADR-033.

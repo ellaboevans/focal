@@ -5,7 +5,7 @@ Phase 0 prototypes from docs/09-roadmap.md. Each spike answers one question, liv
 | # | Spike | Status |
 |---|---|---|
 | S1 | macOS material overlay | Passed (automated); manual checks pending, see [RESULT](s1-material-overlay/RESULT.md) |
-| S2 | macOS cut-out mask | Not started |
+| S2 | macOS cut-out mask | Passed at 60 Hz (about 1 frame lag, 1.8% CPU dragging, 1.0% idle); found focus stealing, see ADR-033; manual drag check pending, see [RESULT](s2-cutout-mask/RESULT.md) |
 | S3 | macOS blur radius and saturation | Not started |
 | S4 | macOS order-relative alternative | Not started |
 | S5 | Windows z-order insertion | Not started |

@@ -37,10 +37,11 @@ All ADRs are **Proposed** until the Phase 0 spikes (see `../09-roadmap.md`) conf
 | 030 | Feature flags for experimental and fragile features | Process | — |
 | 031 | Local-only logging and diagnostics | Operations | — |
 | 032 | Respect accessibility and appearance settings | Accessibility | S9 |
+| 033 | The overlay process never activates (Prohibited activation policy) | macOS | S2 (done), S9 |
 
 ## Decision map (how the ADRs relate)
 - **Foundation**: 001 → 002 → 019.
-- **macOS rendering path**: 003 + 004 + 005 + 028.
+- **macOS rendering path**: 003 + 004 + 005 + 028 + 033.
 - **Windows rendering path**: 006 + 007 + 008.
 - **Shared behaviour**: 012, 013, 014, 015, 022, 023 feed the render planner described in `../08-architecture.md`.
 - **Inputs**: 010, 011, 016, 018 feed the command bus.
