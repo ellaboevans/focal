@@ -1,6 +1,6 @@
-# ADR-003: macOS overlay placement by a cut-out mask above normal windows
+# ADR-003: macOS overlay placement: order below the focused window by default, cut-out mask as fallback
 
-- **Status**: Proposed (confirm in spikes S2 and S4)
+- **Status**: Accepted (S2, S4): hybrid, order-below by default, cut-out mask as fallback
 - **Date**: 2026-12-05
 
 ## Context
@@ -28,3 +28,10 @@ Spike S4 found that option 2, ordering the overlay directly below another proces
 - **Cut-out mask** for App Groups whose windows aren't adjacent in z-order, and as an automatic fallback if an asynchronous order check fails.
 
 See `spikes/s4-order-relative/RESULT.md`. The final decision is taken when Phase 0 ends.
+
+## Phase 0 outcome (2026-12-05)
+Final decision, replacing the original "Decision" above:
+- **Default: order below.** Each display's overlay sits at the normal window level and is ordered directly below the focused window (Global mode), or below that display's front window (Per-screen mode), with `orderWindow:relativeTo:`. It applies in 8–16 ms. There is no drag tracking, and the window keeps its exact shape. Re-order on activation, window-order changes and Space changes, with a 4 Hz safety check (S4). Verified again in S9, including with a separate Settings process in front.
+- **Fallback and add-on: cut-out mask** (S2: about 1 frame of lag, 1.8% CPU while dragging), for App Groups whose windows aren't adjacent in z-order, and automatically if the asynchronous order check fails.
+- Never block the main thread after ordering: AppKit sends the order to the window server from the run loop (S4).
+- Open: whether normal-level overlays show in Mission Control/Exposé (S4 manual check).

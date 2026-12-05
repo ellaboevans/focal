@@ -1,6 +1,6 @@
 # ADR-005: macOS focus tracking through workspace notifications and the window list; Accessibility only as opt-in "precision mode"
 
-- **Status**: Proposed
+- **Status**: Accepted (S2, S4) with amendments
 - **Date**: 2026-12-05
 
 ## Context
@@ -24,3 +24,9 @@ Option 3.
 
 ## Revisit when
 - Profiling shows polling over 1% CPU on average, or users of the build (you) keep seeing drag lag.
+
+## Phase 0 outcome (2026-12-05)
+- The window-list read works with no permission. Under the Prohibited policy (ADR-033) the frontmost app is never us.
+- It is **not cheap enough for the main thread**: p50 1–2 ms, p95 up to 13 ms (S2). Run it on a background queue and hand the results to the main thread.
+- With order-below as the default placement (ADR-003), **drag-time polling is only needed in mask mode**. Order-below needs activation events plus a 4 Hz safety check.
+- Expect one tick of lag right after a focus change. S4 saw 2 of 32 checks land before the re-order.

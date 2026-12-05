@@ -1,6 +1,6 @@
 # ADR-023: Animations through the compositor (Core Animation / DirectComposition), respecting Reduce Motion
 
-- **Status**: Proposed
+- **Status**: Accepted (design decision; no spike needed, revisit as stated below)
 - **Date**: 2026-12-05
 
 ## Context

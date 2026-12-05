@@ -1,6 +1,6 @@
 # ADR-012: Two focus modes. Ambient is a feathered falloff from the clear region; Deep is a uniform full overlay
 
-- **Status**: Proposed
+- **Status**: Accepted (design decision; no spike needed, revisit as stated below)
 - **Date**: 2026-12-05
 
 ## Context

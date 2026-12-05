@@ -1,6 +1,6 @@
 # ADR-032: Respect system accessibility and appearance settings
 
-- **Status**: Proposed
+- **Status**: Proposed (waiting on the Reduce Transparency checks from S1/S3)
 - **Date**: 2026-12-05
 
 ## Context

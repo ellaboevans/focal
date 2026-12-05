@@ -12,4 +12,4 @@ Phase 0 prototypes from docs/09-roadmap.md. Each spike answers one question, liv
 | S6 | Windows Acrylic backdrop | Not started |
 | S7 | Windows Tier B capture | Not started |
 | S8 | Shake detector | Passed on one trackpad session: effectively 11/12 shakes, 0 false triggers, ~0.5 s latency at sensitivity 5; soak test and mouse recording pending; see [RESULT](s8-shake-detector/RESULT.md) |
-| S9 | Rust UI/shell feasibility | Passed (24/24 automated): status item and menu work under Prohibited without taking focus; Settings as a separate Slint process chosen over a policy switch (0.33–0.38 s to open, focus returns in ≤12 ms, 23–33 MB while open); real-click check pending; see [RESULT](s9-menubar-shell/RESULT.md) |
+| S9 | Rust UI/shell feasibility | Passed (24/24 automated): status item and menu work under Prohibited without taking focus; Settings as a separate Slint process chosen over a policy switch (0.33–0.38 s to open, focus returns in ≤12 ms, 23–33 MB while open); real clicks confirmed; see [RESULT](s9-menubar-shell/RESULT.md) |

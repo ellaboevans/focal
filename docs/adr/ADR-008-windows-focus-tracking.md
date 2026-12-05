@@ -1,6 +1,6 @@
 # ADR-008: Windows focus tracking with out-of-context WinEvent hooks
 
-- **Status**: Proposed
+- **Status**: Proposed (waiting on S5)
 - **Date**: 2026-12-05
 
 ## Context

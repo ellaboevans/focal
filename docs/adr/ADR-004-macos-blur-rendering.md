@@ -1,6 +1,6 @@
 # ADR-004: macOS blur through the system behind-window material; custom radius and saturation as a flagged advanced module
 
-- **Status**: Proposed (confirm in spikes S1 and S3)
+- **Status**: Accepted (S1, S3) with amendments
 - **Date**: 2026-12-05
 
 ## Context
@@ -25,3 +25,14 @@ Monocle states that macOS draws the blur and that no Screen Recording permission
 
 ## Revisit when
 - A macOS release breaks the module, or Apple exposes blur radius or vibrancy filter controls publicly.
+
+## Phase 0 outcome (2026-12-05)
+- Baseline confirmed: the behind-window material blurs other apps with **zero permission prompts** (S1).
+- Advanced module confirmed: radius (0.5–80 pt) and saturation (0 = monochrome) are set through key-value coding on the material's `backdrop` layer filters `gaussianBlur.inputRadius` and `colorSaturate.inputAmount` (S3).
+- **Amendments:**
+  1. macOS **rebuilds the backdrop layer** on appearance and material changes and restores the defaults. Re-apply our values **synchronously** on rebuild (view hook), with a slow watchdog as a safety net. A re-apply costs about 0.2 ms.
+  2. The self-check verifies that the `backdrop` layer and both filters exist; otherwise the module disables itself as decided.
+  3. Neutralise the material's `fill`/`tone` layers (opacity 0) and draw our own tint, so the look is the same for every material and appearance.
+  4. Never set radius 0. Blur-free uses radius 0.5 or hides the backdrop layer.
+- Option 3 (the private window-server radius call) was not tested. It stays a documented fallback only.
+- Untested: Reduce Transparency with the tweaks (ADR-032) and older macOS versions (doc 11 matrix).

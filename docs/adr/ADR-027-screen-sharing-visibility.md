@@ -1,6 +1,6 @@
 # ADR-027: The overlay is visible to screen sharing and recording by default; optional per-session hiding
 
-- **Status**: Proposed
+- **Status**: Accepted (design decision; no spike needed, revisit as stated below)
 - **Date**: 2026-12-05
 
 ## Context

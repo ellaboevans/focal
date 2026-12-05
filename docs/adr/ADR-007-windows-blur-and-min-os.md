@@ -1,6 +1,6 @@
 # ADR-007: Windows blur in two tiers. Tier A uses DWM Acrylic (Windows 11 22H2+ minimum); Tier B is an opt-in capture renderer
 
-- **Status**: Proposed (confirm in spikes S6 and S7)
+- **Status**: Proposed (waiting on S6, S7)
 - **Date**: 2026-12-05
 
 ## Context

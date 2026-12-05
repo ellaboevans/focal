@@ -1,6 +1,6 @@
 # ADR-006: Windows overlay placement by z-order insertion directly below the foreground window
 
-- **Status**: Proposed (confirm in spike S5)
+- **Status**: Proposed (waiting on S5)
 - **Date**: 2026-12-05
 
 ## Context

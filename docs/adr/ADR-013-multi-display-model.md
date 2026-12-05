@@ -1,6 +1,6 @@
 # ADR-013: One overlay per display; Per-screen (default) and Global modes; full rebuild on topology change
 
-- **Status**: Proposed
+- **Status**: Accepted (S1, S4)
 - **Date**: 2026-12-05
 
 ## Context
@@ -20,3 +20,6 @@ Multi-display is Monocle's most bug-prone area: external-monitor fixes in 1.1, G
 
 ## Revisit when
 - Per-screen focus heuristics pick the "wrong" window on secondary displays too often.
+
+## Phase 0 outcome (2026-12-05)
+One borderless overlay per `NSScreen` works with mixed scale factors and offset arrangements (S1). Per-screen mode falls out of order-below naturally: order each display's overlay below that display's front window (S4). Topology rebuild is untested and is Phase 1 work.

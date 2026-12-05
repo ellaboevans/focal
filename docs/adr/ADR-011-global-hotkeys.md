@@ -1,6 +1,6 @@
 # ADR-011: Global hotkeys through OS hotkey registration (no keyboard monitoring)
 
-- **Status**: Proposed
+- **Status**: Accepted (design decision; no spike needed, revisit as stated below)
 - **Date**: 2026-12-05
 
 ## Context

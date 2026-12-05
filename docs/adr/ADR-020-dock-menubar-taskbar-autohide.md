@@ -1,6 +1,6 @@
 # ADR-020: Optional auto-hide of the Dock/menu bar (macOS) and taskbar (Windows) during focus, always restored
 
-- **Status**: Proposed
+- **Status**: Accepted (design decision; no spike needed, revisit as stated below)
 - **Date**: 2026-12-05
 
 ## Context

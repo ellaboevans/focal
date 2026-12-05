@@ -1,43 +1,47 @@
 # Architecture Decision Records: index
 
-All ADRs are **Proposed** until the Phase 0 spikes (see `../09-roadmap.md`) confirm them. ADR-000 describes the format.
+ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see `../09-roadmap.md`) confirm them. ADR-000 describes the format.
 
-| # | Title | Area | Depends on spike |
-|---|---|---|---|
-| 000 | Template and conventions | Process | — |
-| 001 | Native platform shells around a shared core | Architecture | S9 |
-| 002 | Rust for the core and both adapters | Technology | S9 |
-| 003 | macOS overlay placement by cut-out mask (S4 update: hybrid, order-below by default) | macOS rendering | S2, S4 |
-| 004 | macOS blur through system material; advanced radius/saturation module | macOS rendering | S1, S3 |
-| 005 | macOS focus tracking without Accessibility (opt-in precision mode) | macOS observation | S2 |
-| 006 | Windows overlay z-order insertion below foreground | Windows rendering | S5 |
-| 007 | Windows blur tiers (Acrylic / capture) and Windows 11 22H2 minimum | Windows rendering | S6, S7 |
-| 008 | Windows focus tracking with WinEvent hooks | Windows observation | S5 |
-| 009 | Zero-permission core; opt-in capabilities | Security/privacy | — |
-| 010 | Cursor-shake detection algorithm | Input | S8 |
-| 011 | Global hotkeys via OS registration | Input | — |
-| 012 | Focus modes: Ambient (falloff) and Deep | Behaviour | — |
-| 013 | Multi-display model and topology rebuild | Behaviour | — |
-| 014 | Effects pipeline order and 0–100 parameter semantics | Rendering | — |
-| 015 | Rules engine precedence (Ignore > Pin > Group > App-wide) | Behaviour | — |
-| 016 | Command bus, URL scheme, CLI over local IPC | Automation | — |
-| 017 | Settings in a versioned, hot-reloaded TOML file | Data | — |
-| 018 | Menu-bar/tray UX and state icons | UI | — |
-| 019 | Settings window in Slint (fallback egui) | UI technology | S9 (done on macOS) |
-| 020 | Optional Dock/menu-bar/taskbar auto-hide, always restored | Environment | — |
-| 021 | Environment changes: suspend → rebuild → resume | Reliability | — |
-| 022 | Peek mechanisms sharing one state | Behaviour | S8 |
-| 023 | Compositor-driven animations, Reduce Motion aware | Rendering | — |
-| 024 | Performance and power budget with a degradation ladder | Performance | S7 |
-| 025 | Personal distribution and signing | Delivery | S7 |
-| 026 | No network, licensing, telemetry or auto-update | Privacy | — |
-| 027 | Overlay visible to screen sharing by default | Behaviour | — |
-| 028 | macOS Stage Manager, Spaces, full-screen handling | macOS | S1 |
-| 029 | Own name, icon and code: functional equivalence only | Legal/IP | — |
-| 030 | Feature flags for experimental and fragile features | Process | — |
-| 031 | Local-only logging and diagnostics | Operations | — |
-| 032 | Respect accessibility and appearance settings | Accessibility | S9 |
-| 033 | The overlay process never activates (Prohibited activation policy) | macOS | S2 (done), S9 (done: separate Settings process) |
+**Phase 0 status (2026-12-05):** the macOS spikes are complete.
+- **Accepted:** 26 ADRs. 14 were confirmed by spikes, with what changed recorded in a "Phase 0 outcome" section (or, for 019 and 033, an "Update after spike" section). 12 are design decisions that no spike tests.
+- **Proposed:** 7. Five wait on the Windows spikes (006, 007, 008, 024, 025). Two wait on manual macOS checks (028 Spaces/full-screen, 032 Reduce Transparency).
+
+| # | Title | Area | Depends on spike | Status |
+|---|---|---|---|---|
+| 000 | Template and conventions | Process | — | — |
+| 001 | Native platform shells around a shared core | Architecture | S9 | Accepted |
+| 002 | Rust for the core and both adapters | Technology | S9 | Accepted |
+| 003 | macOS overlay placement: order below by default, cut-out mask as fallback | macOS rendering | S2, S4 | Accepted |
+| 004 | macOS blur through system material; advanced radius/saturation module | macOS rendering | S1, S3 | Accepted |
+| 005 | macOS focus tracking without Accessibility (opt-in precision mode) | macOS observation | S2 | Accepted |
+| 006 | Windows overlay z-order insertion below foreground | Windows rendering | S5 | Proposed |
+| 007 | Windows blur tiers (Acrylic / capture) and Windows 11 22H2 minimum | Windows rendering | S6, S7 | Proposed |
+| 008 | Windows focus tracking with WinEvent hooks | Windows observation | S5 | Proposed |
+| 009 | Zero-permission core; opt-in capabilities | Security/privacy | — | Accepted |
+| 010 | Cursor-shake detection algorithm | Input | S8 | Accepted |
+| 011 | Global hotkeys via OS registration | Input | — | Accepted |
+| 012 | Focus modes: Ambient (falloff) and Deep | Behaviour | — | Accepted |
+| 013 | Multi-display model and topology rebuild | Behaviour | — | Accepted |
+| 014 | Effects pipeline order and 0–100 parameter semantics | Rendering | — | Accepted |
+| 015 | Rules engine precedence (Ignore > Pin > Group > App-wide) | Behaviour | — | Accepted |
+| 016 | Command bus, URL scheme, CLI over local IPC | Automation | — | Accepted |
+| 017 | Settings in a versioned, hot-reloaded TOML file | Data | — | Accepted |
+| 018 | Menu-bar/tray UX and state icons | UI | — | Accepted |
+| 019 | Settings window in Slint (fallback egui) | UI technology | S9 (done on macOS) | Accepted |
+| 020 | Optional Dock/menu-bar/taskbar auto-hide, always restored | Environment | — | Accepted |
+| 021 | Environment changes: suspend → rebuild → resume | Reliability | — | Accepted |
+| 022 | Peek mechanisms sharing one state | Behaviour | S8 | Accepted |
+| 023 | Compositor-driven animations, Reduce Motion aware | Rendering | — | Accepted |
+| 024 | Performance and power budget with a degradation ladder | Performance | S7 | Proposed |
+| 025 | Personal distribution and signing | Delivery | S7 | Proposed |
+| 026 | No network, licensing, telemetry or auto-update | Privacy | — | Accepted |
+| 027 | Overlay visible to screen sharing by default | Behaviour | — | Accepted |
+| 028 | macOS Stage Manager, Spaces, full-screen handling | macOS | S1 | Proposed |
+| 029 | Own name, icon and code: functional equivalence only | Legal/IP | — | Accepted |
+| 030 | Feature flags for experimental and fragile features | Process | — | Accepted |
+| 031 | Local-only logging and diagnostics | Operations | — | Accepted |
+| 032 | Respect accessibility and appearance settings | Accessibility | S9 | Proposed |
+| 033 | The overlay process never activates (Prohibited activation policy) | macOS | S2 (done), S9 (done: separate Settings process) | Accepted |
 
 ## Decision map (how the ADRs relate)
 - **Foundation**: 001 → 002 → 019.

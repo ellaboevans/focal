@@ -1,6 +1,6 @@
 # ADR-024: Explicit performance and power budget with automatic degradation
 
-- **Status**: Proposed
+- **Status**: Proposed (waiting on S7 and the Phase 1 performance pass)
 - **Date**: 2026-12-05
 
 ## Context

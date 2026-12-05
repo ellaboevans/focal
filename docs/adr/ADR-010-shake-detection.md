@@ -1,6 +1,6 @@
 # ADR-010: Cursor-shake detection by counting direction reversals within a time window, tuned against recorded pointer traces
 
-- **Status**: Proposed (tune in spike S8)
+- **Status**: Accepted (S8) with amended defaults; soak test pending
 - **Date**: 2026-12-05
 
 ## Context
@@ -26,3 +26,21 @@ Option 2.
 
 ## Revisit when
 - False positives exceed 1 per hour in daily use, or detection misses more than 1 in 20 intended shakes.
+
+## Phase 0 outcome (2026-12-05)
+Replace the starting defaults above with the S8 values (`spikes/s8-shake-detector/RESULT.md`):
+- **Strokes:** between turning points with 4 pt hysteresis, on **both axes**.
+- **Sensitivity 5 (default):**
+  - 3 reversals (4 strokes)
+  - stroke ≥ 61 pt and peak speed ≥ 1,378 pt/s
+  - stroke ≤ 339 ms
+  - window 778 ms
+  - sensitivity 1–10 interpolates linearly from stroke 90 → 25 pt, speed 2000 → 600 pt/s, duration 250 → 450 ms and window 600 → 1000 ms (`Config::for_sensitivity`)
+  - drift ≤ 0.6
+- **Crisp fast path:** 3 strokes, each ≤ 200 ms and ≥ 150 pt.
+- **Re-arm after 0.8 s of quiet** replaces the fixed 700 ms cooldown, so a 3 s shake fires once.
+- Settings warns that sensitivity 8+ can trigger in normal use.
+
+Measured: effectively 11/12 shakes, 0 false triggers, about 0.5 s latency.
+
+**Pending:** a 30–60 min soak test (the "≤ 1 false trigger per hour" target) and a mouse recording.

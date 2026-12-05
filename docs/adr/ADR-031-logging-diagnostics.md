@@ -1,6 +1,6 @@
 # ADR-031: Local-only structured logging and a diagnostics bundle
 
-- **Status**: Proposed
+- **Status**: Accepted (design decision; no spike needed, revisit as stated below)
 - **Date**: 2026-12-05
 
 ## Context

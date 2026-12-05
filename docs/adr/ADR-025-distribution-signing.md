@@ -1,6 +1,6 @@
 # ADR-025: Personal distribution. Local builds, self-signing, no stores
 
-- **Status**: Proposed
+- **Status**: Proposed (waiting on S7 and Phase 1 packaging)
 - **Date**: 2026-12-05
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-029: Our own name, icon and code. Functional equivalence, not a copy
 
-- **Status**: Proposed
+- **Status**: Accepted (design decision; no spike needed, revisit as stated below)
 - **Date**: 2026-12-05
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-002: Rust for the core and both platform adapters
 
-- **Status**: Proposed
+- **Status**: Accepted (Rust + objc2 proven on macOS in Phase 0; windows-rs to be confirmed in S5–S7)
 - **Date**: 2026-12-05
 
 ## Context
@@ -21,3 +21,11 @@ Option 1: Rust for everything, organised as a workspace: core, macOS adapter, Wi
 
 ## Revisit when
 - objc2 coverage blocks a P0 feature, or Swift interop becomes trivially easy (for example, official Swift–Rust bridging in the toolchain).
+
+## Phase 0 outcome (2026-12-05)
+All six macOS spikes are Rust 2024 on objc2 0.6 / objc2-app-kit 0.3, with no Swift or Objective-C. Gaps found and worked around:
+- `define_class!` for menu targets
+- `CFArray`→`NSArray` casts for the window list
+- `msg_send!` with key-value coding for undocumented properties
+
+Build times are fine: objc2 spikes compile in seconds, and Slint takes about 18 min cold and about 24 s incremental.

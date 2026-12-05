@@ -1,6 +1,6 @@
 # ADR-022: Four peek mechanisms share one Peeking state. Modifier-shake, Corner Peek, hover-unblur and a peek hotkey
 
-- **Status**: Proposed
+- **Status**: Accepted (S8: Shift read reliably at trigger time)
 - **Date**: 2026-12-05
 
 ## Context
@@ -23,3 +23,6 @@ The **Peeking** state fades the overlay out with the fast-fade duration. It does
 
 ## Revisit when
 - Peeks trigger accidentally during normal use.
+
+## Phase 0 outcome (2026-12-05)
+S8 read the Shift state correctly at every detected shake, with no permission (`NSEvent.modifierFlags`). Corner Peek and hover-unblur are not spiked; they reuse the pointer sampling S8 measured.

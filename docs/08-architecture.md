@@ -55,10 +55,10 @@ Working name: **"Focal"**. It is a placeholder; any name that is not "Monocle" w
 
 | Concern | macOS adapter | Windows adapter |
 |---|---|---|
-| App shell | Accessory (agent) app, no Dock icon, status item | Tray-only Win32 app, single instance |
+| App shell | **Prohibited** activation policy (never takes focus, ADR-033), no Dock icon, status item; Settings is a separate helper app | Tray-only Win32 app, single instance |
 | Focus tracking | Workspace activation notifications + on-screen window list (bounds, PID, z-order) | Foreground WinEvent hook |
-| Geometry updates | Adaptive polling of the window list (high rate during mouse-down drags, low otherwise); optional Accessibility observer in "precision mode" | Not needed for the z-order design; location-change hook only for cut-out cases |
-| Overlay placement | Above normal windows, below menus/Dock; **mask with holes** | **Directly below the foreground window** in z-order; non-topmost |
+| Geometry updates | Window list read off the main thread on activation and order changes, 4 Hz safety check; drag-rate polling only in mask mode; optional Accessibility observer in "precision mode" | Not needed for the z-order design; location-change hook only for cut-out cases |
+| Overlay placement | Normal level, **ordered directly below the focused window** (ADR-003); cut-out mask as fallback for App Groups | **Directly below the foreground window** in z-order; non-topmost |
 | Blur | System behind-window material; radius and saturation through the advanced-effects module (private, flagged) | DWM transient backdrop (Win 11 22H2+); Tier B capture renderer optional |
 | Tint/grain/gradient | Core Animation layers above the material | DirectComposition visuals above the backdrop |
 | Displays | Screen list + reconfiguration callback | Monitor enumeration + display/DPI change messages |
@@ -102,10 +102,10 @@ App activation notification → focus tracker reads the window list → focus mo
 Foreground hook fires → debounce about 16 ms → rules engine → if bypass, hide overlay; otherwise **re-insert each monitor's overlay directly below the new foreground window** (plus extra clear windows for groups or app-wide focus) → animate tint and opacity.
 
 **C. Window dragged (macOS)**
-Mouse-down detected → geometry polling at display refresh rate → hole follows the window → mouse-up → polling drops to idle rate (about 2–4 Hz safety poll, or 0 with event-driven checks only).
+Order-below mode (default): nothing to do. The overlay sits under the window in z-order, so the window moves sharp with no tracking (S4). Mask mode (App Groups, fallback): mouse-down detected → geometry polling at display refresh rate → hole follows the window → mouse-up → polling drops to the 4 Hz safety check.
 
 **D. Shake to toggle**
-Pointer samples at about 120 Hz → gesture engine finds N direction reversals within T ms above amplitude A (scaled by sensitivity) → emit toggle, or peek if the modifier is held → cooldown 500 ms.
+Pointer samples at about 120 Hz → gesture engine finds N direction reversals within T ms above amplitude A (scaled by sensitivity) → emit toggle, or peek if the modifier is held → re-arm after 0.8 s of quiet (ADR-010).
 
 **E. Display hot-plug or wake**
 Environment watcher → state `Suspended(rebuild)` → destroy overlays → enumerate displays → create overlays → recompute focus → resume previous state.

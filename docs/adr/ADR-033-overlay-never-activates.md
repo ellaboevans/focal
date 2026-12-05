@@ -1,6 +1,6 @@
 # ADR-033: The overlay process never activates (Prohibited activation policy)
 
-- **Status**: Proposed (from spike S2; settings handling decided in S9: option (b))
+- **Status**: Accepted (S2, S9): Prohibited overlay process, status item in it, Settings as a separate helper app
 - **Date**: 2026-12-05
 
 ## Context
@@ -44,4 +44,4 @@ S9 tested both options on macOS 27.2.1 (`spikes/s9-menubar-shell/RESULT.md`):
 
 **Decision: (b).** The status item stays in the Prohibited overlay process. Settings is a separate helper app (e.g. `Focal.app/Contents/Helpers/Focal Settings.app`), launched with `NSWorkspace openApplication`, talking to the overlay over ADR-016 IPC. The overlay process never calls `NSApp.hide()`.
 
-Still to check by hand: a real click on the status item (S9 manual check).
+The manual check (real clicks) confirmed it: the menu works, and `activate()` is refused **even after a real click** on the status item while another app is frontmost. Option (a) would rely on the deprecated `activateIgnoringOtherApps`.

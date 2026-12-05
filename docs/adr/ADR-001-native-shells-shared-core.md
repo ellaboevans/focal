@@ -1,6 +1,6 @@
 # ADR-001: Native platform shells around a shared core (no cross-platform UI runtime for the overlay)
 
-- **Status**: Proposed
+- **Status**: Accepted (macOS shell proven in S1–S4, S8, S9; Windows shell to be confirmed in S5–S7)
 - **Date**: 2026-12-05
 
 ## Context
@@ -21,3 +21,14 @@ Option 3. The core owns behaviour. Adapters only observe the OS and render overl
 
 ## Revisit when
 - One platform is dropped, or a cross-platform toolkit gains first-class support for compositor backdrops on click-through overlay windows.
+
+## Phase 0 outcome (2026-12-05)
+The macOS adapter needs, and has now exercised in objc2, every piece:
+- overlay windows and materials
+- the window list
+- cross-process ordering
+- backdrop-filter key-value coding
+- a status item and menu
+- process launch
+
+The shared core stays platform-free (S8's detector is already a pure Rust module with unit tests). Windows (windows-rs tray and overlay) is confirmed in S5–S7.

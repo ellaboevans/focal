@@ -1,6 +1,6 @@
 # ADR-019: Settings window in a cross-platform Rust UI toolkit (Slint), separate from the overlay layer
 
-- **Status**: Proposed (confirmed by spike S9 on macOS; Windows check with S5–S7)
+- **Status**: Accepted (S9 on macOS; Windows Fluent look to be checked with S5–S7)
 - **Date**: 2026-12-05
 
 ## Context

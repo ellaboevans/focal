@@ -1,6 +1,6 @@
 # ADR-009: Zero-permission core; every elevated capability is opt-in and explained
 
-- **Status**: Proposed
+- **Status**: Accepted (S1–S4, S8, S9: no permission prompts)
 - **Date**: 2026-12-05
 
 ## Context
@@ -23,3 +23,6 @@ Each opt-in shows a one-screen explanation: what it enables, what is accessed, a
 
 ## Revisit when
 - An OS update adds a prompt to an API we rely on (for example, if macOS starts gating window-list bounds).
+
+## Phase 0 outcome (2026-12-05)
+Across S1–S4, S8 and S9, the unified log showed only the silent `preflight=yes` Input Monitoring checks that every AppKit app makes. The only prompts seen came from the test harness's screenshots, attributed to the terminal. The core (blur, cut-out, ordering, backdrop tweaks, pointer polling, status item, a separate Settings process) needs no permission.

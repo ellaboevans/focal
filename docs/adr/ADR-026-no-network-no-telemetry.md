@@ -1,6 +1,6 @@
 # ADR-026: No network access at all. No licensing, telemetry or auto-update
 
-- **Status**: Proposed
+- **Status**: Accepted (design decision; no spike needed, revisit as stated below)
 - **Date**: 2026-12-05
 
 ## Context

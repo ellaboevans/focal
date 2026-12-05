@@ -70,7 +70,7 @@ Three cycles per run. Each cycle hands focus back differently: natural, cooperat
 | Look | Default (Fluent-like) style: cyan sliders, clearly not macOS. **`SLINT_STYLE=cupertino`**: segmented tabs, grey sliders with white knobs, blue pop-up button, close to native. Screenshots in the scratchpad only. |
 
 ## Why (b)
-1. **Activation.** (b) is launched by the user's click and activated as a normal launch. (a) has to get past cooperative activation, either by depending on the click's permission (manual check pending) or by using the deprecated `activateIgnoringOtherApps`.
+1. **Activation.** (b) is launched by the user's click and activated as a normal launch. (a) is refused by cooperative activation **even after a real click** (manual check), so it would depend on the deprecated `activateIgnoringOtherApps`.
 2. **Menu bar and shortcuts.** (b) gets a normal app menu. (a) leaves another app's menus on screen.
 3. **Toolkit isolation.** Slint (through winit) wants to own `NSApplication` and its event loop, and sets its own activation policy. Running it inside the Prohibited overlay process would fight over the same `NSApplication`. (b) avoids that completely.
 4. **Robustness and footprint.** A Settings crash can't leave a stuck overlay. The always-running process stays at 16 MB, with no UI toolkit loaded.
@@ -90,15 +90,21 @@ Three cycles per run. Each cycle hands focus back differently: natural, cooperat
 - **ADR-003 / S4**: the focus tracker treats the Settings process like any other app. No special case is needed.
 
 ## Not covered here
-- **Real clicks** on the status item (manual check below).
 - Windows: the tray icon and Settings process are part of S5–S7 follow-ups (Slint `fluent` style).
 - Slint IME, accessibility (VoiceOver) and a shortcut-recorder control: check when the real Settings UI is built.
 - Size of a software-renderer-only build.
 
-## Manual check (to run by hand)
-`spikes/s9-menubar-shell/target/release/s9-menubar-shell manual 120`. Work in another app, then click **◐ Focal** in the menu bar:
-1. The menu should open, and your app's menus should stay in the menu bar.
-2. **Toggle blur**: the blur turns off, then on again.
-3. **Settings… (a)**: the empty "option a" window should come to the front without the deprecated fallback. Check the terminal log for "via activate()". Close it: focus should go back to your app.
-4. **Settings… (b)**: the Slint window opens. Close it with its red button, or with Cmd-Q while it's in front. Focus should go back to your app.
-5. **Quit.**
+## Manual check (run by the user, 2026-12-05)
+`s9-menubar-shell manual 120`, with real clicks on **◐ Focal** while working in Chrome:
+
+| Step | Result |
+|---|---|
+| Menu opens on click; Chrome keeps focus | ✅ |
+| Toggle blur | ✅ Off, then on |
+| Settings… (b) | ✅ The Slint window had focus **0.8 s** after the click. Focus went back to Chrome when it closed. |
+| Settings… (a) | ⚠️ **`activate()` was refused even after a real click** while Chrome was frontmost. The window only came up through the deprecated `activateIgnoringOtherApps(true)` fallback (after the 1 s wait). Focus went back to Chrome about 0.1 s after closing. The window was empty, as intended. |
+| Quit | ✅ |
+
+This settles the open question: a click on our status item does **not** give the Prohibited/Accessory process permission to activate under cooperative activation. Option (a) would depend on a deprecated call, which confirms option (b).
+
+To re-run: `spikes/s9-menubar-shell/target/release/s9-menubar-shell manual 120`.

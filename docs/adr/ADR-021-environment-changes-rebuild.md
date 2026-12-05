@@ -1,6 +1,6 @@
 # ADR-021: Treat every environment change as "suspend → rebuild from state → resume"
 
-- **Status**: Proposed
+- **Status**: Accepted (design decision; no spike needed, revisit as stated below)
 - **Date**: 2026-12-05
 
 ## Context

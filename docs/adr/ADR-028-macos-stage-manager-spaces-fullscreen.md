@@ -1,6 +1,6 @@
 # ADR-028: macOS Stage Manager, Spaces and full-screen app handling
 
-- **Status**: Proposed
+- **Status**: Proposed (waiting on the S1 manual checks: Spaces, full-screen, Mission Control, Stage Manager)
 - **Date**: 2026-12-05
 
 ## Context

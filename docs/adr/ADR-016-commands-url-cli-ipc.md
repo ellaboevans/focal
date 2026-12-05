@@ -1,6 +1,6 @@
 # ADR-016: A single command bus fed by hotkeys, gestures, UI, a URL scheme and a CLI over local IPC (with state read-back)
 
-- **Status**: Proposed
+- **Status**: Accepted, with the Settings process as a required client
 - **Date**: 2026-12-05
 
 ## Context
@@ -19,3 +19,8 @@ Monocle's automation is a fire-and-forget `monocle://` URL scheme with about 26 
 
 ## Revisit when
 - We want a network-controllable mode, which is not planned.
+
+## Phase 0 outcome (2026-12-05)
+S9 put Settings in a separate process (ADR-033), so the IPC channel is **required**, not just for the CLI:
+- Settings reads state, sends live-preview commands and receives changes over the same local socket.
+- The overlay process launches the Settings helper and keeps running if Settings crashes.

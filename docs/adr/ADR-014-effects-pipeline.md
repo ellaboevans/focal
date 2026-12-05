@@ -1,6 +1,6 @@
 # ADR-014: Effects pipeline order and normalised 0–100 parameter semantics
 
-- **Status**: Proposed
+- **Status**: Accepted (S3) with amendments
 - **Date**: 2026-12-05
 
 ## Context
@@ -30,3 +30,9 @@ Monocle exposes blur, grain, monochrome, tint opacity (each 0–100), tint prese
 
 ## Revisit when
 - Visual tuning after daily use.
+
+## Phase 0 outcome (2026-12-05)
+- **Blur 0–100 on macOS** maps to backdrop radius **0.5–80 pt** (quadratic). "0" is the 0.5 pt minimum, never radius 0 (ADR-004).
+- **Monochrome 0–100** maps saturation from Apple's base (about 1.8–1.9) down to 0, so 0 keeps the stock vividness.
+- **Tint** is always our own layer, with the material's `fill`/`tone` neutralised (S3), so tint 0 means no veil at all.
+- Blur-free plus monochrome uses radius 0.5 with saturation 0, which matches the "dimmed grey" look (S3).
