@@ -23,6 +23,8 @@ fn main() {
             args.get(2).and_then(|s| s.parse().ok()).unwrap_or(30.0),
         ),
         Some("eval") => eval(&args[1..]),
+        Some("inspect") => inspect(&args[1], args.get(2).and_then(|s| s.parse().ok()).unwrap_or(5)),
+        Some("false-triggers") => false_triggers(&args[1], args.get(2).and_then(|s| s.parse().ok()).unwrap_or(10)),
         _ => eprintln!("usage: s8-shake-detector record [device] | eval [traces...] | live [sensitivity] [seconds]"),
     }
 }
@@ -163,7 +165,8 @@ fn eval(paths: &[String]) {
     for path in &paths {
         let rows = load(path);
         let samples: Vec<Sample> = rows.iter().map(|r| r.0).collect();
-        // Time span of each labelled trial.
+        // Each prompt's whole cycle: 2.1 s countdown, the segment, 1.2 s rest.
+        // Users start early or late, so a shake anywhere in its cycle counts.
         let mut trials: Vec<(String, usize, f64, f64)> = Vec::new();
         for (s, label, trial) in &rows {
             if label == "rest" {
@@ -174,39 +177,85 @@ fn eval(paths: &[String]) {
                 _ => trials.push((label.clone(), *trial, s.t, s.t)),
             }
         }
+        let cycle = |t: &(String, usize, f64, f64)| (t.2 - 2100.0, t.3 + 1200.0);
         println!("\n{path}: {} samples, {:.0} s", rows.len(), samples.last().map(|s| s.t / 1000.0).unwrap_or(0.0));
-        println!("sens | shakes caught | shift reported | median latency | false triggers: normal  fast  back&forth  drag | rest");
+        println!("sens | shakes caught | extra fires | shift right | latency p50/max | false triggers: normal fast b&f drag");
         for sens in 1..=10u8 {
-            let hits = detect(Config::for_sensitivity(sens), &samples);
-            let in_trial = |label: &str| -> Vec<(usize, Vec<f64>)> {
-                trials.iter().filter(|t| t.0 == label).map(|t| {
-                    let first_move = rows.iter().zip(rows.iter().skip(1))
-                        .find(|(a, b)| b.0.t >= t.2 && b.0.t <= t.3 && ((b.0.x - a.0.x).hypot(b.0.y - a.0.y) / (b.0.t - a.0.t).max(1e-3) * 1000.0) > 300.0)
-                        .map(|(_, b)| b.0.t).unwrap_or(t.2);
-                    let lat: Vec<f64> = hits.iter().filter(|h| h.t >= t.2 && h.t <= t.3 + 300.0).map(|h| h.t - first_move).collect();
-                    (t.1, lat)
-                }).collect()
-            };
-            let shakes = in_trial("shake");
-            let shifts = in_trial("shake-shift");
-            let caught = shakes.iter().filter(|(_, l)| !l.is_empty()).count();
-            let caught_shift = shifts.iter().filter(|(_, l)| !l.is_empty()).count();
-            let shift_ok = trials.iter().filter(|t| t.0 == "shake-shift").filter(|t| {
-                hits.iter().any(|h| h.t >= t.2 && h.t <= t.3 + 300.0 && h.shift)
-            }).count();
-            let mut lats: Vec<f64> = shakes.iter().chain(shifts.iter()).filter_map(|(_, l)| l.first().copied()).collect();
-            lats.sort_by(f64::total_cmp);
-            let median = lats.get(lats.len() / 2).copied().unwrap_or(f64::NAN);
-            let count = |label: &str| -> usize {
+            let cfg = Config::for_sensitivity(sens);
+            let hits = detect(cfg, &samples);
+            let strokes = detector::strokes(cfg, &samples);
+            let (mut caught, mut total, mut extra, mut shift_right, mut lat) = (0, 0, 0, 0, Vec::new());
+            for t in trials.iter().filter(|t| t.0.starts_with("shake")) {
+                let (a, b) = cycle(t);
+                let in_cycle: Vec<&detector::Detection> = hits.iter().filter(|h| h.t >= a && h.t <= b).collect();
+                total += 1;
+                if let Some(first) = in_cycle.first() {
+                    caught += 1;
+                    extra += in_cycle.len() - 1;
+                    if first.shift == (t.0 == "shake-shift") {
+                        shift_right += 1;
+                    }
+                    if let Some(start) = strokes.iter().filter(|k| k.6 && k.1 >= a && k.1 <= first.t).map(|k| k.1).reduce(f64::min) {
+                        lat.push(first.t - start);
+                    }
+                }
+            }
+            lat.sort_by(f64::total_cmp);
+            let fp = |label: &str| -> usize {
                 trials.iter().filter(|t| t.0 == label).map(|t| hits.iter().filter(|h| h.t >= t.2 && h.t <= t.3).count()).sum()
             };
-            let in_any_trial = |h: &detector::Detection| trials.iter().any(|t| h.t >= t.2 && h.t <= t.3 + 300.0);
-            let rest = hits.iter().filter(|h| !in_any_trial(h)).count();
             println!(
-                " {sens:>2}  |   {caught}/{} + {caught_shift}/{}   |     {shift_ok}/{}      |   {median:>5.0} ms     |              {:>3}     {:>3}       {:>3}     {:>3}  | {rest:>3}",
-                shakes.len(), shifts.len(), shifts.len(),
-                count("normal"), count("fast"), count("back-and-forth"), count("drag")
+                " {sens:>2}  |     {caught:>2}/{total}     |     {extra:>2}      |    {shift_right:>2}/{caught:<2}    |   {:>4.0} / {:>4.0} ms  |          {:>3}  {:>3}  {:>3}  {:>3}",
+                lat.get(lat.len() / 2).copied().unwrap_or(f64::NAN),
+                lat.last().copied().unwrap_or(f64::NAN),
+                fp("normal"), fp("fast"), fp("back-and-forth"), fp("drag")
             );
+        }
+    }
+}
+
+/// Per shake trial: its x-axis strokes (start relative to GO) and detections.
+fn inspect(path: &str, sens: u8) {
+    let rows = load(path);
+    let samples: Vec<Sample> = rows.iter().map(|r| r.0).collect();
+    let cfg = Config::for_sensitivity(sens);
+    let hits = detect(cfg, &samples);
+    let all = detector::strokes(cfg, &samples);
+    let mut trials: Vec<(String, usize, f64, f64)> = Vec::new();
+    for (s, label, trial) in &rows {
+        if label == "rest" { continue; }
+        match trials.last_mut() {
+            Some(last) if last.0 == *label && last.1 == *trial => last.3 = s.t,
+            _ => trials.push((label.clone(), *trial, s.t, s.t)),
+        }
+    }
+    println!("sensitivity {sens}: {cfg:?}");
+    for t in trials.iter().filter(|t| t.0.starts_with("shake")) {
+        let caught: Vec<String> = hits.iter().filter(|h| h.t >= t.2 - 2500.0 && h.t <= t.3 + 1500.0)
+            .map(|h| format!("{:+.0}ms", h.t - t.2)).collect();
+        println!("\n{} #{}  (GO at {:.1}s, stop +{:.0}ms)  detections near: {:?}", t.0, t.1, t.2 / 1000.0, t.3 - t.2, caught);
+        for k in all.iter().filter(|k| k.1 >= t.2 - 2100.0 && k.1 <= t.3 + 1000.0 && k.3 > 15.0) {
+            println!("   {} {:+6.0}ms  dur {:4.0}ms  len {:5.0}pt  peak {:5.0}pt/s  drift {:.2}  {}",
+                k.0, k.1 - t.2, k.2 - k.1, k.3, k.4, k.5, if k.6 { "valid" } else { "-" });
+        }
+    }
+}
+
+/// Each detection inside a non-shake segment, with the valid strokes before it.
+fn false_triggers(path: &str, sens: u8) {
+    let rows = load(path);
+    let samples: Vec<Sample> = rows.iter().map(|r| r.0).collect();
+    let cfg = Config::for_sensitivity(sens);
+    let hits = detect(cfg, &samples);
+    let strokes = detector::strokes(cfg, &samples);
+    for h in &hits {
+        let label = rows.iter().min_by(|a, b| (a.0.t - h.t).abs().total_cmp(&(b.0.t - h.t).abs())).map(|r| r.1.clone()).unwrap_or_default();
+        if label.starts_with("shake") || label == "rest" {
+            continue;
+        }
+        println!("false trigger in '{label}' at {:.1}s:", h.t / 1000.0);
+        for k in strokes.iter().filter(|k| k.6 && k.1 >= h.t - 1200.0 && k.1 <= h.t) {
+            println!("   {} {:+6.0}ms  dur {:4.0}ms  len {:5.0}pt  peak {:5.0}pt/s  drift {:.2}", k.0, k.1 - h.t, k.2 - k.1, k.3, k.4, k.5);
         }
     }
 }

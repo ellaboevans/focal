@@ -11,5 +11,5 @@ Phase 0 prototypes from docs/09-roadmap.md. Each spike answers one question, liv
 | S5 | Windows z-order insertion | Not started |
 | S6 | Windows Acrylic backdrop | Not started |
 | S7 | Windows Tier B capture | Not started |
-| S8 | Shake detector | Not started |
+| S8 | Shake detector | Passed on one trackpad session: effectively 11/12 shakes, 0 false triggers, ~0.5 s latency at sensitivity 5; soak test and mouse recording pending; see [RESULT](s8-shake-detector/RESULT.md) |
 | S9 | Rust UI/shell feasibility | Not started |

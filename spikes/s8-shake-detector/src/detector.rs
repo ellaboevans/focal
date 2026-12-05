@@ -30,6 +30,17 @@ pub struct Config {
     pub max_drift: f64,
     pub cooldown_ms: f64,
     pub hysteresis: f64,
+    /// After a detection, the pointer must stop shaking (no valid stroke on
+    /// either axis) for this long before another shake can fire. A long
+    /// shake therefore toggles once, not on-off-on.
+    pub rearm_quiet_ms: f64,
+    /// Fast path for crisp shakes: if the last `fast_reversals + 1` strokes
+    /// are all short in time and long in distance, fewer reversals suffice.
+    /// Real shakes are a steady rhythm of quick strokes; normal mouse use that
+    /// happens to reverse mixes in slower strokes.
+    pub fast_reversals: usize,
+    pub fast_max_stroke_ms: f64,
+    pub fast_min_stroke: f64,
 }
 
 impl Config {
@@ -51,6 +62,10 @@ impl Config {
             max_drift: 0.6,
             cooldown_ms: 700.0,
             hysteresis: 4.0,
+            rearm_quiet_ms: 800.0,
+            fast_reversals: 2,
+            fast_max_stroke_ms: 200.0,
+            fast_min_stroke: 150.0,
         }
     }
 }
@@ -64,6 +79,8 @@ pub struct Detection {
 #[derive(Clone, Copy, Debug)]
 struct Stroke {
     start_t: f64,
+    duration: f64,
+    length: f64,
     valid: bool,
 }
 
@@ -112,6 +129,8 @@ impl Axis {
         let duration = extreme.0 - origin.0;
         let stroke = Stroke {
             start_t: origin.0,
+            duration,
+            length,
             valid: length >= cfg.min_stroke
                 && self.peak_speed >= cfg.min_peak_speed
                 && duration <= cfg.max_stroke_ms
@@ -136,11 +155,21 @@ pub struct Detector {
     x: Axis,
     y: Axis,
     cooldown_until: f64,
+    armed: bool,
+    last_valid_stroke: f64,
 }
 
 impl Detector {
     pub fn new(cfg: Config) -> Self {
-        Self { cfg, last: None, x: Axis::default(), y: Axis::default(), cooldown_until: f64::MIN }
+        Self {
+            cfg,
+            last: None,
+            x: Axis::default(),
+            y: Axis::default(),
+            cooldown_until: f64::MIN,
+            armed: true,
+            last_valid_stroke: f64::MIN,
+        }
     }
 
     pub fn push(&mut self, s: Sample) -> Option<Detection> {
@@ -159,12 +188,18 @@ impl Detector {
             if let Some(stroke) = axis.step(&cfg, s.t, pos, speed, off) {
                 if stroke.valid {
                     axis.chain.push(stroke);
+                    self.last_valid_stroke = s.t;
                 } else {
                     axis.chain.clear();
                 }
                 // Keep only strokes inside the window.
                 axis.chain.retain(|k| s.t - k.start_t <= cfg.window_ms);
-                if axis.chain.len() > cfg.min_reversals && s.t >= self.cooldown_until {
+                let n = axis.chain.len();
+                let crisp = n > cfg.fast_reversals
+                    && axis.chain[n - cfg.fast_reversals - 1..]
+                        .iter()
+                        .all(|k| k.duration <= cfg.fast_max_stroke_ms && k.length >= cfg.fast_min_stroke);
+                if (n > cfg.min_reversals || crisp) && s.t >= self.cooldown_until && self.armed {
                     fired = true;
                 }
             }
@@ -175,7 +210,11 @@ impl Detector {
                 }
             }
         }
+        if !self.armed && s.t - self.last_valid_stroke >= cfg.rearm_quiet_ms {
+            self.armed = true;
+        }
         if fired {
+            self.armed = false;
             self.cooldown_until = s.t + cfg.cooldown_ms;
             self.x.chain.clear();
             self.y.chain.clear();
@@ -183,6 +222,32 @@ impl Detector {
         }
         None
     }
+}
+
+/// Diagnostics: every stroke on both axes as (axis, start ms, end ms,
+/// length pt, peak speed pt/s, drift ratio, valid).
+pub fn strokes(cfg: Config, samples: &[Sample]) -> Vec<(char, f64, f64, f64, f64, f64, bool)> {
+    let mut out = Vec::new();
+    let mut axes = [(Axis::default(), 'x'), (Axis::default(), 'y')];
+    for w in samples.windows(2) {
+        let (prev, s) = (w[0], w[1]);
+        if s.buttons {
+            continue;
+        }
+        let dt = (s.t - prev.t).max(1e-3);
+        let (dx, dy) = (s.x - prev.x, s.y - prev.y);
+        for (i, (axis, name)) in axes.iter_mut().enumerate() {
+            let (pos, speed, off) = if i == 0 { (s.x, dx.abs() / dt * 1000.0, dy.abs()) } else { (s.y, dy.abs() / dt * 1000.0, dx.abs()) };
+            let before = (axis.origin, axis.peak_speed, axis.drift);
+            if let Some(k) = axis.step(&cfg, s.t, pos, speed, off) {
+                let (origin, peak, drift) = before;
+                let o = origin.unwrap();
+                let len = (axis.origin.unwrap().1 - o.1).abs();
+                out.push((*name, o.0, axis.origin.unwrap().0, len, peak, if len > 0.0 { drift / len } else { 0.0 }, k.valid));
+            }
+        }
+    }
+    out
 }
 
 /// Run a detector over a whole trace.
@@ -257,6 +322,32 @@ mod tests {
         for w in d.windows(2) {
             assert!(w[1].t - w[0].t >= 700.0);
         }
+    }
+
+    #[test]
+    fn a_long_continuous_shake_fires_once() {
+        let d = detect(Config::for_sensitivity(5), &trace(3000.0, shake(300.0, 5.0)));
+        assert_eq!(d.len(), 1, "{d:?}");
+    }
+
+    #[test]
+    fn two_shakes_with_a_pause_fire_twice() {
+        let mut s = trace(1200.0, shake(300.0, 5.0));
+        let pause_end = 1200.0 + 1200.0;
+        s.extend(trace(1200.0, shake(300.0, 5.0)).into_iter().map(|mut k| {
+            k.t += pause_end;
+            k
+        }));
+        // Pause: pointer still for 1.2 s between them (re-arm needs 0.8 s).
+        s.sort_by(|a, b| a.t.total_cmp(&b.t));
+        assert_eq!(detect(Config::for_sensitivity(5), &s).len(), 2);
+    }
+
+    #[test]
+    fn crisp_shakes_fire_after_three_strokes() {
+        // 5 Hz, 300 pt amplitude: 100 ms strokes of 600 pt.
+        let d = detect(Config::for_sensitivity(5), &trace(1200.0, shake(300.0, 5.0)));
+        assert!(d[0].t < 400.0, "{d:?}");
     }
 
     #[test]
