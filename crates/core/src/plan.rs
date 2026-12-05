@@ -179,22 +179,25 @@ pub fn plan(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, activ
 }
 
 /// Whether the app owning window `target` fills display `d`, i.e. is full
-/// screen there: going down the display's windows from the front, one of
-/// the app's windows fills the display before any other app's window shows.
+/// screen there: going down the display's windows from the front, the app's
+/// windows fill the display (together, see `stack_fills`) before any other
+/// app's window shows.
 /// Then nothing behind it shows, so there is nothing to blur. On macOS a
 /// full-screen window also has its own Space, where the overlay cannot go
 /// below it: it would end up on top and blur the window itself.
 ///
-/// Not just `target`: a full-screen app can keep smaller windows of its own
-/// above the one that fills the screen (a browser's toolbar in full screen),
-/// and the smallest front one is what Focal keeps sharp.
+/// Not just `target`: a full-screen app can split the screen between
+/// windows of its own. Chrome keeps its toolbar as a separate window above
+/// the page, and that front one is what Focal keeps sharp.
 fn app_fills_display(snapshot: &Snapshot, d: &crate::geometry::Display, target: WindowId) -> bool {
     let Some(pid) = snapshot.windows.iter().find(|w| w.id == target).map(|w| w.pid) else { return false };
+    let mut frames = Vec::new();
     for w in snapshot.windows.iter().filter(|w| snapshot.display_of(w) == Some(d.id)) {
         if w.pid != pid {
             return false;
         }
-        if w.frame.fills(&d.frame) {
+        frames.push(&w.frame);
+        if crate::geometry::stack_fills(frames.iter().copied(), &d.frame) {
             return true;
         }
     }
@@ -277,6 +280,17 @@ mod tests {
         snap.windows[1].frame = Rect::new(0.0, 38.0, 1710.0, 1074.0);
         let p = plan(&s, &r, &snap, true);
         assert_eq!(p.overlays[0], OverlayPlan { display: 1, visible: false, below: Some(9) });
+        // Chrome as logged: the toolbar window (1710×149 below the notch
+        // strip) and the page below it; neither fills the display alone.
+        snap.windows[0].frame = Rect::new(0.0, 38.0, 1710.0, 149.0);
+        snap.windows[1].frame = Rect::new(0.0, 187.0, 1710.0, 925.0);
+        assert!(!plan(&s, &r, &snap, true).overlays[0].visible, "toolbar + page fill the display");
+        // Side by side, the app's two windows cover the display too, but the
+        // one not in use must still be blurred.
+        snap.windows[0].frame = Rect::new(0.0, 38.0, 855.0, 1074.0);
+        snap.windows[1].frame = Rect::new(855.0, 38.0, 855.0, 1074.0);
+        assert!(plan(&s, &r, &snap, true).overlays[0].visible, "side by side is not full screen");
+        snap.windows[1].frame = Rect::new(0.0, 38.0, 1710.0, 1074.0);
         // But another app's window in between means it is not full screen.
         snap.windows.insert(1, Window { id: 40, pid: 400, frame: Rect::new(100.0, 300.0, 300.0, 300.0) });
         assert!(plan(&s, &r, &snap, true).overlays[0].visible);

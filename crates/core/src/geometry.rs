@@ -24,19 +24,39 @@ impl Rect {
         if w > 0.0 && h > 0.0 { w * h } else { 0.0 }
     }
 
-    /// Whether this window fills `display` (top-left origin, y down), except
-    /// perhaps a strip at the top up to the menu bar's height. A full-screen
-    /// window on a Mac with a camera notch leaves that strip out (1710×1074
-    /// on a 1710×1112 display), and a zoomed window with the Dock hidden
-    /// looks the same; with either, nothing behind it shows.
+    /// Whether this window fills `display` on its own. See [`stack_fills`].
     pub fn fills(&self, display: &Rect) -> bool {
-        const SLACK: f64 = 1.0;
-        const TOP_STRIP: f64 = 60.0;
-        self.x <= display.x + SLACK
-            && self.x + self.w >= display.x + display.w - SLACK
-            && self.y <= display.y + TOP_STRIP
-            && self.y + self.h >= display.y + display.h - SLACK
+        stack_fills([self], display)
     }
+}
+
+/// Whether `frames` together fill `display` (top-left origin, y down): each
+/// counted frame spans the display's full width, and stacked they cover its
+/// height, except perhaps a strip at the top up to the menu bar's height.
+///
+/// A full-screen window on a Mac with a camera notch leaves that strip out
+/// (1710×1074 on a 1710×1112 display). A browser in full screen splits the
+/// screen into a toolbar window (1710×149) and the page below it. Requiring
+/// full width keeps side-by-side windows from counting: with those, the one
+/// you are not using should still be blurred.
+pub fn stack_fills<'a>(frames: impl IntoIterator<Item = &'a Rect>, display: &Rect) -> bool {
+    const SLACK: f64 = 1.0;
+    const TOP_STRIP: f64 = 60.0;
+    let mut spans: Vec<(f64, f64)> = frames
+        .into_iter()
+        .filter(|r| r.x <= display.x + SLACK && r.x + r.w >= display.x + display.w - SLACK)
+        .map(|r| (r.y, r.y + r.h))
+        .collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Covered from the top (allowing the strip) down to `reach`.
+    let mut reach = display.y + TOP_STRIP;
+    for (top, bottom) in spans {
+        if top > reach + SLACK {
+            break;
+        }
+        reach = reach.max(bottom);
+    }
+    reach >= display.y + display.h - SLACK
 }
 
 #[derive(Clone, Debug, PartialEq)]
