@@ -1,0 +1,102 @@
+//! The on-screen window list (ADR-005). No permission is needed for bounds,
+//! owner and order. A read costs 1–13 ms (S2), so it runs on a background
+//! queue and only its result goes to the main thread.
+
+use objc2::runtime::AnyObject;
+use objc2_core_foundation::{CFArray, CFString};
+use objc2_core_graphics::{
+    CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer,
+    kCGWindowNumber, kCGWindowOwnerPID,
+};
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, ns_string};
+
+use focal_core::{Rect, Window};
+
+/// Smaller windows are helpers (tooltips, invisible trackers), never "the
+/// window in use".
+const MIN_SIZE: f64 = 40.0;
+
+#[derive(Debug, Default)]
+pub struct Observation {
+    /// Other processes' normal-level windows, front to back.
+    pub windows: Vec<Window>,
+    /// Every normal-level window number front to back, ours included: used
+    /// to check where our overlays sit.
+    pub stack: Vec<u64>,
+}
+
+fn key(k: &CFString) -> &NSString {
+    unsafe { &*(k as *const CFString as *const NSString) }
+}
+
+fn number(d: &NSDictionary<NSString, AnyObject>, k: &NSString) -> Option<f64> {
+    d.objectForKey(k)?.downcast_ref::<NSNumber>().map(|n| n.doubleValue())
+}
+
+/// Safe to call from any thread.
+pub fn observe(own_pid: i32) -> Observation {
+    let mut obs = Observation::default();
+    let Some(list) = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        0,
+    ) else {
+        return obs;
+    };
+    let array: &NSArray<NSDictionary<NSString, AnyObject>> =
+        unsafe { &*((&*list) as *const CFArray as *const NSArray<NSDictionary<NSString, AnyObject>>) };
+    let (k_num, k_pid, k_layer, k_alpha, k_bounds) = unsafe {
+        (key(kCGWindowNumber), key(kCGWindowOwnerPID), key(kCGWindowLayer), key(kCGWindowAlpha), key(kCGWindowBounds))
+    };
+    for d in array.iter() {
+        let (Some(num), Some(pid), Some(layer)) = (number(&d, k_num), number(&d, k_pid), number(&d, k_layer)) else {
+            continue;
+        };
+        if layer != 0.0 {
+            continue;
+        }
+        obs.stack.push(num as u64);
+        let pid = pid as i32;
+        if pid == own_pid || number(&d, k_alpha).unwrap_or(1.0) <= 0.01 {
+            continue;
+        }
+        let Some(b) = d.objectForKey(k_bounds).and_then(|b| b.downcast::<NSDictionary>().ok()) else { continue };
+        let b: &NSDictionary<NSString, AnyObject> = unsafe { &*((&*b) as *const NSDictionary as *const NSDictionary<NSString, AnyObject>) };
+        let get = |k: &NSString| number(b, k).unwrap_or(0.0);
+        let frame = Rect::new(get(ns_string!("X")), get(ns_string!("Y")), get(ns_string!("Width")), get(ns_string!("Height")));
+        if frame.w < MIN_SIZE || frame.h < MIN_SIZE {
+            continue;
+        }
+        obs.windows.push(Window { id: num as u64, pid, frame });
+    }
+    obs
+}
+
+/// Whether `me` sits directly below `target`, allowing only our own
+/// overlays (`ours`) in between.
+pub fn directly_below(stack: &[u64], target: u64, me: u64, ours: &[u64]) -> bool {
+    let Some(t) = stack.iter().position(|&n| n == target) else { return false };
+    for &n in &stack[t + 1..] {
+        if n == me {
+            return true;
+        }
+        if !ours.contains(&n) {
+            return false;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::directly_below;
+
+    #[test]
+    fn below_check_allows_our_other_overlays_in_between() {
+        let stack = [5, 9, 100, 101, 7];
+        assert!(directly_below(&stack, 9, 100, &[100, 101]));
+        assert!(directly_below(&stack, 9, 101, &[100, 101]));
+        assert!(!directly_below(&stack, 5, 100, &[100, 101]), "window 9 is in between");
+        assert!(!directly_below(&stack, 7, 100, &[100, 101]), "overlay is above the target");
+        assert!(!directly_below(&stack, 42, 100, &[100, 101]), "target not on screen");
+    }
+}

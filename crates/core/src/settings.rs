@@ -288,6 +288,13 @@ impl SettingsFile {
         write_atomically(&self.path, &updated).map_err(|e| e.to_string())
     }
 
+    /// Set one boolean, e.g. `general.launch_at_login`, keeping the rest of the file.
+    pub fn write_bool(&self, table: &str, key: &str, value: bool) -> Result<(), String> {
+        let text = std::fs::read_to_string(&self.path).unwrap_or_else(|_| DEFAULT_FILE.to_string());
+        let updated = set_value(&text, table, key, toml_edit::Value::from(value))?;
+        write_atomically(&self.path, &updated).map_err(|e| e.to_string())
+    }
+
     /// Start a thread that polls the file once a second and sends its text
     /// whenever it changes. Polling a single file's modification time costs
     /// nothing noticeable and works for editors that replace files on save.
@@ -318,22 +325,27 @@ impl SettingsFile {
 }
 
 fn set_ignored_apps(text: &str, apps: &[String]) -> Result<String, String> {
-    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
     let mut array = toml_edit::Array::new();
     for a in apps {
         array.push(a.as_str());
     }
-    let rules = doc.entry("rules").or_insert(toml_edit::table());
-    let table = rules.as_table_mut().ok_or("[rules] is not a table")?;
-    match table.get_mut("ignored_apps").and_then(|i| i.as_value_mut()) {
-        // Keep the existing key's comments and position.
-        Some(value) => {
-            let decor = value.decor().clone();
-            *value = toml_edit::Value::Array(array);
-            *value.decor_mut() = decor;
+    set_value(text, "rules", "ignored_apps", toml_edit::Value::Array(array))
+}
+
+/// Set `[table] key = value`, keeping comments, order and the key's own
+/// trailing comment.
+fn set_value(text: &str, table: &str, key: &str, value: toml_edit::Value) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let entry = doc.entry(table).or_insert(toml_edit::table());
+    let t = entry.as_table_mut().ok_or_else(|| format!("[{table}] is not a table"))?;
+    match t.get_mut(key).and_then(|i| i.as_value_mut()) {
+        Some(existing) => {
+            let decor = existing.decor().clone();
+            *existing = value;
+            *existing.decor_mut() = decor;
         }
         None => {
-            table.insert("ignored_apps", toml_edit::value(array));
+            t.insert(key, toml_edit::Item::Value(value));
         }
     }
     Ok(doc.to_string())
@@ -393,6 +405,14 @@ mod tests {
         assert!(out.contains("blur = 55                   # 0–100"));
         let (s, _, _) = parse(&out).unwrap();
         assert_eq!(s.rules.ignored_apps, vec!["com.apple.finder", "com.example.app"]);
+    }
+
+    #[test]
+    fn setting_a_bool_keeps_its_comment() {
+        let out = set_value(DEFAULT_FILE, "general", "launch_at_login", toml_edit::Value::from(true)).unwrap();
+        assert!(out.contains("launch_at_login = true"));
+        assert!(out.contains("start_enabled = true        # blur as soon as Focal starts"));
+        assert!(parse(&out).unwrap().0.general.launch_at_login);
     }
 
     #[test]

@@ -1,0 +1,38 @@
+//! Displays as `NSScreen`s (Cocoa frames, for the overlay windows) matched to
+//! CoreGraphics display IDs and bounds (top-left origin, like the window list).
+
+use objc2::MainThreadMarker;
+use objc2_app_kit::NSScreen;
+use objc2_core_graphics::CGDisplayBounds;
+use objc2_foundation::{NSNumber, NSRect, ns_string};
+
+use focal_core::{Display, Rect};
+
+#[derive(Clone, Debug)]
+pub struct Screen {
+    pub id: u32,
+    /// Cocoa coordinates (bottom-left origin): where the overlay window goes.
+    pub frame: NSRect,
+    /// CoreGraphics coordinates: what the planner works in.
+    pub cg_frame: Rect,
+}
+
+pub fn screens(mtm: MainThreadMarker) -> Vec<Screen> {
+    NSScreen::screens(mtm)
+        .iter()
+        .filter_map(|s| {
+            let desc = s.deviceDescription();
+            let id = desc.objectForKey(ns_string!("NSScreenNumber"))?.downcast::<NSNumber>().ok()?.unsignedIntValue();
+            let b = CGDisplayBounds(id);
+            Some(Screen {
+                id,
+                frame: s.frame(),
+                cg_frame: Rect::new(b.origin.x, b.origin.y, b.size.width, b.size.height),
+            })
+        })
+        .collect()
+}
+
+pub fn as_displays(screens: &[Screen]) -> Vec<Display> {
+    screens.iter().map(|s| Display { id: s.id, frame: s.cg_frame }).collect()
+}

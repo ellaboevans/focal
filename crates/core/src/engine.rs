@@ -89,7 +89,10 @@ impl Engine {
     }
 
     pub fn handle(&mut self, command: Command, source: Source) -> Vec<Action> {
-        log::debug!("command {command:?} from {source:?}");
+        match &command {
+            Command::ApplySettings(_) => log::debug!("command ApplySettings from {source:?}"),
+            other => log::debug!("command {other:?} from {source:?}"),
+        }
         match command {
             Command::Toggle => self.enabled = !self.enabled,
             Command::On => self.enabled = true,

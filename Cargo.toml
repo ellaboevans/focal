@@ -7,10 +7,11 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 
 [workspace.dependencies]
 focal-core = { path = "crates/core" }
+focal-macos = { path = "crates/macos" }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 log = "0.4"
@@ -25,6 +26,10 @@ description = "Blur everything but the window in use, on macOS and Windows"
 
 [dependencies]
 focal-core.workspace = true
+log.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+focal-macos.workspace = true
 
 [profile.release]
 lto = "thin"

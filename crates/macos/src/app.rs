@@ -1,0 +1,407 @@
+//! Wires the core engine to macOS: observations in, overlays and the
+//! menu-bar item out. Everything here runs on the main thread except the
+//! window-list read, which runs on a background queue (ADR-005).
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::process::Command as Process;
+use std::ptr::NonNull;
+use std::sync::mpsc::Receiver;
+
+use block2::RcBlock;
+use dispatch2::{DispatchQueue, DispatchRetained};
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification, NSColor,
+    NSColorSpace, NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
+    NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
+    NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceSessionDidResignActiveNotification,
+    NSWorkspaceWillSleepNotification,
+};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSTimer};
+
+use focal_core::color::Rgb;
+use focal_core::settings::{self, SettingsFile};
+use focal_core::{Action, App, Command, Engine, Snapshot, Source, Suspension};
+
+use crate::displays::{self, Screen};
+use crate::hotkeys::{HotkeyAction, Hotkeys};
+use crate::overlay::Overlay;
+use crate::statusbar::{self, StatusBar};
+use crate::{login, windowlist};
+
+/// Wait for displays to settle before rebuilding (ADR-021).
+const REBUILD_DELAY: f64 = 0.5;
+/// Safety re-check of focus and order (S4), and settings-file poll.
+const TICK: f64 = 0.25;
+
+pub fn settings_path() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
+    home.join("Library/Application Support/Focal/settings.toml")
+}
+
+struct Controller {
+    mtm: MainThreadMarker,
+    engine: Engine,
+    file: SettingsFile,
+    settings_rx: Receiver<String>,
+    screens: Vec<Screen>,
+    overlays: Vec<Overlay>,
+    status: StatusBar,
+    status_cache: Option<(String, bool, Option<String>, String)>,
+    hotkeys: Hotkeys,
+    queue: DispatchRetained<DispatchQueue>,
+    query_in_flight: bool,
+    query_again: bool,
+    stack: Vec<u64>,
+    own_pid: i32,
+    rebuild_timer: Option<Retained<NSTimer>>,
+}
+
+thread_local! {
+    static APP: RefCell<Option<Controller>> = const { RefCell::new(None) };
+}
+
+/// Run `f` on the controller, or `None` if it is busy (re-entrant call).
+fn with<R>(f: impl FnOnce(&mut Controller) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+/// Handle a command now, or on the next main-queue turn if the controller
+/// is busy (e.g. a menu action while the menu is being shown).
+fn send(command: Command, source: Source) {
+    let busy = APP.with(|a| match a.try_borrow_mut() {
+        Ok(mut guard) => {
+            if let Some(c) = guard.as_mut() {
+                c.handle(command.clone(), source);
+            }
+            false
+        }
+        Err(_) => true,
+    });
+    if busy {
+        DispatchQueue::main().exec_async(move || send(command, source));
+    }
+}
+
+pub fn dispatch(command: Command) {
+    send(command, Source::Menu);
+}
+
+pub fn hotkey_pressed(action: HotkeyAction) {
+    let command = match action {
+        HotkeyAction::Toggle => Command::Toggle,
+        HotkeyAction::IgnoreApp => Command::ToggleIgnoreFrontmost,
+        HotkeyAction::Settings => Command::OpenSettings,
+    };
+    send(command, Source::Hotkey);
+}
+
+pub fn status_item_clicked(secondary: bool) {
+    let mtm = MainThreadMarker::new().expect("main thread");
+    let menu = with(|c| {
+        let wants = statusbar::wants_menu(c.engine.settings().general.menu_bar_click, secondary);
+        wants.then(|| {
+            c.update_status(true);
+            c.status.handles()
+        })
+    });
+    match menu {
+        // Shown outside the borrow: menu actions run while it tracks.
+        Some(Some((item, menu))) => statusbar::pop_menu(mtm, &item, &menu),
+        Some(None) => send(Command::Toggle, Source::Menu),
+        None => {}
+    }
+}
+
+pub fn toggle_launch_at_login() {
+    with(|c| {
+        let next = !c.engine.settings().general.launch_at_login;
+        if let Err(e) = c.file.write_bool("general", "launch_at_login", next) {
+            log::error!("could not save launch_at_login: {e}");
+            return;
+        }
+        // Apply now rather than on the watcher's next poll.
+        c.reload_settings_file();
+    });
+}
+
+fn frontmost_app() -> Option<App> {
+    let a = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    Some(App {
+        pid: a.processIdentifier(),
+        id: a.bundleIdentifier().map(|s| s.to_string()),
+        name: a.localizedName().map(|s| s.to_string()),
+    })
+}
+
+fn accent() -> Rgb {
+    let c = NSColor::controlAccentColor();
+    match c.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) {
+        Some(c) => Rgb { r: c.redComponent(), g: c.greenComponent(), b: c.blueComponent() },
+        None => Rgb::hex(0x0A84FF),
+    }
+}
+
+fn load(file: &SettingsFile) -> (settings::Settings, settings::Resolved) {
+    let text = file.load_or_create().unwrap_or_else(|e| {
+        log::error!("cannot read {}: {e}; using defaults", file.path.display());
+        settings::DEFAULT_FILE.to_string()
+    });
+    match settings::parse(&text) {
+        Ok((s, r, warnings)) => {
+            for w in warnings {
+                log::warn!("settings: {w}");
+            }
+            (s, r)
+        }
+        Err(e) => {
+            log::error!("settings file has an error, using defaults until it is fixed: {e}");
+            let mut s = settings::Settings::default();
+            let (r, _) = s.validate();
+            (s, r)
+        }
+    }
+}
+
+impl Controller {
+    fn handle(&mut self, command: Command, source: Source) {
+        for action in self.engine.handle(command, source) {
+            self.run_action(action);
+        }
+        self.render();
+    }
+
+    fn run_action(&mut self, action: Action) {
+        match action {
+            Action::PersistIgnoredApps(apps) => {
+                if let Err(e) = self.file.write_ignored_apps(&apps) {
+                    log::error!("could not save the ignore list: {e}");
+                }
+            }
+            Action::RegisterHotkeys(h) => {
+                self.hotkeys.register(&[
+                    (HotkeyAction::Toggle, h.toggle),
+                    (HotkeyAction::IgnoreApp, h.ignore_app),
+                    (HotkeyAction::Settings, h.settings),
+                ]);
+            }
+            Action::SetLaunchAtLogin(on) => login::set(on),
+            Action::OpenSettings => {
+                // `open -t`: the default text editor, whatever owns .toml.
+                if let Err(e) = Process::new("/usr/bin/open").arg("-t").arg(&self.file.path).spawn() {
+                    log::error!("could not open the settings file: {e}");
+                }
+            }
+            Action::Quit => {
+                for o in &self.overlays {
+                    o.close();
+                }
+                log::info!("quit");
+                std::process::exit(0);
+            }
+        }
+    }
+
+    fn render(&mut self) {
+        let plan = self.engine.plan();
+        let ours: Vec<u64> = self.overlays.iter().map(Overlay::number).collect();
+        let accent = accent();
+        let mut moved = false;
+        for op in &plan.overlays {
+            let Some(o) = self.overlays.iter().find(|o| o.display == op.display) else { continue };
+            if op.visible {
+                o.set_effect(&plan.effect, accent);
+                moved |= o.place(op.below, &self.stack, &ours);
+            } else {
+                o.hide();
+            }
+        }
+        if moved {
+            log::debug!("overlays re-ordered: {:?}", plan.overlays);
+        }
+        self.update_status(false);
+    }
+
+    fn update_status(&mut self, force: bool) {
+        let status = self.engine.status();
+        let login = self.engine.settings().general.launch_at_login;
+        let hint = self.engine.resolved().hotkeys.toggle.map(|h| h.to_string());
+        let front = status.frontmost.as_ref().and_then(|a| a.name.clone()).unwrap_or_default();
+        let key = (statusbar::describe(&status), login, hint.clone(), front);
+        if force || self.status_cache.as_ref() != Some(&key) {
+            self.status.update(self.mtm, &status, login, hint);
+            self.status_cache = Some(key);
+        }
+    }
+
+    fn request_observation(&mut self) {
+        if self.query_in_flight {
+            self.query_again = true;
+            return;
+        }
+        self.query_in_flight = true;
+        let front = frontmost_app();
+        let pid = self.own_pid;
+        self.queue.exec_async(move || {
+            let obs = windowlist::observe(pid);
+            DispatchQueue::main().exec_async(move || {
+                let again = with(|c| {
+                    c.query_in_flight = false;
+                    c.stack = obs.stack;
+                    c.engine.observe(Snapshot {
+                        displays: displays::as_displays(&c.screens),
+                        windows: obs.windows,
+                        frontmost: front,
+                    });
+                    c.render();
+                    std::mem::take(&mut c.query_again)
+                });
+                if again == Some(true) {
+                    with(Controller::request_observation);
+                }
+            });
+        });
+    }
+
+    fn reload_settings_file(&mut self) {
+        let Ok(text) = std::fs::read_to_string(&self.file.path) else { return };
+        self.apply_settings_text(&text);
+    }
+
+    fn apply_settings_text(&mut self, text: &str) {
+        match settings::parse(text) {
+            Ok((s, r, warnings)) => {
+                for w in warnings {
+                    log::warn!("settings: {w}");
+                }
+                if &s != self.engine.settings() || &r != self.engine.resolved() {
+                    log::info!("settings reloaded");
+                    self.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile);
+                }
+            }
+            Err(e) => log::error!("settings file not applied, fix it and save again: {e}"),
+        }
+    }
+
+    fn tick(&mut self) {
+        if let Some(text) = self.settings_rx.try_iter().last() {
+            self.apply_settings_text(&text);
+        }
+        for o in &self.overlays {
+            o.ensure_effect();
+        }
+        self.request_observation();
+    }
+
+    /// Any environment change: hide now, rebuild once things settle (ADR-021).
+    fn schedule_rebuild(&mut self, why: &str) {
+        log::info!("{why}: rebuilding overlays");
+        self.handle(Command::Suspend(Suspension::DisplayRebuild), Source::System);
+        if let Some(t) = self.rebuild_timer.take() {
+            t.invalidate();
+        }
+        let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+            with(Controller::rebuild);
+        });
+        self.rebuild_timer = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(REBUILD_DELAY, false, &block) });
+    }
+
+    fn rebuild(&mut self) {
+        self.rebuild_timer = None;
+        for o in self.overlays.drain(..) {
+            o.close();
+        }
+        self.screens = displays::screens(self.mtm);
+        self.overlays = self.screens.iter().map(|s| Overlay::new(self.mtm, s)).collect();
+        self.stack.clear();
+        log::info!("overlays rebuilt for displays {:?}", self.screens.iter().map(|s| s.id).collect::<Vec<_>>());
+        self.handle(Command::Resume(Suspension::DisplayRebuild), Source::System);
+        self.request_observation();
+    }
+}
+
+fn observe(center: &NSNotificationCenter, name: &NSNotificationName, f: impl Fn() + 'static) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
+    let block = RcBlock::new(move |_n: NonNull<NSNotification>| f());
+    unsafe { center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block) }
+}
+
+pub fn run() {
+    let mtm = MainThreadMarker::new().expect("Focal must start on the main thread");
+    let app = NSApplication::sharedApplication(mtm);
+    // Never take focus from the user's app (ADR-033).
+    app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+
+    let file = SettingsFile::new(settings_path());
+    let (settings, resolved) = load(&file);
+    log::info!("Focal {} starting; settings: {}", env!("CARGO_PKG_VERSION"), file.path.display());
+    let settings_rx = file.watch();
+    let screens = displays::screens(mtm);
+    let overlays = screens.iter().map(|s| Overlay::new(mtm, s)).collect();
+    let mut controller = Controller {
+        mtm,
+        engine: Engine::new(settings, resolved),
+        file,
+        settings_rx,
+        screens,
+        overlays,
+        status: StatusBar::new(mtm),
+        status_cache: None,
+        hotkeys: Hotkeys::new(),
+        queue: DispatchQueue::new("focal.windowlist", None),
+        query_in_flight: false,
+        query_again: false,
+        stack: Vec::new(),
+        own_pid: std::process::id() as i32,
+        rebuild_timer: None,
+    };
+    for action in controller.engine.startup_actions() {
+        controller.run_action(action);
+    }
+    controller.render();
+    APP.with(|a| *a.borrow_mut() = Some(controller));
+
+    let ws = NSWorkspace::sharedWorkspace().notificationCenter();
+    let default = NSNotificationCenter::defaultCenter();
+    let refresh = || {
+        with(Controller::request_observation);
+    };
+    let _observers = unsafe {
+        [
+            observe(&ws, NSWorkspaceDidActivateApplicationNotification, refresh),
+            observe(&ws, NSWorkspaceActiveSpaceDidChangeNotification, refresh),
+            observe(&ws, NSWorkspaceWillSleepNotification, || send(Command::Suspend(Suspension::Sleep), Source::System)),
+            observe(&ws, NSWorkspaceScreensDidSleepNotification, || send(Command::Suspend(Suspension::Sleep), Source::System)),
+            observe(&ws, NSWorkspaceDidWakeNotification, || {
+                send(Command::Resume(Suspension::Sleep), Source::System);
+                with(|c| c.schedule_rebuild("woke up"));
+            }),
+            observe(&ws, NSWorkspaceScreensDidWakeNotification, || {
+                send(Command::Resume(Suspension::Sleep), Source::System);
+                with(|c| c.schedule_rebuild("displays woke up"));
+            }),
+            observe(&ws, NSWorkspaceSessionDidResignActiveNotification, || {
+                send(Command::Suspend(Suspension::SessionInactive), Source::System)
+            }),
+            observe(&ws, NSWorkspaceSessionDidBecomeActiveNotification, || {
+                send(Command::Resume(Suspension::SessionInactive), Source::System);
+                with(|c| c.schedule_rebuild("session active again"));
+            }),
+            observe(&default, NSApplicationDidChangeScreenParametersNotification, || {
+                with(|c| c.schedule_rebuild("displays changed"));
+            }),
+            observe(&default, NSSystemColorsDidChangeNotification, || {
+                with(Controller::render);
+            }),
+        ]
+    };
+    let tick = RcBlock::new(|_t: NonNull<NSTimer>| {
+        with(Controller::tick);
+    });
+    let _timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(TICK, true, &tick) };
+    with(Controller::request_observation);
+    app.run();
+}

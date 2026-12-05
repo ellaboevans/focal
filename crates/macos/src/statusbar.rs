@@ -1,0 +1,214 @@
+//! The menu-bar item (ADR-018). It lives in the Prohibited overlay process
+//! and never takes focus (S9). Left click toggles (or opens the menu, per
+//! settings); right click or Control-click always opens the menu.
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, Sel};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSEventMask,
+    NSEventType, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+};
+use objc2_foundation::{NSObjectProtocol, NSString, ns_string};
+
+use focal_core::settings::ClickAction;
+use focal_core::{Bypass, Command, Status, Suspension};
+
+use crate::app;
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "FocalMenuTarget"]
+    struct Target;
+
+    impl Target {
+        #[unsafe(method(clicked:))]
+        fn clicked(&self, _sender: Option<&AnyObject>) {
+            let mtm = self.mtm();
+            let event = NSApplication::sharedApplication(mtm).currentEvent();
+            let secondary = event.is_some_and(|e| {
+                e.r#type() == NSEventType::RightMouseUp || e.modifierFlags().contains(NSEventModifierFlags::Control)
+            });
+            app::status_item_clicked(secondary);
+        }
+
+        #[unsafe(method(toggle:))]
+        fn toggle(&self, _sender: Option<&AnyObject>) {
+            app::dispatch(Command::Toggle);
+        }
+
+        #[unsafe(method(ignore:))]
+        fn ignore(&self, _sender: Option<&AnyObject>) {
+            app::dispatch(Command::ToggleIgnoreFrontmost);
+        }
+
+        #[unsafe(method(loginItem:))]
+        fn login_item(&self, _sender: Option<&AnyObject>) {
+            app::toggle_launch_at_login();
+        }
+
+        #[unsafe(method(settings:))]
+        fn settings(&self, _sender: Option<&AnyObject>) {
+            app::dispatch(Command::OpenSettings);
+        }
+
+        #[unsafe(method(quit:))]
+        fn quit(&self, _sender: Option<&AnyObject>) {
+            app::dispatch(Command::Quit);
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Target {}
+);
+
+impl Target {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(());
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+pub struct StatusBar {
+    item: Retained<NSStatusItem>,
+    menu: Retained<NSMenu>,
+    state: Retained<NSMenuItem>,
+    toggle: Retained<NSMenuItem>,
+    ignore: Retained<NSMenuItem>,
+    login: Retained<NSMenuItem>,
+    _target: Retained<Target>,
+}
+
+fn item(mtm: MainThreadMarker, title: &str, action: Option<Sel>, target: &Target) -> Retained<NSMenuItem> {
+    let mi = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc::<NSMenuItem>(), &NSString::from_str(title), action, ns_string!(""))
+    };
+    if action.is_some() {
+        unsafe { mi.setTarget(Some(target)) };
+    } else {
+        mi.setEnabled(false);
+    }
+    mi
+}
+
+/// Status text for the first menu line and the tooltip.
+pub fn describe(status: &Status) -> String {
+    if !status.enabled {
+        return "Blur is off".into();
+    }
+    if let Some(s) = status.suspended.first() {
+        return match s {
+            Suspension::DisplayRebuild => "Paused: displays are changing",
+            Suspension::Sleep => "Paused: asleep",
+            Suspension::SessionInactive => "Paused: session inactive",
+        }
+        .into();
+    }
+    match &status.bypass {
+        None => "Blur is on".into(),
+        Some(Bypass::IgnoredApp(_)) => format!("Paused: {} is ignored", app_name(status)),
+        Some(Bypass::NoFocusedWindow) => format!("Paused: {} has no window", app_name(status)),
+        Some(Bypass::NoFrontmostApp) => "Paused: no app in front".into(),
+    }
+}
+
+fn app_name(status: &Status) -> String {
+    status
+        .frontmost
+        .as_ref()
+        .and_then(|a| a.name.clone().or_else(|| a.id.clone()))
+        .unwrap_or_else(|| "this app".into())
+}
+
+impl StatusBar {
+    pub fn new(mtm: MainThreadMarker) -> Self {
+        let target = Target::new(mtm);
+        let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+        if let Some(button) = status_item.button(mtm) {
+            unsafe {
+                button.setTarget(Some(&target));
+                button.setAction(Some(sel!(clicked:)));
+            }
+            button.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
+        }
+        let menu = NSMenu::new(mtm);
+        menu.setAutoenablesItems(false);
+        let state = item(mtm, "Blur is on", None, &target);
+        let toggle = item(mtm, "Turn Blur Off", Some(sel!(toggle:)), &target);
+        let ignore = item(mtm, "Ignore App", Some(sel!(ignore:)), &target);
+        let login = item(mtm, "Launch at Login", Some(sel!(loginItem:)), &target);
+        let settings = item(mtm, "Edit Settings…", Some(sel!(settings:)), &target);
+        let version = item(mtm, &format!("Focal {}", env!("CARGO_PKG_VERSION")), None, &target);
+        let quit = item(mtm, "Quit Focal", Some(sel!(quit:)), &target);
+        for (i, mi) in [&state, &toggle, &ignore, &login, &settings, &version, &quit].into_iter().enumerate() {
+            if matches!(i, 1 | 2 | 3 | 5) {
+                menu.addItem(&NSMenuItem::separatorItem(mtm));
+            }
+            menu.addItem(mi);
+        }
+        Self { item: status_item, menu, state, toggle, ignore, login, _target: target }
+    }
+
+    /// Refresh the icon, tooltip and menu titles.
+    pub fn update(&self, mtm: MainThreadMarker, status: &Status, launch_at_login: bool, toggle_hint: Option<String>) {
+        let text = describe(status);
+        let active = status.enabled && status.suspended.is_empty() && status.bypass.is_none();
+        let symbol = match (status.enabled, active) {
+            (false, _) => "circle.dashed",
+            (true, true) => "circle.lefthalf.filled",
+            (true, false) => "circle.slash",
+        };
+        if let Some(button) = self.item.button(mtm) {
+            let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &NSString::from_str(symbol),
+                Some(&NSString::from_str(&text)),
+            );
+            if let Some(image) = image {
+                image.setTemplate(true);
+                button.setImage(Some(&image));
+            } else {
+                button.setTitle(ns_string!("◐"));
+            }
+            let tip = match &toggle_hint {
+                Some(hk) => format!("Focal: {text} ({hk} to toggle)"),
+                None => format!("Focal: {text}"),
+            };
+            button.setToolTip(Some(&NSString::from_str(&tip)));
+        }
+        self.state.setTitle(&NSString::from_str(&text));
+        let toggle = if status.enabled { "Turn Blur Off" } else { "Turn Blur On" };
+        let toggle = match &toggle_hint {
+            Some(hk) => format!("{toggle}    {hk}"),
+            None => toggle.to_string(),
+        };
+        self.toggle.setTitle(&NSString::from_str(&toggle));
+        let front = status.frontmost.as_ref();
+        let ignored = matches!(status.bypass, Some(Bypass::IgnoredApp(_)));
+        let ignore = match front.and_then(|a| a.name.clone().or_else(|| a.id.clone())) {
+            Some(name) if ignored => format!("Stop Ignoring “{name}”"),
+            Some(name) => format!("Ignore “{name}”"),
+            None => "Ignore App".into(),
+        };
+        self.ignore.setTitle(&NSString::from_str(&ignore));
+        self.ignore.setEnabled(front.is_some_and(|a| a.id.is_some()));
+        self.login.setState(if launch_at_login { NSControlStateValueOn } else { NSControlStateValueOff });
+    }
+
+    /// Show the menu under the item. Must be called without holding the
+    /// app's state: menu actions run while the menu is tracking.
+    pub fn handles(&self) -> (Retained<NSStatusItem>, Retained<NSMenu>) {
+        (self.item.clone(), self.menu.clone())
+    }
+}
+
+pub fn pop_menu(mtm: MainThreadMarker, item: &NSStatusItem, menu: &NSMenu) {
+    item.setMenu(Some(menu));
+    if let Some(button) = item.button(mtm) {
+        unsafe { button.performClick(None) };
+    }
+    item.setMenu(None);
+}
+
+pub fn wants_menu(click: ClickAction, secondary: bool) -> bool {
+    secondary || click == ClickAction::Menu
+}
