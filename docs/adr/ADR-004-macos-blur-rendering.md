@@ -36,3 +36,6 @@ Monocle states that macOS draws the blur and that no Screen Recording permission
   4. Never set radius 0. Blur-free uses radius 0.5 or hides the backdrop layer.
 - Option 3 (the private window-server radius call) was not tested. It stays a documented fallback only.
 - Untested: Reduce Transparency with the tweaks (ADR-032) and older macOS versions (doc 11 matrix).
+
+## Phase 3 amendment (2026-12-05, spike S10)
+A gradient (`[gradient]`) uses Core Animation's `variableBlur` filter in place of `gaussianBlur` on the same backdrop layer. Its radius follows a mask image, so the blur deepens towards an edge instead of blending blurred into sharp. While a gradient is on, the backdrop captures at full resolution (`scale` 1; stock is 0.125, which leaves the sharp end soft). The radius is cubic in the mask. The same risk applies as for the rest of this ADR: private filter types and keys, set through KVC. The same mitigation applies too: if `CAFilter` or `variableBlur` is missing, the gradient falls back to the alpha blend with one warning. See spikes/s10-variable-blur/RESULT.md.

@@ -79,6 +79,27 @@ impl GradientParams {
         stops.push((1.0, 0.0));
         stops
     }
+
+    /// The mask's alpha at distance `d` (0–1) from the edge.
+    pub fn alpha_at(&self, d: f64) -> f64 {
+        let stops = self.stops();
+        let d = d.clamp(0.0, 1.0);
+        for w in stops.windows(2) {
+            let ((d0, a0), (d1, a1)) = (w[0], w[1]);
+            if d <= d1 {
+                return if d1 > d0 { a0 + (a1 - a0) * (d - d0) / (d1 - d0) } else { a1 };
+            }
+        }
+        0.0
+    }
+
+    /// The share of the full blur radius at distance `d` from the edge, for
+    /// a graduated blur (spike S10). Cubic in the mask, because a small
+    /// radius already hides detail: with a linear ramp the screen looks
+    /// fully blurred a third of the way in.
+    pub fn radius_at(&self, d: f64) -> f64 {
+        self.alpha_at(d).powi(3)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -197,6 +218,18 @@ mod tests {
         assert!(effect_params(&s, &r).gradient.is_none());
         s.gradient.edge = Edge::Top;
         assert_eq!(effect_params(&s, &r).gradient.map(|g| g.edge), Some(Edge::Top));
+    }
+
+    #[test]
+    fn graduated_radius_follows_the_mask() {
+        let g = GradientParams { edge: Edge::Bottom, reach: 0.8, softness: 1.0 };
+        assert_eq!((g.alpha_at(0.0), g.radius_at(0.0)), (1.0, 1.0));
+        assert_eq!((g.alpha_at(0.8), g.radius_at(0.9)), (0.0, 0.0));
+        let mid = g.alpha_at(0.4);
+        assert!((mid - 0.5).abs() < 0.02, "eased midpoint {mid}");
+        assert!((g.radius_at(0.4) - mid.powi(3)).abs() < 1e-12);
+        let samples: Vec<f64> = (0..=20).map(|i| g.radius_at(i as f64 / 20.0)).collect();
+        assert!(samples.windows(2).all(|w| w[0] >= w[1]), "never increases away from the edge");
     }
 
     #[test]

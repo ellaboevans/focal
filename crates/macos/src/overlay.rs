@@ -7,14 +7,14 @@
 use std::cell::Cell;
 
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSNormalWindowLevel, NSView,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
     NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
 };
-use objc2_foundation::{NSNumber, NSPoint, NSRect, ns_string};
+use objc2_foundation::{NSNumber, NSPoint, NSRect, NSString, ns_string};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapContextCreateImage, CGColor, CGColorSpace, CGImage, CGImageAlphaInfo,
@@ -35,7 +35,14 @@ struct Backdrop {
     radius: f64,
     desaturate: f64,
     blur_free: bool,
+    /// A graduated blur: the radius follows this gradient (spike S10).
+    gradient: Option<GradientParams>,
 }
+
+/// Capture the background at full resolution for a graduated blur. The
+/// material's own 1/8 scale is invisible under a uniform blur but leaves
+/// the "sharp" end of a gradient soft (S10).
+const GRADUATED_SCALE: f64 = 1.0;
 
 pub struct EffectIvars {
     wanted: Cell<Option<Backdrop>>,
@@ -46,6 +53,12 @@ pub struct EffectIvars {
     /// backdrop layer it was read from.
     stock_saturation: Cell<f64>,
     stock_from: Cell<usize>,
+    /// The new layer's own filter list and capture scale, so we can swap
+    /// the blur filter and put it back.
+    stock_filters: std::cell::RefCell<Option<Retained<NSArray<AnyObject>>>>,
+    stock_scale: Cell<f64>,
+    /// The variableBlur filter for a gradient, made once per gradient.
+    variable: std::cell::RefCell<Option<(GradientParams, Retained<AnyObject>)>>,
     /// Consecutive checks without a backdrop layer. The material builds its
     /// layers only after the window first draws, so early misses are normal.
     misses: Cell<u32>,
@@ -84,6 +97,54 @@ fn find_named(layer: &CALayer, name: &str) -> Option<Retained<CALayer>> {
 
 thread_local! {
     static WARNED: Cell<bool> = const { Cell::new(false) };
+    static VARIABLE_WARNED: Cell<bool> = const { Cell::new(false) };
+    static VARIABLE_AVAILABLE: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// The view mask's alpha is the gradient's times this, capped at 1: opaque
+/// wherever the graduated radius is above (1/3)³ ≈ 4% of the full radius.
+const ROOT_BOOST: f64 = 3.0;
+
+fn variable_blur_available() -> bool {
+    VARIABLE_AVAILABLE.with(|c| {
+        if let Some(known) = c.get() {
+            return known;
+        }
+        let found = AnyClass::get(c"CAFilter").is_some_and(|cls| {
+            let f: Option<Retained<AnyObject>> = unsafe { msg_send![cls, filterWithType: ns_string!("variableBlur")] };
+            f.is_some()
+        });
+        c.set(Some(found));
+        found
+    })
+}
+
+/// variableBlur's mask: alpha is the share of the full radius. A strip
+/// along the gradient's axis, stretched over the layer; rows top to bottom
+/// as on screen (S10).
+fn graduated_mask(g: &GradientParams) -> Option<objc2_core_foundation::CFRetained<CGImage>> {
+    const LONG: usize = 256;
+    const SHORT: usize = 4;
+    let vertical = matches!(g.edge, Edge::Bottom | Edge::Top | Edge::None);
+    let (w, h) = if vertical { (SHORT, LONG) } else { (LONG, SHORT) };
+    let mut px = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let along = if vertical { y } else { x } as f64 / (LONG - 1) as f64;
+            let d = match g.edge {
+                Edge::Bottom | Edge::None => 1.0 - along,
+                Edge::Top | Edge::Left => along,
+                Edge::Right => 1.0 - along,
+            };
+            let a = (g.radius_at(d) * 255.0).round() as u8;
+            px[(y * w + x) * 4 + 3] = a;
+        }
+    }
+    let space = CGColorSpace::new_device_rgb()?;
+    let ctx = unsafe {
+        CGBitmapContextCreate(px.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), CGImageAlphaInfo::PremultipliedLast.0)
+    }?;
+    CGBitmapContextCreateImage(Some(&ctx))
 }
 
 impl EffectView {
@@ -93,6 +154,9 @@ impl EffectView {
             applied_to: Cell::new(0),
             stock_saturation: Cell::new(1.8),
             stock_from: Cell::new(0),
+            stock_filters: std::cell::RefCell::new(None),
+            stock_scale: Cell::new(0.125),
+            variable: std::cell::RefCell::new(None),
             misses: Cell::new(0),
         });
         let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
@@ -145,6 +209,14 @@ impl EffectView {
             {
                 self.ivars().stock_saturation.set(v);
             }
+            let filters: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![&*backdrop, filters] };
+            *self.ivars().stock_filters.borrow_mut() = filters;
+            let scale: Option<Retained<AnyObject>> = unsafe { msg_send![&*backdrop, valueForKey: ns_string!("scale")] };
+            if let Some(v) = scale.and_then(|s| s.downcast::<NSNumber>().ok()).map(|n| n.doubleValue())
+                && v > 0.0
+            {
+                self.ivars().stock_scale.set(v);
+            }
             self.ivars().stock_from.set(ptr);
         }
         CATransaction::begin();
@@ -159,15 +231,75 @@ impl EffectView {
         backdrop.setHidden(hide_backdrop);
         let radius = if wanted.blur_free { focal_core::plan::MIN_RADIUS } else { wanted.radius };
         let saturation = self.ivars().stock_saturation.get() * (1.0 - wanted.desaturate);
+        // Graduated: swap the material's gaussianBlur for our variableBlur.
+        // Otherwise put the stock list back (it may hold ours from before).
+        let variable = wanted.gradient.and_then(|g| self.variable_filter(g));
+        if let Some(stock) = self.ivars().stock_filters.borrow().as_ref() {
+            let list: Vec<&AnyObject> = stock
+                .iter()
+                .map(|f| {
+                    let name: Option<Retained<NSString>> = unsafe { msg_send![&*f, name] };
+                    match &variable {
+                        Some(v) if name.is_some_and(|n| n.to_string() == "gaussianBlur") => &**v as *const AnyObject,
+                        _ => &*f as *const AnyObject,
+                    }
+                })
+                // The stock array and our cache keep every object alive.
+                .map(|p| unsafe { &*p })
+                .collect();
+            let filters = NSArray::from_slice(&list);
+            let _: () = unsafe { msg_send![&*backdrop, setFilters: &*filters] };
+        }
+        let scale = if variable.is_some() { GRADUATED_SCALE } else { self.ivars().stock_scale.get() };
+        let blur_key = if variable.is_some() {
+            ns_string!("filters.variableBlur.inputRadius")
+        } else {
+            ns_string!("filters.gaussianBlur.inputRadius")
+        };
         let r = NSNumber::new_f64(radius);
         let s = NSNumber::new_f64(saturation);
+        let sc = NSNumber::new_f64(scale);
         unsafe {
-            let _: () = msg_send![&*backdrop, setValue: &*r, forKeyPath: ns_string!("filters.gaussianBlur.inputRadius")];
+            let _: () = msg_send![&*backdrop, setValue: &*r, forKeyPath: blur_key];
             let _: () = msg_send![&*backdrop, setValue: &*s, forKeyPath: ns_string!("filters.colorSaturate.inputAmount")];
+            let _: () = msg_send![&*backdrop, setValue: &*sc, forKey: ns_string!("scale")];
         }
         CATransaction::commit();
         self.ivars().applied_to.set(ptr);
-        log::debug!("backdrop {ptr:#x}: radius {radius:.1}, saturation {saturation:.2}, hidden {hide_backdrop}");
+        log::debug!(
+            "backdrop {ptr:#x}: radius {radius:.1}, saturation {saturation:.2}, hidden {hide_backdrop}, graduated {}, scale {scale}",
+            variable.is_some()
+        );
+    }
+
+    /// Core Animation's variableBlur, its radius following `g` through a
+    /// mask image. `None` (with one warning) if this macOS lacks it: the
+    /// gradient then falls back to blending blurred into sharp.
+    fn variable_filter(&self, g: GradientParams) -> Option<Retained<AnyObject>> {
+        if let Some((cached, f)) = self.ivars().variable.borrow().as_ref()
+            && *cached == g
+        {
+            return Some(f.clone());
+        }
+        let made = AnyClass::get(c"CAFilter").and_then(|cls| {
+            let f: Option<Retained<AnyObject>> = unsafe { msg_send![cls, filterWithType: ns_string!("variableBlur")] };
+            f
+        });
+        let Some(filter) = made else {
+            if !VARIABLE_WARNED.with(|w| w.replace(true)) {
+                log::warn!("graduated blur unavailable (no variableBlur filter): the gradient blends blurred into sharp");
+            }
+            return None;
+        };
+        let mask = graduated_mask(&g)?;
+        unsafe {
+            let _: () = msg_send![&*filter, setName: ns_string!("variableBlur")];
+            let _: () = msg_send![&*filter, setValue: as_object(&mask), forKey: ns_string!("inputMaskImage")];
+            let yes = NSNumber::new_bool(true);
+            let _: () = msg_send![&*filter, setValue: &*yes, forKey: ns_string!("inputNormalizeEdges")];
+        }
+        *self.ivars().variable.borrow_mut() = Some((g, filter.clone()));
+        Some(filter)
     }
 }
 
@@ -214,11 +346,13 @@ fn as_object<T: objc2_core_foundation::Type>(cf: &objc2_core_foundation::CFRetai
 
 /// The blur's alpha mask for a gradient: deepest at `g.edge`. Layer
 /// coordinates on macOS have their origin at the bottom left.
-fn gradient_mask(g: &GradientParams, bounds: CGRect) -> Retained<CAGradientLayer> {
+/// `boost` scales the alpha (capped at 1), to keep a layer fully opaque
+/// over more of the gradient.
+fn gradient_mask(g: &GradientParams, bounds: CGRect, boost: f64) -> Retained<CAGradientLayer> {
     let layer = CAGradientLayer::new();
     layer.setFrame(bounds);
     let stops = g.stops();
-    let colors: Vec<_> = stops.iter().map(|(_, a)| CGColor::new_generic_gray(0.0, *a)).collect();
+    let colors: Vec<_> = stops.iter().map(|(_, a)| CGColor::new_generic_gray(0.0, (a * boost).min(1.0))).collect();
     let objects: Vec<&AnyObject> = colors.iter().map(as_object).collect();
     let locations: Vec<Retained<NSNumber>> = stops.iter().map(|(d, _)| NSNumber::new_f64(*d)).collect();
     let (start, end) = match g.edge {
@@ -286,7 +420,12 @@ impl Overlay {
     }
 
     pub fn set_effect(&self, e: &EffectParams, accent: Rgb) {
-        self.effect.set_wanted(Backdrop { radius: e.blur_radius, desaturate: e.desaturate, blur_free: e.blur_free });
+        self.effect.set_wanted(Backdrop {
+            radius: e.blur_radius,
+            desaturate: e.desaturate,
+            blur_free: e.blur_free,
+            gradient: e.gradient,
+        });
         let color = match e.tint {
             focal_core::color::TintColor::Accent => accent,
             focal_core::color::TintColor::Rgb(c) => c,
@@ -312,12 +451,26 @@ impl Overlay {
         }
     }
 
+    /// Graduated (variableBlur available): the blur's own radius makes the
+    /// gradient, so the view's mask stays opaque wherever the radius is
+    /// noticeable and only fades where it is near nil. Blending there is
+    /// invisible; blending further in shows a faint sharp copy over the blur
+    /// (S10). The tint and texture get the plain gradient. Without
+    /// variableBlur, one plain mask on the view fades everything.
     fn set_gradient(&self, g: Option<GradientParams>) {
-        let Some(layer) = self.effect.layer() else { return };
+        let Some(root) = self.effect.layer() else { return };
         CATransaction::begin();
         CATransaction::setDisableActions(true);
-        let mask = g.map(|g| gradient_mask(&g, layer.bounds()));
-        unsafe { layer.setMask(mask.as_deref().map(|m| &**m)) };
+        let graduated = g.is_some() && variable_blur_available();
+        let boost = if graduated { ROOT_BOOST } else { 1.0 };
+        let mask = g.map(|g| gradient_mask(&g, root.bounds(), boost));
+        unsafe { root.setMask(mask.as_deref().map(|m| &**m)) };
+        for view in [&self.tint, &self.texture] {
+            if let Some(layer) = view.layer() {
+                let mask = g.filter(|_| graduated).map(|g| gradient_mask(&g, layer.bounds(), 1.0));
+                unsafe { layer.setMask(mask.as_deref().map(|m| &**m)) };
+            }
+        }
         CATransaction::commit();
     }
 
