@@ -137,7 +137,7 @@ impl StatusBar {
         let toggle = item(mtm, "Turn Blur Off", Some(sel!(toggle:)), &target);
         let ignore = item(mtm, "Ignore App", Some(sel!(ignore:)), &target);
         let login = item(mtm, "Launch at Login", Some(sel!(loginItem:)), &target);
-        let settings = item(mtm, "Edit Settings…", Some(sel!(settings:)), &target);
+        let settings = item(mtm, "Settings…", Some(sel!(settings:)), &target);
         let version = item(mtm, &format!("Focal {}", env!("CARGO_PKG_VERSION")), None, &target);
         let quit = item(mtm, "Quit Focal", Some(sel!(quit:)), &target);
         for (i, mi) in [&state, &toggle, &ignore, &login, &settings, &version, &quit].into_iter().enumerate() {

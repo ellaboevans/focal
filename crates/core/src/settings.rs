@@ -256,6 +256,24 @@ ignore_app = "ctrl+alt+cmd+e"
 settings = "ctrl+alt+cmd+comma"
 "##;
 
+/// Where the settings file lives: `~/Library/Application Support/Focal`
+/// on macOS, `%APPDATA%\\Focal` on Windows.
+pub fn default_path() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
+    if cfg!(windows) {
+        let appdata = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or(home);
+        appdata.join("Focal").join("settings.toml")
+    } else if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/Focal/settings.toml")
+    } else {
+        home.join(".config/focal/settings.toml")
+    }
+}
+
+/// How often the watcher checks the file. Short enough for live preview
+/// from the Settings window; a stat of one file costs nothing noticeable.
+const WATCH_INTERVAL: Duration = Duration::from_millis(200);
+
 /// The settings file on disk.
 pub struct SettingsFile {
     pub path: PathBuf,
@@ -295,7 +313,17 @@ impl SettingsFile {
         write_atomically(&self.path, &updated).map_err(|e| e.to_string())
     }
 
-    /// Start a thread that polls the file once a second and sends its text
+    /// Write every setting, keeping the file's comments and layout.
+    pub fn write_all(&self, settings: &Settings) -> Result<(), String> {
+        let text = std::fs::read_to_string(&self.path).unwrap_or_else(|_| DEFAULT_FILE.to_string());
+        let updated = set_all(&text, settings)?;
+        if updated != text {
+            write_atomically(&self.path, &updated).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Start a thread that polls the file every 200 ms and sends its text
     /// whenever it changes. Polling a single file's modification time costs
     /// nothing noticeable and works for editors that replace files on save.
     pub fn watch(&self) -> mpsc::Receiver<String> {
@@ -307,7 +335,7 @@ impl SettingsFile {
                 let stamp = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
                 let mut last: Option<SystemTime> = stamp(&path);
                 loop {
-                    std::thread::sleep(Duration::from_secs(1));
+                    std::thread::sleep(WATCH_INTERVAL);
                     let now = stamp(&path);
                     if now != last {
                         last = now;
@@ -330,6 +358,51 @@ fn set_ignored_apps(text: &str, apps: &[String]) -> Result<String, String> {
         array.push(a.as_str());
     }
     set_value(text, "rules", "ignored_apps", toml_edit::Value::Array(array))
+}
+
+fn click_name(c: ClickAction) -> &'static str {
+    match c {
+        ClickAction::Toggle => "toggle",
+        ClickAction::Menu => "menu",
+    }
+}
+
+fn mode_name(m: DisplayMode) -> &'static str {
+    match m {
+        DisplayMode::PerScreen => "per-screen",
+        DisplayMode::Global => "global",
+    }
+}
+
+/// Every setting written into `text`, keeping its comments.
+pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
+    use toml_edit::Value;
+    let mut out = text.to_string();
+    let mut set = |table: &str, key: &str, v: Value| -> Result<(), String> {
+        out = set_value(&out, table, key, v)?;
+        Ok(())
+    };
+    set("general", "start_enabled", s.general.start_enabled.into())?;
+    set("general", "launch_at_login", s.general.launch_at_login.into())?;
+    set("general", "menu_bar_click", click_name(s.general.menu_bar_click).into())?;
+    let e = &s.effect;
+    set("effect", "blur", e.blur.into())?;
+    set("effect", "blur_free", e.blur_free.into())?;
+    set("effect", "tint", e.tint.as_str().into())?;
+    set("effect", "tint_opacity", e.tint_opacity.into())?;
+    set("effect", "monochrome", e.monochrome.into())?;
+    set("effect", "opacity", e.opacity.into())?;
+    set("effect", "fade_ms", e.fade_ms.into())?;
+    set("displays", "mode", mode_name(s.displays.mode).into())?;
+    let mut apps = toml_edit::Array::new();
+    for a in &s.rules.ignored_apps {
+        apps.push(a.as_str());
+    }
+    set("rules", "ignored_apps", Value::Array(apps))?;
+    set("hotkeys", "toggle", s.hotkeys.toggle.as_str().into())?;
+    set("hotkeys", "ignore_app", s.hotkeys.ignore_app.as_str().into())?;
+    set("hotkeys", "settings", s.hotkeys.settings.as_str().into())?;
+    Ok(out)
 }
 
 /// Set `[table] key = value`, keeping comments, order and the key's own
@@ -413,6 +486,22 @@ mod tests {
         assert!(out.contains("launch_at_login = true"));
         assert!(out.contains("start_enabled = true        # blur as soon as Focal starts"));
         assert!(parse(&out).unwrap().0.general.launch_at_login);
+    }
+
+    #[test]
+    fn writing_everything_round_trips_and_keeps_comments() {
+        let mut s = Settings::default();
+        s.effect.blur = 12;
+        s.effect.tint = "#112233".into();
+        s.displays.mode = DisplayMode::Global;
+        s.general.menu_bar_click = ClickAction::Menu;
+        s.rules.ignored_apps.push("com.example.app".into());
+        s.hotkeys.toggle = String::new();
+        let out = set_all(DEFAULT_FILE, &s).unwrap();
+        assert!(out.contains("# Apps that switch the blur off"));
+        assert!(out.contains("blur = 12                   # 0–100"), "{out}");
+        assert_eq!(parse(&out).unwrap().0, s);
+        assert_eq!(set_all(DEFAULT_FILE, &Settings::default()).unwrap(), DEFAULT_FILE, "no-op write changes nothing");
     }
 
     #[test]

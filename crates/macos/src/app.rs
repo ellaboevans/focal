@@ -39,8 +39,7 @@ const REBUILD_DELAY: f64 = 0.5;
 const TICK: f64 = 0.25;
 
 pub fn settings_path() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
-    home.join("Library/Application Support/Focal/settings.toml")
+    settings::default_path()
 }
 
 struct Controller {
@@ -59,6 +58,9 @@ struct Controller {
     stack: Vec<u64>,
     own_pid: i32,
     rebuild_timer: Option<Retained<NSTimer>>,
+    /// The Settings window when run unbundled (dev), so a second request
+    /// does not start a second copy. Bundled, LaunchServices handles that.
+    settings_child: Option<std::process::Child>,
 }
 
 thread_local! {
@@ -175,6 +177,42 @@ impl Controller {
         self.render();
     }
 
+    /// Open the Settings window: a separate app, because this process may
+    /// never take focus (ADR-033). Bundled it is
+    /// `Focal.app/Contents/Helpers/Focal Settings.app`; in a dev build, the
+    /// `focal-settings` binary next to ours. Failing both, the file itself.
+    fn open_settings(&mut self) {
+        let exe = std::env::current_exe().ok();
+        let dir = exe.as_deref().and_then(|e| e.parent());
+        if let Some(helper) = dir.map(|d| d.join("../Helpers/Focal Settings.app")).filter(|p| p.exists()) {
+            // `open` launches it or brings the running copy forward.
+            match Process::new("/usr/bin/open").arg(&helper).spawn() {
+                Ok(_) => return,
+                Err(e) => log::error!("could not open {}: {e}", helper.display()),
+            }
+        }
+        if let Some(child) = &mut self.settings_child
+            && matches!(child.try_wait(), Ok(None))
+        {
+            log::info!("settings window already open (pid {})", child.id());
+            return;
+        }
+        if let Some(bin) = dir.map(|d| d.join("focal-settings")).filter(|p| p.exists()) {
+            match Process::new(&bin).spawn() {
+                Ok(child) => {
+                    self.settings_child = Some(child);
+                    return;
+                }
+                Err(e) => log::error!("could not start {}: {e}", bin.display()),
+            }
+        }
+        log::warn!("no Settings app found; opening the settings file instead");
+        // `open -t`: the default text editor, whatever owns .toml.
+        if let Err(e) = Process::new("/usr/bin/open").arg("-t").arg(&self.file.path).spawn() {
+            log::error!("could not open the settings file: {e}");
+        }
+    }
+
     fn run_action(&mut self, action: Action) {
         match action {
             Action::PersistIgnoredApps(apps) => {
@@ -190,12 +228,7 @@ impl Controller {
                 ]);
             }
             Action::SetLaunchAtLogin(on) => login::set(on),
-            Action::OpenSettings => {
-                // `open -t`: the default text editor, whatever owns .toml.
-                if let Err(e) = Process::new("/usr/bin/open").arg("-t").arg(&self.file.path).spawn() {
-                    log::error!("could not open the settings file: {e}");
-                }
-            }
+            Action::OpenSettings => self.open_settings(),
             Action::Quit => {
                 for o in &self.overlays {
                     o.close();
@@ -360,6 +393,7 @@ pub fn run() {
         stack: Vec::new(),
         own_pid: std::process::id() as i32,
         rebuild_timer: None,
+        settings_child: None,
     };
     for action in controller.engine.startup_actions() {
         controller.run_action(action);

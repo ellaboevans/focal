@@ -6,7 +6,9 @@
 use std::ffi::c_void;
 use std::ptr;
 
-use focal_core::hotkey::{Hotkey, Key};
+use focal_core::hotkey::Hotkey;
+
+use crate::keycodes::key_code;
 
 type OSStatus = i32;
 type EventTargetRef = *mut c_void;
@@ -88,34 +90,6 @@ impl HotkeyAction {
     fn from_id(id: u32) -> Option<Self> {
         [Self::Toggle, Self::IgnoreApp, Self::Settings].into_iter().find(|a| *a as u32 == id)
     }
-}
-
-fn key_code(key: Key) -> Option<u32> {
-    let code = match key {
-        Key::Char(c) => match c {
-            'a' => 0x00, 's' => 0x01, 'd' => 0x02, 'f' => 0x03, 'h' => 0x04, 'g' => 0x05,
-            'z' => 0x06, 'x' => 0x07, 'c' => 0x08, 'v' => 0x09, 'b' => 0x0B, 'q' => 0x0C,
-            'w' => 0x0D, 'e' => 0x0E, 'r' => 0x0F, 'y' => 0x10, 't' => 0x11, '1' => 0x12,
-            '2' => 0x13, '3' => 0x14, '4' => 0x15, '6' => 0x16, '5' => 0x17, '=' => 0x18,
-            '9' => 0x19, '7' => 0x1A, '-' => 0x1B, '8' => 0x1C, '0' => 0x1D, ']' => 0x1E,
-            'o' => 0x1F, 'u' => 0x20, '[' => 0x21, 'i' => 0x22, 'p' => 0x23, 'l' => 0x25,
-            'j' => 0x26, '\'' => 0x27, 'k' => 0x28, ';' => 0x29, '\\' => 0x2A, ',' => 0x2B,
-            '/' => 0x2C, 'n' => 0x2D, 'm' => 0x2E, '.' => 0x2F, '`' => 0x32,
-            _ => return None,
-        },
-        Key::F(n) => *[0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F, 0x69, 0x6B, 0x71, 0x6A, 0x40, 0x4F, 0x50, 0x5A]
-            .get(n.checked_sub(1)? as usize)?,
-        Key::Return => 0x24,
-        Key::Tab => 0x30,
-        Key::Space => 0x31,
-        Key::Delete => 0x33,
-        Key::Escape => 0x35,
-        Key::Left => 0x7B,
-        Key::Right => 0x7C,
-        Key::Down => 0x7D,
-        Key::Up => 0x7E,
-    };
-    Some(code)
 }
 
 fn modifiers(hk: &Hotkey) -> u32 {
@@ -201,12 +175,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maps_default_hotkeys() {
+    fn modifier_bits() {
         let hk = focal_core::hotkey::parse_hotkey("ctrl+alt+cmd+comma").unwrap().unwrap();
-        assert_eq!(key_code(hk.key), Some(0x2B));
         assert_eq!(modifiers(&hk), CMD | OPTION | CONTROL);
-        assert_eq!(key_code(Key::F(1)), Some(0x7A));
-        assert_eq!(key_code(Key::F(20)), Some(0x5A));
-        assert_eq!(key_code(Key::F(0)), None);
     }
 }

@@ -1,0 +1,741 @@
+// Focal Settings. Laid out like macOS System Settings: a sidebar of
+// sections and grouped cards. Every change applies immediately.
+
+import { Button, ComboBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+
+export struct IgnoredApp {
+    name: string,
+    id: string,
+    icon: image,
+    has-icon: bool,
+}
+
+export struct ShortcutSlot {
+    title: string,
+    label: string,
+    recording: bool,
+}
+
+export struct Swatch {
+    name: string,
+    label: string,
+    color: color,
+}
+
+export global Theme {
+    // The system accent colour, set from Rust.
+    in-out property <color> accent: #0a84ff;
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> window: dark ? #1e1e20 : #f5f5f7;
+    out property <color> sidebar: dark ? #252527 : #e8e8ec;
+    out property <color> card: dark ? #2c2c2e : #ffffff;
+    out property <color> line: dark ? #3a3a3c : #e1e1e6;
+    out property <color> text: dark ? #f5f5f7 : #1d1d1f;
+    out property <color> secondary: dark ? #98989d : #6e6e73;
+    out property <color> warning: dark ? #ff9f0a : #c45f00;
+}
+
+// ---------- building blocks ----------
+
+component SectionIcon inherits Rectangle {
+    in property <int> kind;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: kind == 0 ? #8e8e93 : kind == 1 ? #0a84ff : kind == 2 ? #30b0c7 : kind == 3 ? #ff453a : kind == 4 ? #bf5af2 : #636366;
+
+    // General: a toggle switch
+    if kind == 0: Rectangle {
+        width: 14px; height: 8px; border-radius: 4px; border-width: 1.5px; border-color: white;
+        Rectangle { x: 7px; width: 5px; height: 5px; border-radius: 2.5px; background: white; y: 1.5px; }
+    }
+    // Appearance: a half-filled circle
+    if kind == 1: Rectangle {
+        width: 12px; height: 12px; border-radius: 6px; border-width: 1.5px; border-color: white; clip: true;
+        Rectangle { x: 0; width: 6px; height: 12px; background: white; }
+    }
+    // Displays: a monitor
+    if kind == 2: Rectangle {
+        width: 14px; height: 14px;
+        Rectangle { y: 1px; width: 14px; height: 9px; border-radius: 1.5px; border-width: 1.5px; border-color: white; }
+        Rectangle { x: 4px; y: 11.5px; width: 6px; height: 1.5px; background: white; }
+    }
+    // Ignored apps: a "no" sign
+    if kind == 3: Rectangle {
+        width: 12px; height: 12px; border-radius: 6px; border-width: 1.5px; border-color: white;
+        Path { width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12; commands: "M 2.6 9.4 L 9.4 2.6"; stroke: white; stroke-width: 1.5px; }
+    }
+    // Shortcuts and About: a glyph
+    if kind >= 4: Text {
+        text: kind == 4 ? "⌘" : "i";
+        color: white;
+        font-size: kind == 4 ? 13px : 14px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component SidebarItem inherits Rectangle {
+    in property <string> text;
+    in property <int> kind;
+    in property <bool> selected;
+    callback clicked;
+    height: 32px;
+    border-radius: 7px;
+    background: selected ? Theme.accent : touch.has-hover ? (Theme.dark ? #ffffff10 : #0000000c) : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        spacing: 9px;
+        alignment: start;
+        SectionIcon { kind: root.kind; y: (parent.height - self.height) / 2; }
+        Text {
+            text: root.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            color: root.selected ? white : Theme.text;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component Card inherits Rectangle {
+    border-radius: 10px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.line;
+    VerticalLayout {
+        @children
+    }
+}
+
+component Row inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> last: false;
+    min-height: root.detail == "" ? 44px : 58px;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                font-size: 13px;
+                color: Theme.text;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: 11px;
+                color: Theme.secondary;
+                wrap: word-wrap;
+            }
+        }
+        // Controls keep their natural height, centred in the row.
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+    if !root.last: Rectangle {
+        x: 14px;
+        y: parent.height - 1px;
+        width: parent.width - 14px;
+        height: 1px;
+        background: Theme.line;
+    }
+}
+
+component CardTitle inherits Text {
+    font-size: 11px;
+    font-weight: 600;
+    color: Theme.secondary;
+}
+
+component PageHeader inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 4px;
+    padding-bottom: 6px;
+    Text { text: root.title; font-size: 22px; font-weight: 700; color: Theme.text; }
+    if root.subtitle != "": Text { text: root.subtitle; font-size: 12px; color: Theme.secondary; wrap: word-wrap; }
+}
+
+// macOS-style slider and switch in the system accent colour (the
+// built-in Cupertino ones are always blue).
+component AccentSlider inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in-out property <float> value;
+    callback changed(float);
+    height: 22px;
+    min-width: 120px;
+    horizontal-stretch: 1;
+    accessible-role: slider;
+    accessible-value: Math.round(root.value);
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+
+    function set-from(px: length) {
+        let t = Math.clamp((px - 10px) / (root.width - 20px), 0, 1);
+        let v = Math.round(root.minimum + t * (root.maximum - root.minimum));
+        if (v != root.value) {
+            root.value = v;
+            root.changed(v);
+        }
+    }
+
+    Rectangle {
+        y: (parent.height - 4px) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.dark ? #48484a : #d1d1d6;
+    }
+    Rectangle {
+        x: 0;
+        y: (parent.height - 4px) / 2;
+        width: knob.x + knob.width / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+    knob := Rectangle {
+        width: 20px;
+        height: 20px;
+        x: (root.width - self.width) * (root.value - root.minimum) / (root.maximum - root.minimum);
+        y: (parent.height - self.height) / 2;
+        border-radius: 10px;
+        background: white;
+        drop-shadow-blur: 3px;
+        drop-shadow-offset-y: 0.5px;
+        drop-shadow-color: #00000059;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.set-from(self.mouse-x);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.set-from(self.mouse-x);
+            }
+        }
+    }
+}
+
+component AccentSwitch inherits Rectangle {
+    in-out property <bool> checked;
+    callback toggled;
+    width: 38px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.checked ? Theme.accent : (Theme.dark ? #48484a : #d1d1d6);
+    animate background { duration: 150ms; }
+    accessible-role: checkbox;
+    accessible-checked: root.checked;
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        x: root.checked ? root.width - self.width - 2px : 2px;
+        y: 2px;
+        border-radius: 9px;
+        background: white;
+        drop-shadow-blur: 2px;
+        drop-shadow-offset-y: 0.5px;
+        drop-shadow-color: #00000059;
+        animate x { duration: 150ms; easing: ease-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+}
+
+component PercentSlider inherits HorizontalLayout {
+    in-out property <float> value;
+    in property <float> maximum: 100;
+    in property <string> unit: "%";
+    callback changed();
+    spacing: 10px;
+    width: 260px;
+    AccentSlider {
+        minimum: 0;
+        maximum: root.maximum;
+        value <=> root.value;
+        changed(v) => { root.changed(); }
+    }
+    Text {
+        text: Math.round(root.value) + root.unit;
+        width: 40px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        font-size: 12px;
+        color: Theme.secondary;
+    }
+}
+
+component RadioRow inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> checked;
+    in property <bool> last: false;
+    callback clicked;
+    min-height: 58px;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            border-width: root.checked ? 5px : 1.5px;
+            border-color: root.checked ? Theme.accent : Theme.secondary;
+            background: root.checked ? white : transparent;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.title; font-size: 13px; color: Theme.text; }
+            Text { text: root.detail; font-size: 11px; color: Theme.secondary; wrap: word-wrap; }
+        }
+    }
+    if !root.last: Rectangle {
+        x: 42px;
+        y: parent.height - 1px;
+        width: parent.width - 42px;
+        height: 1px;
+        background: Theme.line;
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component SwatchButton inherits Rectangle {
+    in property <color> fill;
+    in property <bool> selected;
+    in property <string> label;
+    callback clicked;
+    width: 26px;
+    height: 26px;
+    border-radius: 13px;
+    border-width: root.selected ? 2px : 0;
+    border-color: Theme.text;
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: root.fill;
+        border-width: 1px;
+        border-color: #80808040;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// ---------- the window ----------
+
+export component SettingsWindow inherits Window {
+    title: "Focal Settings";
+    preferred-width: 780px;
+    preferred-height: 560px;
+    min-width: 680px;
+    min-height: 460px;
+    background: Theme.window;
+    default-font-size: 13px;
+
+    in-out property <int> page: 1;
+
+    // General
+    in-out property <bool> start-enabled;
+    in-out property <bool> launch-at-login;
+    in-out property <int> click-action;
+    // Appearance
+    in-out property <float> blur;
+    in-out property <bool> blur-free;
+    in-out property <string> tint;
+    in-out property <float> tint-opacity;
+    in-out property <float> monochrome;
+    in-out property <float> overlay-opacity;
+    in property <[Swatch]> swatches;
+    in-out property <string> custom-tint;
+    in property <string> tint-error;
+    // Displays
+    in-out property <int> display-mode;
+    // Ignored apps
+    in property <[IgnoredApp]> ignored;
+    in property <[string]> running;
+    in-out property <int> running-index: 0;
+    // Shortcuts
+    in property <[ShortcutSlot]> shortcuts;
+    in property <string> shortcut-warning;
+    // About
+    in property <string> version;
+    in property <string> settings-path;
+    in property <string> log-path;
+    in property <string> file-error;
+
+    callback changed();
+    callback set-tint(string);
+    callback restore-appearance();
+    callback remove-ignored(int);
+    callback add-running(int);
+    callback choose-app();
+    callback record-shortcut(int);
+    callback clear-shortcut(int);
+    callback reveal-settings();
+    callback edit-settings();
+    callback reveal-log();
+
+    HorizontalLayout {
+        // Sidebar
+        Rectangle {
+            width: 210px;
+            background: Theme.sidebar;
+            VerticalLayout {
+                padding: 12px;
+                padding-top: 16px;
+                spacing: 2px;
+                alignment: start;
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-bottom: 12px;
+                    spacing: 9px;
+                    Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 14px;
+                        background: Theme.dark ? #3a3a3c : #ffffff;
+                        Rectangle {
+                            width: 16px; height: 16px; border-radius: 8px; border-width: 2px; border-color: Theme.accent; clip: true;
+                            Rectangle { x: 0; width: 8px; height: 16px; background: Theme.accent; }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: "Focal"; font-size: 15px; font-weight: 700; color: Theme.text; }
+                        Text { text: "Settings"; font-size: 11px; color: Theme.secondary; }
+                    }
+                }
+                for item[i] in [
+                    { text: "General", kind: 0 },
+                    { text: "Appearance", kind: 1 },
+                    { text: "Displays", kind: 2 },
+                    { text: "Ignored Apps", kind: 3 },
+                    { text: "Shortcuts", kind: 4 },
+                    { text: "About", kind: 5 },
+                ]: SidebarItem {
+                    text: item.text;
+                    kind: item.kind;
+                    selected: root.page == i;
+                    clicked => { root.page = i; }
+                }
+            }
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                background: Theme.line;
+            }
+        }
+
+        // Content
+        ScrollView {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding: 28px;
+                padding-top: 24px;
+                spacing: 12px;
+                alignment: start;
+
+                if root.file-error != "": Rectangle {
+                    border-radius: 8px;
+                    background: Theme.warning.with-alpha(0.15);
+                    HorizontalLayout {
+                        padding: 10px;
+                        Text { text: root.file-error; color: Theme.warning; font-size: 12px; wrap: word-wrap; }
+                    }
+                }
+
+                // ----- General -----
+                if root.page == 0: VerticalLayout {
+                    spacing: 12px;
+                    PageHeader { title: "General"; subtitle: "Changes apply immediately."; }
+                    Card {
+                        Row {
+                            title: "Blur when Focal starts";
+                            AccentSwitch {
+                                checked <=> root.start-enabled;
+                                toggled => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            title: "Launch at login";
+                            detail: "Start Focal automatically when you log in.";
+                            AccentSwitch {
+                                checked <=> root.launch-at-login;
+                                toggled => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            title: "Clicking the menu-bar icon";
+                            detail: "Right-click or Control-click always opens the menu.";
+                            last: true;
+                            ComboBox {
+                                width: 220px;
+                                model: ["Turns the blur on or off", "Opens the menu"];
+                                current-index <=> root.click-action;
+                                selected(v) => { root.changed(); }
+                            }
+                        }
+                    }
+                }
+
+                // ----- Appearance -----
+                if root.page == 1: VerticalLayout {
+                    spacing: 12px;
+                    PageHeader { title: "Appearance"; subtitle: "How everything behind the window you are using looks. Changes apply immediately."; }
+                    CardTitle { text: "BLUR"; }
+                    Card {
+                        Row {
+                            title: "Strength";
+                            PercentSlider {
+                                value <=> root.blur;
+                                changed => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            title: "Blur-free";
+                            detail: "Keep the tint and monochrome, without blurring.";
+                            last: true;
+                            AccentSwitch {
+                                checked <=> root.blur-free;
+                                toggled => { root.changed(); }
+                            }
+                        }
+                    }
+                    CardTitle { text: "TINT"; }
+                    Card {
+                        Row {
+                            title: "Colour";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: end;
+                                for s in root.swatches: SwatchButton {
+                                    fill: s.color;
+                                    label: s.label;
+                                    selected: root.tint == s.name;
+                                    clicked => { root.set-tint(s.name); }
+                                }
+                            }
+                        }
+                        Row {
+                            title: "Custom colour";
+                            detail: root.tint-error != "" ? root.tint-error : "A hex value such as #4060ff. Press Return to apply.";
+                            LineEdit {
+                                width: 120px;
+                                placeholder-text: "#rrggbb";
+                                text <=> root.custom-tint;
+                                accepted(t) => { root.set-tint(t); }
+                            }
+                        }
+                        Row {
+                            title: "Strength";
+                            last: true;
+                            PercentSlider {
+                                value <=> root.tint-opacity;
+                                changed => { root.changed(); }
+                            }
+                        }
+                    }
+                    CardTitle { text: "COLOUR AND OPACITY"; }
+                    Card {
+                        Row {
+                            title: "Monochrome";
+                            detail: "Drain the colour from everything behind.";
+                            PercentSlider {
+                                value <=> root.monochrome;
+                                changed => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            title: "Opacity";
+                            detail: "How strongly the effect covers the background.";
+                            last: true;
+                            PercentSlider {
+                                value <=> root.overlay-opacity;
+                                changed => { root.changed(); }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        Button {
+                            text: "Restore Defaults";
+                            clicked => { root.restore-appearance(); }
+                        }
+                    }
+                }
+
+                // ----- Displays -----
+                if root.page == 2: VerticalLayout {
+                    spacing: 12px;
+                    PageHeader { title: "Displays"; subtitle: "What stays sharp when you use more than one display."; }
+                    Card {
+                        RadioRow {
+                            title: "Each display";
+                            detail: "Every display keeps its own front window sharp.";
+                            checked: root.display-mode == 0;
+                            clicked => { root.display-mode = 0; root.changed(); }
+                        }
+                        RadioRow {
+                            title: "Focused window only";
+                            detail: "Only the window you are using is sharp; other displays are fully blurred.";
+                            checked: root.display-mode == 1;
+                            last: true;
+                            clicked => { root.display-mode = 1; root.changed(); }
+                        }
+                    }
+                }
+
+                // ----- Ignored apps -----
+                if root.page == 3: VerticalLayout {
+                    spacing: 12px;
+                    PageHeader { title: "Ignored Apps"; subtitle: "The blur turns off while one of these apps is in front. You can also press the Ignore shortcut in any app."; }
+                    Card {
+                        if root.ignored.length == 0: Row { title: "No ignored apps"; last: true; }
+                        for app[i] in root.ignored: Rectangle {
+                            min-height: 52px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 14px;
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 32px;
+                                    if app.has-icon: Image {
+                                        source: app.icon;
+                                        width: 32px;
+                                        height: 32px;
+                                    }
+                                    if !app.has-icon: Rectangle {
+                                        width: 28px; height: 28px; border-radius: 7px;
+                                        background: Theme.line;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    horizontal-stretch: 1;
+                                    Text { text: app.name; font-size: 13px; color: Theme.text; }
+                                    Text { text: app.id; font-size: 11px; color: Theme.secondary; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: "Remove";
+                                        clicked => { root.remove-ignored(i); }
+                                    }
+                                }
+                            }
+                            if i < root.ignored.length - 1: Rectangle {
+                                x: 54px;
+                                y: parent.height - 1px;
+                                width: parent.width - 54px;
+                                height: 1px;
+                                background: Theme.line;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        ComboBox {
+                            width: 240px;
+                            model: root.running;
+                            current-index <=> root.running-index;
+                            selected(v) => {
+                                if (root.running-index > 0) {
+                                    root.add-running(root.running-index - 1);
+                                    root.running-index = 0;
+                                }
+                            }
+                        }
+                        Button {
+                            text: "Choose App…";
+                            clicked => { root.choose-app(); }
+                        }
+                    }
+                }
+
+                // ----- Shortcuts -----
+                if root.page == 4: VerticalLayout {
+                    spacing: 12px;
+                    PageHeader { title: "Shortcuts"; subtitle: "Click a shortcut, then press the new key combination (with ⌃, ⌥ or ⌘). Esc cancels."; }
+                    Card {
+                        for s[i] in root.shortcuts: Row {
+                            title: s.title;
+                            last: i == root.shortcuts.length - 1;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Button {
+                                    width: 150px;
+                                    text: s.recording ? "Press keys…" : s.label;
+                                    primary: s.recording;
+                                    clicked => { root.record-shortcut(i); }
+                                }
+                                Button {
+                                    text: "Clear";
+                                    enabled: s.label != "None" && !s.recording;
+                                    clicked => { root.clear-shortcut(i); }
+                                }
+                            }
+                        }
+                    }
+                    if root.shortcut-warning != "": Text {
+                        text: root.shortcut-warning;
+                        color: Theme.warning;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                // ----- About -----
+                if root.page == 5: VerticalLayout {
+                    spacing: 12px;
+                    PageHeader { title: "Focal " + root.version; subtitle: "Blurs everything but the window you are using. No permissions, no network."; }
+                    Card {
+                        Row {
+                            title: "Settings file";
+                            detail: root.settings-path;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Button { text: "Edit as Text"; clicked => { root.edit-settings(); } }
+                                Button { text: "Show in Finder"; clicked => { root.reveal-settings(); } }
+                            }
+                        }
+                        Row {
+                            title: "Log";
+                            detail: root.log-path;
+                            last: true;
+                            Button { text: "Show in Finder"; clicked => { root.reveal-log(); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

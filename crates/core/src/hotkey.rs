@@ -87,6 +87,37 @@ pub fn parse_hotkey(text: &str) -> Result<Option<Hotkey>, String> {
     Ok(Some(hk))
 }
 
+impl Hotkey {
+    /// The settings-file form, e.g. `ctrl+alt+cmd+comma` (the inverse of
+    /// [`parse_hotkey`]).
+    pub fn spec(&self) -> String {
+        let mut parts: Vec<String> = [(self.ctrl, "ctrl"), (self.alt, "alt"), (self.shift, "shift"), (self.cmd, "cmd")]
+            .into_iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, n)| n.to_string())
+            .collect();
+        parts.push(match self.key {
+            Key::Char(',') => "comma".into(),
+            Key::Char('.') => "period".into(),
+            Key::Char('-') => "minus".into(),
+            Key::Char('=') => "equal".into(),
+            Key::Char('/') => "slash".into(),
+            Key::Char(c) => c.to_string(),
+            Key::F(n) => format!("f{n}"),
+            Key::Space => "space".into(),
+            Key::Tab => "tab".into(),
+            Key::Return => "return".into(),
+            Key::Escape => "escape".into(),
+            Key::Delete => "delete".into(),
+            Key::Left => "left".into(),
+            Key::Right => "right".into(),
+            Key::Up => "up".into(),
+            Key::Down => "down".into(),
+        });
+        parts.join("+")
+    }
+}
+
 impl fmt::Display for Hotkey {
     /// macOS-style symbols, e.g. ⌃⌥⌘F.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -123,6 +154,14 @@ mod tests {
         assert_eq!(hk.to_string(), "⌃⌥⌘F");
         assert_eq!(parse_hotkey("Control + Option + Command + comma").unwrap().unwrap().key, Key::Char(','));
         assert_eq!(parse_hotkey("f13").unwrap().unwrap().key, Key::F(13));
+    }
+
+    #[test]
+    fn spec_round_trips() {
+        for text in ["ctrl+alt+cmd+f", "ctrl+alt+cmd+comma", "shift+cmd+f13", "alt+cmd+space", "ctrl+cmd+;"] {
+            let hk = parse_hotkey(text).unwrap().unwrap();
+            assert_eq!(parse_hotkey(&hk.spec()).unwrap(), Some(hk), "{text}");
+        }
     }
 
     #[test]

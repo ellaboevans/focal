@@ -4,8 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 mode="${FOCAL_BUILD_MODE:-release}"
 case "$mode" in
-  debug) cargo build --locked ;;
-  release) cargo build --release --locked ;;
+  debug) cargo build --locked -p focal -p focal-settings ;;
+  release) cargo build --release --locked -p focal -p focal-settings ;;
   *) printf "Unknown build mode: %s\n" "$mode" >&2; exit 1 ;;
 esac
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
@@ -38,6 +38,29 @@ $icon_key
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+# The Settings window is its own regular app (ADR-033): the overlay process
+# may never take focus, so it cannot own a window you type into. Focal opens
+# it from the menu or the Settings shortcut.
+helper="$app/Contents/Helpers/Focal Settings.app"
+mkdir -p "$helper/Contents/MacOS" "$helper/Contents/Resources"
+cp "target/$mode/focal-settings" "$helper/Contents/MacOS/focal-settings"
+[ -f assets/AppIcon.icns ] && cp assets/AppIcon.icns "$helper/Contents/Resources/AppIcon.icns"
+cat > "$helper/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>focal-settings</string>
+<key>CFBundleIdentifier</key><string>uk.co.degreat.Focal.Settings</string>
+<key>CFBundleName</key><string>Focal Settings</string>
+<key>CFBundleDisplayName</key><string>Focal Settings</string>
+$icon_key
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
 # Focal needs no permissions, but macOS ties the login item (and any future
 # opt-in permission) to the app's signature. An ad-hoc signature is just a
 # hash of this build, so every update looks like a new app. A real identity
@@ -65,5 +88,7 @@ if [ -z "$identity" ]; then
   identity="-"
   printf 'No signing identity found: signing ad hoc, so Launch at Login may need re-approving after each update.\n' >&2
 fi
-codesign --force --deep --sign "$identity" "$app"
+# Inside out: the helper first, then the app that contains it.
+codesign --force --sign "$identity" "$helper"
+codesign --force --sign "$identity" "$app"
 printf 'Built %s (signed by %s)\n' "$app" "$identity"

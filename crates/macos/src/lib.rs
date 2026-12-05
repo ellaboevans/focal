@@ -6,6 +6,7 @@
 mod app;
 mod displays;
 mod hotkeys;
+pub mod keycodes;
 mod login;
 mod overlay;
 mod statusbar;
