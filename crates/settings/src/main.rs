@@ -14,7 +14,7 @@ use slint::{Color, ComponentHandle, ModelRc, SharedString, Timer, TimerMode, Vec
 
 use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
-use focal_core::settings::{self, ClickAction, DisplayMode, Effect, Settings, SettingsFile};
+use focal_core::settings::{self, ClickAction, DisplayMode, Edge, Effect, Settings, SettingsFile, Texture};
 
 slint::include_modules!();
 
@@ -72,6 +72,23 @@ fn show(ui: &SettingsWindow, state: &State) {
     ui.set_monochrome(e.monochrome as f32);
     ui.set_overlay_opacity(e.opacity as f32);
     ui.set_fade_ms(e.fade_ms as f32);
+    ui.set_texture_kind(match e.texture {
+        Texture::None => 0,
+        Texture::Grain => 1,
+        Texture::Frost => 2,
+        Texture::Mist => 3,
+    });
+    ui.set_texture_strength(e.texture_strength as f32);
+    let g = &s.gradient;
+    ui.set_gradient_edge(match g.edge {
+        Edge::None => 0,
+        Edge::Bottom => 1,
+        Edge::Top => 2,
+        Edge::Left => 3,
+        Edge::Right => 4,
+    });
+    ui.set_gradient_reach(g.reach as f32);
+    ui.set_gradient_softness(g.softness as f32);
     ui.set_display_mode(match s.displays.mode {
         DisplayMode::PerScreen => 0,
         DisplayMode::Global => 1,
@@ -127,6 +144,17 @@ fn read(ui: &SettingsWindow, s: &mut Settings) {
     s.effect.opacity = ui.get_overlay_opacity().round() as i64;
     // Whole tens of milliseconds: finer steps cannot be seen.
     s.effect.fade_ms = ((ui.get_fade_ms() / 10.0).round() * 10.0) as i64;
+    s.effect.texture = [Texture::None, Texture::Grain, Texture::Frost, Texture::Mist]
+        .get(ui.get_texture_kind() as usize)
+        .copied()
+        .unwrap_or(Texture::None);
+    s.effect.texture_strength = ui.get_texture_strength().round() as i64;
+    s.gradient.edge = [Edge::None, Edge::Bottom, Edge::Top, Edge::Left, Edge::Right]
+        .get(ui.get_gradient_edge() as usize)
+        .copied()
+        .unwrap_or(Edge::None);
+    s.gradient.reach = ui.get_gradient_reach().round() as i64;
+    s.gradient.softness = ui.get_gradient_softness().round() as i64;
     s.displays.mode = if ui.get_display_mode() == 1 { DisplayMode::Global } else { DisplayMode::PerScreen };
 }
 
@@ -229,7 +257,27 @@ fn main() -> Result<(), slint::PlatformError> {
         let (ui, state, save) = (ui.as_weak(), state.clone(), schedule_save.clone());
         move || {
             let ui = ui.unwrap();
-            state.borrow_mut().settings.effect = Effect::default();
+            {
+                // The texture lives on its own page, with its own reset.
+                let e = &mut state.borrow_mut().settings.effect;
+                *e = Effect { texture: e.texture, texture_strength: e.texture_strength, ..Effect::default() };
+            }
+            show(&ui, &state.borrow());
+            save();
+        }
+    });
+
+    ui.on_restore_shape({
+        let (ui, state, save) = (ui.as_weak(), state.clone(), schedule_save.clone());
+        move || {
+            let ui = ui.unwrap();
+            {
+                let s = &mut state.borrow_mut().settings;
+                let d = Effect::default();
+                s.gradient = Default::default();
+                s.effect.texture = d.texture;
+                s.effect.texture_strength = d.texture_strength;
+            }
             show(&ui, &state.borrow());
             save();
         }
@@ -389,7 +437,7 @@ fn screenshot_pages(ui: &SettingsWindow, dir: String) -> Timer {
         step.set(n + 1);
         // Even steps switch page, odd steps capture it once it has drawn.
         let page = n / 2;
-        if page > 5 {
+        if page > 6 {
             let _ = slint::quit_event_loop();
             return;
         }

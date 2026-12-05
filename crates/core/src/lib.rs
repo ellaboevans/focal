@@ -11,10 +11,11 @@ pub mod geometry;
 pub mod hotkey;
 pub mod plan;
 pub mod settings;
+pub mod texture;
 
 pub use command::{Command, Source, Suspension};
 pub use engine::{Action, Engine, Status};
 pub use fade::{Fader, SlotView, Target};
 pub use geometry::{App, Display, DisplayId, Rect, Snapshot, Window, WindowId};
-pub use plan::{Bypass, EffectParams, OverlayPlan, Plan};
+pub use plan::{Bypass, EffectParams, GradientParams, OverlayPlan, Plan};
 pub use settings::{Resolved, Settings, SettingsFile};

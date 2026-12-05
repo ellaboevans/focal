@@ -19,6 +19,7 @@ pub struct Settings {
     pub version: i64,
     pub general: General,
     pub effect: Effect,
+    pub gradient: Gradient,
     pub displays: Displays,
     pub rules: Rules,
     pub hotkeys: Hotkeys,
@@ -58,6 +59,45 @@ pub struct Effect {
     pub opacity: i64,
     /// 0–1000 ms.
     pub fade_ms: i64,
+    /// A surface texture over the blur.
+    pub texture: Texture,
+    /// 0–100.
+    pub texture_strength: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Texture {
+    None,
+    /// Fine film grain.
+    Grain,
+    /// Frosted glass: a cloudy haze with fine sparkle.
+    Frost,
+    /// Fogged glass with condensation droplets.
+    Mist,
+}
+
+/// Limit the blur to a band that is deepest at one screen edge and fades
+/// out towards the opposite one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gradient {
+    pub edge: Edge,
+    /// 0–100: how far across the screen the blur reaches from the edge.
+    pub reach: i64,
+    /// 0–100: 0 = a hard line at the reach; 100 = fading over all of it.
+    pub softness: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Edge {
+    /// No gradient: blur the whole screen.
+    None,
+    Bottom,
+    Top,
+    Left,
+    Right,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +137,7 @@ impl Default for Settings {
             version: VERSION,
             general: General::default(),
             effect: Effect::default(),
+            gradient: Gradient::default(),
             displays: Displays::default(),
             rules: Rules::default(),
             hotkeys: Hotkeys::default(),
@@ -120,7 +161,15 @@ impl Default for Effect {
             monochrome: 0,
             opacity: 100,
             fade_ms: 220,
+            texture: Texture::None,
+            texture_strength: 40,
         }
+    }
+}
+
+impl Default for Gradient {
+    fn default() -> Self {
+        Self { edge: Edge::None, reach: 60, softness: 70 }
     }
 }
 
@@ -176,6 +225,9 @@ impl Settings {
             ("effect.monochrome", &mut e.monochrome, 0, 100),
             ("effect.opacity", &mut e.opacity, 0, 100),
             ("effect.fade_ms", &mut e.fade_ms, 0, 1000),
+            ("effect.texture_strength", &mut e.texture_strength, 0, 100),
+            ("gradient.reach", &mut self.gradient.reach, 0, 100),
+            ("gradient.softness", &mut self.gradient.softness, 0, 100),
         ] {
             let clamped = (*value).clamp(lo, hi);
             if clamped != *value {
@@ -241,6 +293,14 @@ tint_opacity = 15           # 0–100
 monochrome = 0              # 0–100 (100 = greyscale)
 opacity = 100               # 0–100
 fade_ms = 220               # 0–1000: fading in, out and between windows
+texture = "none"            # "none", "grain", "frost" or "mist" (fogged glass with droplets)
+texture_strength = 40       # 0–100
+
+[gradient]
+# Blur only part of the screen: deepest at one edge, fading out towards the other.
+edge = "none"               # "none" (whole screen), "bottom", "top", "left" or "right"
+reach = 60                  # 0–100: how far across the screen the blur goes
+softness = 70               # 0–100: 0 = a hard line, 100 = fades over the whole reach
 
 [displays]
 mode = "per-screen"         # "per-screen": each display keeps its front window sharp; "global": only the focused window
@@ -367,6 +427,25 @@ fn click_name(c: ClickAction) -> &'static str {
     }
 }
 
+pub fn texture_name(t: Texture) -> &'static str {
+    match t {
+        Texture::None => "none",
+        Texture::Grain => "grain",
+        Texture::Frost => "frost",
+        Texture::Mist => "mist",
+    }
+}
+
+pub fn edge_name(e: Edge) -> &'static str {
+    match e {
+        Edge::None => "none",
+        Edge::Bottom => "bottom",
+        Edge::Top => "top",
+        Edge::Left => "left",
+        Edge::Right => "right",
+    }
+}
+
 fn mode_name(m: DisplayMode) -> &'static str {
     match m {
         DisplayMode::PerScreen => "per-screen",
@@ -393,6 +472,12 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("effect", "monochrome", e.monochrome.into())?;
     set("effect", "opacity", e.opacity.into())?;
     set("effect", "fade_ms", e.fade_ms.into())?;
+    set("effect", "texture", texture_name(e.texture).into())?;
+    set("effect", "texture_strength", e.texture_strength.into())?;
+    let g = &s.gradient;
+    set("gradient", "edge", edge_name(g.edge).into())?;
+    set("gradient", "reach", g.reach.into())?;
+    set("gradient", "softness", g.softness.into())?;
     set("displays", "mode", mode_name(s.displays.mode).into())?;
     let mut apps = toml_edit::Array::new();
     for a in &s.rules.ignored_apps {

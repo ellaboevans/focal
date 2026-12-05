@@ -4,7 +4,7 @@
 
 use crate::color::TintColor;
 use crate::geometry::{DisplayId, Snapshot, WindowId};
-use crate::settings::{DisplayMode, Resolved, Settings};
+use crate::settings::{DisplayMode, Edge, Resolved, Settings, Texture};
 
 /// Why there is no overlay even though Focal is on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +40,45 @@ pub struct EffectParams {
     /// Overall overlay opacity, 0–1.
     pub opacity: f64,
     pub fade_ms: u32,
+    /// `None`: blur the whole screen.
+    pub gradient: Option<GradientParams>,
+    pub texture: Texture,
+    /// Opacity of the texture layer, 0–1.
+    pub texture_alpha: f64,
+}
+
+/// The blur is deepest at `edge` and fades out by `reach` (fractions of
+/// the screen measured from that edge).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GradientParams {
+    /// Never `Edge::None`.
+    pub edge: Edge,
+    /// 0–1.
+    pub reach: f64,
+    /// 0–1, a share of `reach`.
+    pub softness: f64,
+}
+
+impl GradientParams {
+    /// Mask stops as (distance from the edge 0–1, alpha 0–1), increasing in
+    /// distance. Full strength up to where the soft part starts, then an
+    /// eased fall to 0 at `reach`: a straight ramp shows a visible band
+    /// where it starts.
+    pub fn stops(&self) -> Vec<(f64, f64)> {
+        const STEPS: usize = 12;
+        let reach = self.reach.clamp(0.0, 1.0);
+        let solid = reach * (1.0 - self.softness.clamp(0.0, 1.0));
+        let mut stops = vec![(0.0, 1.0), (solid, 1.0)];
+        if reach > solid {
+            for i in 1..STEPS {
+                let t = i as f64 / STEPS as f64;
+                stops.push((solid + (reach - solid) * t, 1.0 - t * t * (3.0 - 2.0 * t)));
+            }
+        }
+        stops.push((reach, 0.0));
+        stops.push((1.0, 0.0));
+        stops
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +108,13 @@ pub fn effect_params(settings: &Settings, resolved: &Resolved) -> EffectParams {
         tint_alpha: e.tint_opacity.clamp(0, 100) as f64 / 100.0 * MAX_TINT_ALPHA,
         opacity: e.opacity.clamp(0, 100) as f64 / 100.0,
         fade_ms: e.fade_ms.clamp(0, 1000) as u32,
+        gradient: (settings.gradient.edge != Edge::None).then(|| GradientParams {
+            edge: settings.gradient.edge,
+            reach: settings.gradient.reach.clamp(0, 100) as f64 / 100.0,
+            softness: settings.gradient.softness.clamp(0, 100) as f64 / 100.0,
+        }),
+        texture: e.texture,
+        texture_alpha: e.texture_strength.clamp(0, 100) as f64 / 100.0,
     }
 }
 
@@ -134,6 +180,23 @@ mod tests {
             ],
             frontmost: Some(App { pid: front_pid, id: Some(front_id.into()), name: None }),
         }
+    }
+
+    #[test]
+    fn gradient_stops() {
+        let g = |reach, softness| GradientParams { edge: Edge::Bottom, reach, softness }.stops();
+        // Hard edge: solid to the reach, then nothing.
+        assert_eq!(g(0.5, 0.0), vec![(0.0, 1.0), (0.5, 1.0), (0.5, 0.0), (1.0, 0.0)]);
+        let soft = g(0.6, 0.5);
+        assert_eq!(soft[1], (0.3, 1.0), "solid for the first half of the reach");
+        assert_eq!(soft[soft.len() - 2], (0.6, 0.0));
+        assert!(soft.windows(2).all(|w| w[0].0 <= w[1].0 && w[0].1 >= w[1].1), "monotonic: {soft:?}");
+        // Gradient off: no params at all.
+        let mut s = Settings::default();
+        let r = resolved(&mut s);
+        assert!(effect_params(&s, &r).gradient.is_none());
+        s.gradient.edge = Edge::Top;
+        assert_eq!(effect_params(&s, &r).gradient.map(|g| g.edge), Some(Edge::Top));
     }
 
     #[test]

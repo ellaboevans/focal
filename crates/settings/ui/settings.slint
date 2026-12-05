@@ -42,7 +42,7 @@ component SectionIcon inherits Rectangle {
     width: 22px;
     height: 22px;
     border-radius: 6px;
-    background: kind == 0 ? #8e8e93 : kind == 1 ? #0a84ff : kind == 2 ? #30b0c7 : kind == 3 ? #ff453a : kind == 4 ? #bf5af2 : #636366;
+    background: kind == 0 ? #8e8e93 : kind == 1 ? #0a84ff : kind == 2 ? #30b0c7 : kind == 3 ? #ff453a : kind == 4 ? #bf5af2 : kind == 6 ? #ff9f0a : #636366;
 
     // General: a toggle switch
     if kind == 0: Rectangle {
@@ -65,8 +65,15 @@ component SectionIcon inherits Rectangle {
         width: 12px; height: 12px; border-radius: 6px; border-width: 1.5px; border-color: white;
         Path { width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12; commands: "M 2.6 9.4 L 9.4 2.6"; stroke: white; stroke-width: 1.5px; }
     }
+    // Gradient & Texture: a pane fading from solid at the bottom, dotted
+    if kind == 6: Rectangle {
+        width: 12px; height: 12px; border-radius: 2.5px; border-width: 1.5px; border-color: white;
+        background: @linear-gradient(0deg, white 0%, white 30%, #ffffff00 85%);
+        Rectangle { x: 3px; y: 3px; width: 1.5px; height: 1.5px; border-radius: 0.75px; background: white; }
+        Rectangle { x: 7px; y: 4.5px; width: 1.5px; height: 1.5px; border-radius: 0.75px; background: white; }
+    }
     // Shortcuts and About: a glyph
-    if kind >= 4: Text {
+    if kind == 4 || kind == 5: Text {
         text: kind == 4 ? "⌘" : "i";
         color: white;
         font-size: kind == 4 ? 13px : 14px;
@@ -373,6 +380,11 @@ export component SettingsWindow inherits Window {
     in-out property <float> monochrome;
     in-out property <float> overlay-opacity;
     in-out property <float> fade-ms;
+    in-out property <int> gradient-edge;
+    in-out property <float> gradient-reach;
+    in-out property <float> gradient-softness;
+    in-out property <int> texture-kind;
+    in-out property <float> texture-strength;
     in property <[Swatch]> swatches;
     in-out property <string> custom-tint;
     in property <string> tint-error;
@@ -394,6 +406,7 @@ export component SettingsWindow inherits Window {
     callback changed();
     callback set-tint(string);
     callback restore-appearance();
+    callback restore-shape();
     callback remove-ignored(int);
     callback add-running(int);
     callback choose-app();
@@ -433,18 +446,21 @@ export component SettingsWindow inherits Window {
                         Text { text: "Settings"; font-size: 11px; color: Theme.secondary; }
                     }
                 }
-                for item[i] in [
-                    { text: "General", kind: 0 },
-                    { text: "Appearance", kind: 1 },
-                    { text: "Displays", kind: 2 },
-                    { text: "Ignored Apps", kind: 3 },
-                    { text: "Shortcuts", kind: 4 },
-                    { text: "About", kind: 5 },
+                // `page` numbers stay fixed as pages are added; the order here is
+                // what the sidebar shows.
+                for item in [
+                    { text: "General", kind: 0, page: 0 },
+                    { text: "Appearance", kind: 1, page: 1 },
+                    { text: "Gradient & Texture", kind: 6, page: 6 },
+                    { text: "Displays", kind: 2, page: 2 },
+                    { text: "Ignored Apps", kind: 3, page: 3 },
+                    { text: "Shortcuts", kind: 4, page: 4 },
+                    { text: "About", kind: 5, page: 5 },
                 ]: SidebarItem {
                     text: item.text;
                     kind: item.kind;
-                    selected: root.page == i;
-                    clicked => { root.page = i; }
+                    selected: root.page == item.page;
+                    clicked => { root.page = item.page; }
                 }
             }
             Rectangle {
@@ -602,6 +618,72 @@ export component SettingsWindow inherits Window {
                         Button {
                             text: "Restore Defaults";
                             clicked => { root.restore-appearance(); }
+                        }
+                    }
+                }
+
+                // ----- Gradient & Texture -----
+                if root.page == 6: VerticalLayout {
+                    spacing: 12px;
+                    PageHeader { title: "Gradient & Texture"; subtitle: "Blur only part of the screen, and give the blur a surface. Changes apply immediately."; }
+                    CardTitle { text: "GRADIENT"; }
+                    Card {
+                        Row {
+                            title: "Blur is deepest at";
+                            detail: "It fades out towards the opposite edge.";
+                            last: root.gradient-edge == 0;
+                            ComboBox {
+                                width: 220px;
+                                model: ["Everywhere (no gradient)", "The bottom", "The top", "The left", "The right"];
+                                current-index <=> root.gradient-edge;
+                                selected(v) => { root.changed(); }
+                            }
+                        }
+                        if root.gradient-edge != 0: Row {
+                            title: "Reach";
+                            detail: "How far across the screen the blur goes.";
+                            PercentSlider {
+                                value <=> root.gradient-reach;
+                                changed => { root.changed(); }
+                            }
+                        }
+                        if root.gradient-edge != 0: Row {
+                            title: "Softness";
+                            detail: "0% ends in a hard line; 100% fades over the whole reach.";
+                            last: true;
+                            PercentSlider {
+                                value <=> root.gradient-softness;
+                                changed => { root.changed(); }
+                            }
+                        }
+                    }
+                    CardTitle { text: "TEXTURE"; }
+                    Card {
+                        Row {
+                            title: "Surface";
+                            detail: root.texture-kind == 1 ? "Fine film grain." : root.texture-kind == 2 ? "Frosted glass: a cloudy haze with fine sparkle." : root.texture-kind == 3 ? "Fogged glass with condensation droplets." : "Just the blur.";
+                            last: root.texture-kind == 0;
+                            ComboBox {
+                                width: 220px;
+                                model: ["None", "Grain", "Frost", "Mist"];
+                                current-index <=> root.texture-kind;
+                                selected(v) => { root.changed(); }
+                            }
+                        }
+                        if root.texture-kind != 0: Row {
+                            title: "Strength";
+                            last: true;
+                            PercentSlider {
+                                value <=> root.texture-strength;
+                                changed => { root.changed(); }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        Button {
+                            text: "Restore Defaults";
+                            clicked => { root.restore-shape(); }
                         }
                     }
                 }

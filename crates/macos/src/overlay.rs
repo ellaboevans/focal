@@ -15,10 +15,16 @@ use objc2_app_kit::{
     NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{NSNumber, NSPoint, NSRect, ns_string};
-use objc2_quartz_core::{CALayer, CATransaction};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColor, CGColorSpace, CGImage, CGImageAlphaInfo,
+};
+use objc2_foundation::NSArray;
+use objc2_quartz_core::{CAGradientLayer, CALayer, CATransaction};
 
-use focal_core::{EffectParams, Fader};
 use focal_core::color::Rgb;
+use focal_core::settings::{Edge, Texture};
+use focal_core::{EffectParams, Fader, GradientParams, texture};
 
 use crate::displays::Screen;
 use crate::windowlist::directly_below;
@@ -169,7 +175,63 @@ pub struct Overlay {
     window: Retained<NSWindow>,
     effect: Retained<EffectView>,
     tint: Retained<NSView>,
+    texture: Retained<NSView>,
     last_tint: Cell<Option<(Rgb, f64)>>,
+    last_gradient: Cell<Option<Option<GradientParams>>>,
+    last_texture: Cell<Option<(Texture, f64)>>,
+}
+
+thread_local! {
+    /// One image per texture kind, shared by every overlay's tiles.
+    static TILES: std::cell::RefCell<Vec<(Texture, objc2_core_foundation::CFRetained<CGImage>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn tile_image(t: Texture) -> Option<objc2_core_foundation::CFRetained<CGImage>> {
+    if let Some(img) = TILES.with(|c| c.borrow().iter().find(|(k, _)| *k == t).map(|(_, i)| i.clone())) {
+        return Some(img);
+    }
+    let n = texture::tile_size(t);
+    let started = std::time::Instant::now();
+    let mut px = texture::render(t);
+    if px.is_empty() {
+        return None;
+    }
+    let space = CGColorSpace::new_device_rgb()?;
+    let ctx = unsafe {
+        CGBitmapContextCreate(px.as_mut_ptr().cast(), n, n, 8, n * 4, Some(&space), CGImageAlphaInfo::PremultipliedLast.0)
+    }?;
+    let img = CGBitmapContextCreateImage(Some(&ctx))?;
+    log::debug!("texture {t:?}: {n}×{n} px in {:?}", started.elapsed());
+    TILES.with(|c| c.borrow_mut().push((t, img.clone())));
+    Some(img)
+}
+
+fn as_object<T: objc2_core_foundation::Type>(cf: &objc2_core_foundation::CFRetained<T>) -> &AnyObject {
+    // CF types are toll-free bridged objects.
+    unsafe { &*(objc2_core_foundation::CFRetained::as_ptr(cf).as_ptr() as *const AnyObject) }
+}
+
+/// The blur's alpha mask for a gradient: deepest at `g.edge`. Layer
+/// coordinates on macOS have their origin at the bottom left.
+fn gradient_mask(g: &GradientParams, bounds: CGRect) -> Retained<CAGradientLayer> {
+    let layer = CAGradientLayer::new();
+    layer.setFrame(bounds);
+    let stops = g.stops();
+    let colors: Vec<_> = stops.iter().map(|(_, a)| CGColor::new_generic_gray(0.0, *a)).collect();
+    let objects: Vec<&AnyObject> = colors.iter().map(as_object).collect();
+    let locations: Vec<Retained<NSNumber>> = stops.iter().map(|(d, _)| NSNumber::new_f64(*d)).collect();
+    let (start, end) = match g.edge {
+        Edge::Bottom | Edge::None => ((0.5, 0.0), (0.5, 1.0)),
+        Edge::Top => ((0.5, 1.0), (0.5, 0.0)),
+        Edge::Left => ((0.0, 0.5), (1.0, 0.5)),
+        Edge::Right => ((1.0, 0.5), (0.0, 0.5)),
+    };
+    unsafe { layer.setColors(Some(&NSArray::from_slice(&objects))) };
+    layer.setLocations(Some(&NSArray::from_retained_slice(&locations)));
+    layer.setStartPoint(CGPoint::new(start.0, start.1));
+    layer.setEndPoint(CGPoint::new(end.0, end.1));
+    layer
 }
 
 impl Overlay {
@@ -204,8 +266,19 @@ impl Overlay {
         tint.setWantsLayer(true);
         tint.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         effect.addSubview(&tint);
+        let texture = NSView::initWithFrame(mtm.alloc::<NSView>(), bounds);
+        texture.setWantsLayer(true);
+        effect.addSubview(&texture);
         window.setContentView(Some(&effect));
-        Self { window, effect, tint, last_tint: Cell::new(None) }
+        Self {
+            window,
+            effect,
+            tint,
+            texture,
+            last_tint: Cell::new(None),
+            last_gradient: Cell::new(None),
+            last_texture: Cell::new(None),
+        }
     }
 
     pub fn number(&self) -> u64 {
@@ -228,6 +301,52 @@ impl Overlay {
                 CATransaction::commit();
             }
         }
+        if self.last_gradient.get() != Some(e.gradient) {
+            self.last_gradient.set(Some(e.gradient));
+            self.set_gradient(e.gradient);
+        }
+        if self.last_texture.get() != Some((e.texture, e.texture_alpha)) {
+            let kind_changed = self.last_texture.get().map(|t| t.0) != Some(e.texture);
+            self.last_texture.set(Some((e.texture, e.texture_alpha)));
+            self.set_texture(e.texture, e.texture_alpha, kind_changed);
+        }
+    }
+
+    fn set_gradient(&self, g: Option<GradientParams>) {
+        let Some(layer) = self.effect.layer() else { return };
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        let mask = g.map(|g| gradient_mask(&g, layer.bounds()));
+        unsafe { layer.setMask(mask.as_deref().map(|m| &**m)) };
+        CATransaction::commit();
+    }
+
+    /// Cover the view with tiles of the texture image: one shared image, so
+    /// a tile costs a layer, not memory. Pixel for pixel on this screen.
+    fn set_texture(&self, t: Texture, alpha: f64, rebuild: bool) {
+        let Some(root) = self.texture.layer() else { return };
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        root.setOpacity(alpha as f32);
+        if rebuild {
+            unsafe { root.setSublayers(None) };
+            if let Some(img) = tile_image(t) {
+                let scale = self.window.backingScaleFactor();
+                let side = texture::tile_size(t) as f64 / scale;
+                let size = root.bounds().size;
+                let (cols, rows) = ((size.width / side).ceil() as usize, (size.height / side).ceil() as usize);
+                for y in 0..rows {
+                    for x in 0..cols {
+                        let tile = CALayer::new();
+                        tile.setFrame(CGRect::new(CGPoint::new(x as f64 * side, y as f64 * side), CGSize::new(side, side)));
+                        tile.setContentsScale(scale);
+                        unsafe { tile.setContents(Some(as_object(&img))) };
+                        root.addSublayer(&tile);
+                    }
+                }
+            }
+        }
+        CATransaction::commit();
     }
 
     fn set_alpha(&self, alpha: f64) {
