@@ -171,7 +171,14 @@ pub fn plan(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, activ
                     snapshot.windows.iter().find(|w| snapshot.display_of(w) == Some(d.id)).map(|w| w.id)
                 }
             };
-            OverlayPlan { display: d.id, visible: true, below }
+            // A window filling the display (full screen) leaves nothing
+            // behind it to blur. And on macOS a full-screen window has its
+            // own Space, where the overlay cannot go below it: it would end
+            // up on top and blur the window itself.
+            let filled = below
+                .and_then(|id| snapshot.windows.iter().find(|w| w.id == id))
+                .is_some_and(|w| snapshot.display_of(w) == Some(d.id) && w.frame.fills(&d.frame));
+            OverlayPlan { display: d.id, visible: !filled, below }
         })
         .collect();
     Plan { overlays, effect, bypass: None }
@@ -230,6 +237,28 @@ mod tests {
         assert!((g.radius_at(0.4) - mid.powi(3)).abs() < 1e-12);
         let samples: Vec<f64> = (0..=20).map(|i| g.radius_at(i as f64 / 20.0)).collect();
         assert!(samples.windows(2).all(|w| w[0] >= w[1]), "never increases away from the edge");
+    }
+
+    #[test]
+    fn a_full_screen_window_hides_its_displays_overlay() {
+        let mut s = Settings::default();
+        let r = resolved(&mut s);
+        let mut snap = snapshot(100, "editor");
+        // The editor goes full screen on display 1, leaving the notch strip.
+        snap.windows[0].frame = Rect::new(0.0, 38.0, 1710.0, 1074.0);
+        let p = plan(&s, &r, &snap, true);
+        assert_eq!(p.overlays[0], OverlayPlan { display: 1, visible: false, below: Some(10) });
+        assert!(p.overlays[1].visible, "the other display still blurs");
+        // A large window that does not fill the display keeps the overlay.
+        snap.windows[0].frame = Rect::new(0.0, 38.0, 1710.0, 1000.0);
+        assert!(plan(&s, &r, &snap, true).overlays[0].visible);
+        // Global mode: a full-screen window on another display is not the
+        // focused one, so it still gets blurred.
+        s.displays.mode = DisplayMode::Global;
+        let mut snap = snapshot(200, "browser");
+        snap.windows[0].frame = Rect::new(0.0, 0.0, 1710.0, 1112.0);
+        let p = plan(&s, &r, &snap, true);
+        assert!(p.overlays.iter().all(|o| o.visible));
     }
 
     #[test]
