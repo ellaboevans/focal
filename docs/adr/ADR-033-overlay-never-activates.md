@@ -1,6 +1,6 @@
 # ADR-033: The overlay process never activates (Prohibited activation policy)
 
-- **Status**: Proposed (from spike S2; settings handling to be confirmed in S9)
+- **Status**: Proposed (from spike S2; settings handling decided in S9: option (b))
 - **Date**: 2026-12-05
 
 ## Context
@@ -27,3 +27,21 @@ Default lean: **(b)**. It fits ADR-016's IPC design, keeps the always-running pr
 
 ## Revisit when
 - S9 shows the status item and Settings work cleanly with a policy switch in one process. Then (a) is simpler.
+
+## Update after spike S9 (2026-12-05)
+S9 tested both options on macOS 27.2.1 (`spikes/s9-menubar-shell/RESULT.md`):
+- **The status item works under Prohibited.** It is visible and its menu opens and dispatches actions, and neither the item nor its menu takes focus. The item is drawn by the system outside our process and follows the active display's menu bar.
+- **Option (a) works, with drawbacks.**
+  - The policy switches back and forth reliably, and focus returns to the previous app by itself in 9–19 ms.
+  - But `activate()` is refused under cooperative activation when another app (e.g. Chrome) is frontmost; only the deprecated `activateIgnoringOtherApps(true)` got through.
+  - While Settings is up, the menu bar keeps showing the previous app's menus.
+  - `NSApp.hide()` hides the overlays too.
+- **Option (b) works out of the box.**
+  - Window on screen in 0.33–0.38 s (warm). It takes focus by normal launch activation, and focus returns 0–12 ms after it quits.
+  - The overlay orders below it like any other app.
+  - 23–33 MB physical footprint only while open.
+  - It also keeps Slint/winit, which wants to own `NSApplication`, out of the overlay process.
+
+**Decision: (b).** The status item stays in the Prohibited overlay process. Settings is a separate helper app (e.g. `Focal.app/Contents/Helpers/Focal Settings.app`), launched with `NSWorkspace openApplication`, talking to the overlay over ADR-016 IPC. The overlay process never calls `NSApp.hide()`.
+
+Still to check by hand: a real click on the status item (S9 manual check).

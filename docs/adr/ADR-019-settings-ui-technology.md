@@ -1,6 +1,6 @@
 # ADR-019: Settings window in a cross-platform Rust UI toolkit (Slint), separate from the overlay layer
 
-- **Status**: Proposed (confirm in spike S9)
+- **Status**: Proposed (confirmed by spike S9 on macOS; Windows check with S5–S7)
 - **Date**: 2026-12-05
 
 ## Context
@@ -21,3 +21,17 @@ Option 2 (Slint), with platform styles. Fall back to option 3 (egui) if spike S9
 
 ## Revisit when
 - Toolkit friction exceeds the cost of two native UIs.
+
+## Update after spike S9 (2026-12-05)
+A mock Settings window in Slint 1.19 (`spikes/s9-settings-slint`), run as a separate process (ADR-033 option b), measured on macOS 27.2.1:
+- **Size:** 12.3 MB release binary (stripped, thin LTO, default features).
+- **Start-up:** 0.33–0.38 s from launch to window (warm), 0.7–2.2 s on the first launch of a new binary.
+- **Memory:** 33 MB physical footprint (femtovg), or 23 MB with the software renderer.
+- **Build time:** 17.7 min cold, about 24 s incremental.
+- **Look:** the default style is visibly non-native on macOS; `cupertino` is close to native.
+
+Amendments:
+- Choose the style per platform at build time: `cupertino` on macOS, `fluent` on Windows (`slint-build` per target).
+- Add the `#[edition]` attribute that Slint 1.19 asks for.
+- Consider the software renderer for Settings (lower memory).
+- IME, VoiceOver and a shortcut-recorder control are still to check when the real UI is built. egui stays the fallback.

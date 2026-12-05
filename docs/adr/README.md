@@ -23,7 +23,7 @@ All ADRs are **Proposed** until the Phase 0 spikes (see `../09-roadmap.md`) conf
 | 016 | Command bus, URL scheme, CLI over local IPC | Automation | — |
 | 017 | Settings in a versioned, hot-reloaded TOML file | Data | — |
 | 018 | Menu-bar/tray UX and state icons | UI | — |
-| 019 | Settings window in Slint (fallback egui) | UI technology | S9 |
+| 019 | Settings window in Slint (fallback egui) | UI technology | S9 (done on macOS) |
 | 020 | Optional Dock/menu-bar/taskbar auto-hide, always restored | Environment | — |
 | 021 | Environment changes: suspend → rebuild → resume | Reliability | — |
 | 022 | Peek mechanisms sharing one state | Behaviour | S8 |
@@ -37,7 +37,7 @@ All ADRs are **Proposed** until the Phase 0 spikes (see `../09-roadmap.md`) conf
 | 030 | Feature flags for experimental and fragile features | Process | — |
 | 031 | Local-only logging and diagnostics | Operations | — |
 | 032 | Respect accessibility and appearance settings | Accessibility | S9 |
-| 033 | The overlay process never activates (Prohibited activation policy) | macOS | S2 (done), S9 |
+| 033 | The overlay process never activates (Prohibited activation policy) | macOS | S2 (done), S9 (done: separate Settings process) |
 
 ## Decision map (how the ADRs relate)
 - **Foundation**: 001 → 002 → 019.
