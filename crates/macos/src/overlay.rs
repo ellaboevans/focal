@@ -1,7 +1,8 @@
 //! One overlay window per display (ADR-013): the system behind-window
 //! material (ADR-004) with our radius and saturation on its backdrop layer
 //! (S3), our own tint layer on top (ADR-014), placed at the normal window
-//! level directly below a target window (ADR-003, S4).
+//! level directly below a target window (ADR-003, S4). Each display has two,
+//! so a change of window can crossfade (`focal_core::fade`).
 
 use std::cell::Cell;
 
@@ -16,7 +17,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSNumber, NSPoint, NSRect, ns_string};
 use objc2_quartz_core::{CALayer, CATransaction};
 
-use focal_core::EffectParams;
+use focal_core::{EffectParams, Fader};
 use focal_core::color::Rgb;
 
 use crate::displays::Screen;
@@ -109,6 +110,11 @@ impl EffectView {
         let Some(wanted) = self.ivars().wanted.get() else { return };
         let Some(root) = self.layer() else { return };
         let Some(backdrop) = find_named(&root, "backdrop") else {
+            // The material builds its layers on first draw: a window that
+            // has not been shown yet has none, and that is fine.
+            if !self.window().is_some_and(|w| w.isVisible()) {
+                return;
+            }
             // ADR-004 self-check: fall back to the stock material. About 2 s
             // of 4 Hz checks before calling it missing.
             let misses = self.ivars().misses.get() + 1;
@@ -160,7 +166,6 @@ impl EffectView {
 }
 
 pub struct Overlay {
-    pub display: u32,
     window: Retained<NSWindow>,
     effect: Retained<EffectView>,
     tint: Retained<NSView>,
@@ -200,7 +205,7 @@ impl Overlay {
         tint.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         effect.addSubview(&tint);
         window.setContentView(Some(&effect));
-        Self { display: screen.id, window, effect, tint, last_tint: Cell::new(None) }
+        Self { window, effect, tint, last_tint: Cell::new(None) }
     }
 
     pub fn number(&self) -> u64 {
@@ -223,9 +228,16 @@ impl Overlay {
                 CATransaction::commit();
             }
         }
-        if (self.window.alphaValue() - e.opacity).abs() > 1e-3 {
-            self.window.setAlphaValue(e.opacity);
+    }
+
+    fn set_alpha(&self, alpha: f64) {
+        if (self.window.alphaValue() - alpha).abs() > 1e-4 {
+            self.window.setAlphaValue(alpha);
         }
+    }
+
+    fn is_visible(&self) -> bool {
+        self.window.isVisible()
     }
 
     /// Re-apply the backdrop values if macOS rebuilt the layer.
@@ -265,5 +277,57 @@ impl Overlay {
     pub fn close(&self) {
         self.window.orderOut(None);
         self.window.close();
+    }
+}
+
+/// A display's two overlay windows and the fades between them.
+pub struct DisplayOverlays {
+    pub display: u32,
+    slots: [Overlay; 2],
+    pub fader: Fader,
+}
+
+impl DisplayOverlays {
+    pub fn new(mtm: MainThreadMarker, screen: &Screen) -> Self {
+        Self { display: screen.id, slots: [Overlay::new(mtm, screen), Overlay::new(mtm, screen)], fader: Fader::new() }
+    }
+
+    pub fn numbers(&self) -> [u64; 2] {
+        [self.slots[0].number(), self.slots[1].number()]
+    }
+
+    /// Re-apply the backdrop values if macOS rebuilt the layer.
+    pub fn ensure_effect(&self) {
+        for o in &self.slots {
+            o.ensure_effect();
+        }
+    }
+
+    /// Draw the fader's state at `now`. `reorder`: also check placement
+    /// against `stack` (after an observation); between observations, during
+    /// a fade, only a window that is not on screen yet gets placed, since
+    /// `stack` does not show our own latest moves. Returns whether a window
+    /// moved.
+    pub fn draw(&self, now: f64, effect: &EffectParams, accent: Rgb, stack: &[u64], ours: &[u64], reorder: bool) -> bool {
+        let mut moved = false;
+        for (o, v) in self.slots.iter().zip(self.fader.view(now)) {
+            if v.level <= 0.0 {
+                o.hide();
+                continue;
+            }
+            o.set_effect(effect, accent);
+            // Alpha first: a window coming on screen must start faint.
+            o.set_alpha(v.level * effect.opacity);
+            if !o.is_visible() || (reorder && v.tracks) {
+                moved |= o.place(v.below, stack, ours);
+            }
+        }
+        moved
+    }
+
+    pub fn close(&self) {
+        for o in &self.slots {
+            o.close();
+        }
     }
 }

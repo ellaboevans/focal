@@ -278,7 +278,7 @@ component PercentSlider inherits HorizontalLayout {
     }
     Text {
         text: Math.round(root.value) + root.unit;
-        width: 40px;
+        width: 52px;
         horizontal-alignment: right;
         vertical-alignment: center;
         font-size: 12px;
@@ -372,6 +372,7 @@ export component SettingsWindow inherits Window {
     in-out property <float> tint-opacity;
     in-out property <float> monochrome;
     in-out property <float> overlay-opacity;
+    in-out property <float> fade-ms;
     in property <[Swatch]> swatches;
     in-out property <string> custom-tint;
     in property <string> tint-error;
@@ -578,6 +579,20 @@ export component SettingsWindow inherits Window {
                             last: true;
                             PercentSlider {
                                 value <=> root.overlay-opacity;
+                                changed => { root.changed(); }
+                            }
+                        }
+                    }
+                    CardTitle { text: "MOTION"; }
+                    Card {
+                        Row {
+                            title: "Fade";
+                            detail: "How long the blur takes to appear, go, or move to another window. 0 is instant.";
+                            last: true;
+                            PercentSlider {
+                                value <=> root.fade-ms;
+                                maximum: 1000;
+                                unit: " ms";
                                 changed => { root.changed(); }
                             }
                         }

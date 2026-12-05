@@ -6,6 +6,7 @@
 pub mod color;
 pub mod command;
 pub mod engine;
+pub mod fade;
 pub mod geometry;
 pub mod hotkey;
 pub mod plan;
@@ -13,6 +14,7 @@ pub mod settings;
 
 pub use command::{Command, Source, Suspension};
 pub use engine::{Action, Engine, Status};
+pub use fade::{Fader, SlotView, Target};
 pub use geometry::{App, Display, DisplayId, Rect, Snapshot, Window, WindowId};
 pub use plan::{Bypass, EffectParams, OverlayPlan, Plan};
 pub use settings::{Resolved, Settings, SettingsFile};

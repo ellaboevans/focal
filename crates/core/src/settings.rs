@@ -240,7 +240,7 @@ tint = "accent"             # "accent", blue, purple, pink, red, orange, yellow,
 tint_opacity = 15           # 0–100
 monochrome = 0              # 0–100 (100 = greyscale)
 opacity = 100               # 0–100
-fade_ms = 220               # 0–1000
+fade_ms = 220               # 0–1000: fading in, out and between windows
 
 [displays]
 mode = "per-screen"         # "per-screen": each display keeps its front window sharp; "global": only the focused window

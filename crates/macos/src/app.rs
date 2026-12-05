@@ -25,11 +25,11 @@ use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName,
 
 use focal_core::color::Rgb;
 use focal_core::settings::{self, SettingsFile};
-use focal_core::{Action, App, Command, Engine, Snapshot, Source, Suspension};
+use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
 
 use crate::displays::{self, Screen};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
-use crate::overlay::Overlay;
+use crate::overlay::DisplayOverlays;
 use crate::statusbar::{self, StatusBar};
 use crate::{login, windowlist};
 
@@ -37,6 +37,12 @@ use crate::{login, windowlist};
 const REBUILD_DELAY: f64 = 0.5;
 /// Safety re-check of focus and order (S4), and settings-file poll.
 const TICK: f64 = 0.25;
+/// Frame interval while a fade runs (fast enough for 120 Hz displays).
+const FRAME: f64 = 1.0 / 120.0;
+/// An app that has just come to the front often has no window on screen
+/// for a moment (it is launching, or still ordering its window in). Wait
+/// this long before treating "no window" as real, or every launch flickers.
+const NO_WINDOW_GRACE: f64 = 0.3;
 
 pub fn settings_path() -> PathBuf {
     settings::default_path()
@@ -48,7 +54,16 @@ struct Controller {
     file: SettingsFile,
     settings_rx: Receiver<String>,
     screens: Vec<Screen>,
-    overlays: Vec<Overlay>,
+    overlays: Vec<DisplayOverlays>,
+    /// Effect and accent from the last render, for fade frames.
+    drawn: Option<(EffectParams, Rgb)>,
+    /// Runs only while a fade is in progress.
+    frame_timer: Option<Retained<NSTimer>>,
+    clock: std::time::Instant,
+    /// When the front app was first seen without a window, and the timer
+    /// that looks again once the grace period is over.
+    no_window_since: Option<f64>,
+    grace_timer: Option<Retained<NSTimer>>,
     status: StatusBar,
     status_cache: Option<(String, bool, Option<String>, String)>,
     hotkeys: Hotkeys,
@@ -230,8 +245,8 @@ impl Controller {
             Action::SetLaunchAtLogin(on) => login::set(on),
             Action::OpenSettings => self.open_settings(),
             Action::Quit => {
-                for o in &self.overlays {
-                    o.close();
+                for d in &self.overlays {
+                    d.close();
                 }
                 log::info!("quit");
                 std::process::exit(0);
@@ -239,24 +254,71 @@ impl Controller {
         }
     }
 
+    fn now(&self) -> f64 {
+        self.clock.elapsed().as_secs_f64()
+    }
+
     fn render(&mut self) {
         let plan = self.engine.plan();
-        let ours: Vec<u64> = self.overlays.iter().map(Overlay::number).collect();
-        let accent = accent();
-        let mut moved = false;
-        for op in &plan.overlays {
-            let Some(o) = self.overlays.iter().find(|o| o.display == op.display) else { continue };
-            if op.visible {
-                o.set_effect(&plan.effect, accent);
-                moved |= o.place(op.below, &self.stack, &ours);
-            } else {
-                o.hide();
+        let now = self.now();
+        let duration = f64::from(plan.effect.fade_ms) / 1000.0;
+        if plan.bypass == Some(Bypass::NoFocusedWindow) {
+            let left = *self.no_window_since.get_or_insert(now) + NO_WINDOW_GRACE - now;
+            if left > 0.0 {
+                // Keep what is on screen; look again when the grace is over.
+                if self.grace_timer.is_none() {
+                    let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+                        with(|c| {
+                            c.grace_timer = None;
+                            c.request_observation();
+                        });
+                    });
+                    self.grace_timer =
+                        Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(left, false, &block) });
+                }
+                return;
             }
+        } else {
+            self.no_window_since = None;
         }
-        if moved {
+        for op in &plan.overlays {
+            let Some(d) = self.overlays.iter_mut().find(|d| d.display == op.display) else { continue };
+            let target = if op.visible { Target::Below(op.below) } else { Target::Hidden };
+            if d.fader.target() != target {
+                log::debug!("display {}: {:?} → {target:?} over {duration:.2}s", d.display, d.fader.target());
+            }
+            d.fader.set(target, now, duration);
+        }
+        self.drawn = Some((plan.effect, accent()));
+        if self.draw(now, true) {
             log::debug!("overlays re-ordered: {:?}", plan.overlays);
         }
         self.update_status(false);
+    }
+
+    /// Draw every display at `now`, and keep frames coming while a fade runs.
+    fn draw(&mut self, now: f64, reorder: bool) -> bool {
+        let Some((effect, accent)) = self.drawn else { return false };
+        let ours: Vec<u64> = self.overlays.iter().flat_map(DisplayOverlays::numbers).collect();
+        let mut moved = false;
+        for d in &self.overlays {
+            moved |= d.draw(now, &effect, accent, &self.stack, &ours, reorder);
+        }
+        let animating = self.overlays.iter().any(|d| d.fader.animating(now));
+        match (&self.frame_timer, animating) {
+            (None, true) => {
+                let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+                    with(|c| c.draw(c.now(), false));
+                });
+                self.frame_timer = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(FRAME, true, &block) });
+            }
+            (Some(t), false) => {
+                t.invalidate();
+                self.frame_timer = None;
+            }
+            _ => {}
+        }
+        moved
     }
 
     fn update_status(&mut self, force: bool) {
@@ -327,8 +389,8 @@ impl Controller {
         if let Some(text) = self.settings_rx.try_iter().last() {
             self.apply_settings_text(&text);
         }
-        for o in &self.overlays {
-            o.ensure_effect();
+        for d in &self.overlays {
+            d.ensure_effect();
         }
         self.request_observation();
     }
@@ -348,11 +410,11 @@ impl Controller {
 
     fn rebuild(&mut self) {
         self.rebuild_timer = None;
-        for o in self.overlays.drain(..) {
-            o.close();
+        for d in self.overlays.drain(..) {
+            d.close();
         }
         self.screens = displays::screens(self.mtm);
-        self.overlays = self.screens.iter().map(|s| Overlay::new(self.mtm, s)).collect();
+        self.overlays = self.screens.iter().map(|s| DisplayOverlays::new(self.mtm, s)).collect();
         self.stack.clear();
         log::info!("overlays rebuilt for displays {:?}", self.screens.iter().map(|s| s.id).collect::<Vec<_>>());
         self.handle(Command::Resume(Suspension::DisplayRebuild), Source::System);
@@ -376,7 +438,7 @@ pub fn run() {
     log::info!("Focal {} starting; settings: {}", env!("CARGO_PKG_VERSION"), file.path.display());
     let settings_rx = file.watch();
     let screens = displays::screens(mtm);
-    let overlays = screens.iter().map(|s| Overlay::new(mtm, s)).collect();
+    let overlays = screens.iter().map(|s| DisplayOverlays::new(mtm, s)).collect();
     let mut controller = Controller {
         mtm,
         engine: Engine::new(settings, resolved),
@@ -384,6 +446,11 @@ pub fn run() {
         settings_rx,
         screens,
         overlays,
+        drawn: None,
+        frame_timer: None,
+        clock: std::time::Instant::now(),
+        no_window_since: None,
+        grace_timer: None,
         status: StatusBar::new(mtm),
         status_cache: None,
         hotkeys: Hotkeys::new(),

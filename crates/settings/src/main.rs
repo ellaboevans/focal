@@ -71,6 +71,7 @@ fn show(ui: &SettingsWindow, state: &State) {
     ui.set_tint_opacity(e.tint_opacity as f32);
     ui.set_monochrome(e.monochrome as f32);
     ui.set_overlay_opacity(e.opacity as f32);
+    ui.set_fade_ms(e.fade_ms as f32);
     ui.set_display_mode(match s.displays.mode {
         DisplayMode::PerScreen => 0,
         DisplayMode::Global => 1,
@@ -124,6 +125,8 @@ fn read(ui: &SettingsWindow, s: &mut Settings) {
     s.effect.tint_opacity = ui.get_tint_opacity().round() as i64;
     s.effect.monochrome = ui.get_monochrome().round() as i64;
     s.effect.opacity = ui.get_overlay_opacity().round() as i64;
+    // Whole tens of milliseconds: finer steps cannot be seen.
+    s.effect.fade_ms = ((ui.get_fade_ms() / 10.0).round() * 10.0) as i64;
     s.displays.mode = if ui.get_display_mode() == 1 { DisplayMode::Global } else { DisplayMode::PerScreen };
 }
 

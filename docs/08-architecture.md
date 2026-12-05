@@ -98,6 +98,8 @@ Mode switching (Ambient ↔ Deep) and effect changes are **parameter updates** i
 **A. Focus change (macOS)**
 App activation notification → focus tracker reads the window list → focus model updated → rules engine → render planner computes new holes → renderer animates mask (window-to-window transition) → done. Target: under 50 ms to a stable frame.
 
+**As built (Phase 3, `focal_core::fade`):** there is no mask to animate yet, so a window-to-window transition is a crossfade between two overlay windows per display. The spare one is ordered below the new window and fades in, and the old one fades out where it is. The window you switched to is sharp at once, and the one you left blurs over `fade_ms` (default 220 ms, smoothstep). Turning the blur on or off, and ignored apps, fade the current overlay. A partial fade reverses from where it is. An app in front with no window gets 0.3 s of grace before the overlay fades, because apps that are launching have none for about 200 ms. Frames come from a 120 Hz timer that runs only during a fade (idle CPU is unchanged at about 0.2%).
+
 **B. Focus change (Windows, Tier A)**
 Foreground hook fires → debounce about 16 ms → rules engine → if bypass, hide overlay; otherwise **re-insert each monitor's overlay directly below the new foreground window** (plus extra clear windows for groups or app-wide focus) → animate tint and opacity.
 
