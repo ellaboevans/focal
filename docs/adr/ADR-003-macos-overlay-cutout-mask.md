@@ -27,7 +27,7 @@ Spike S4 found that option 2, ordering the overlay directly below another proces
 - **Default: order below** the focused window (Global) or each display's front window (Per-screen).
 - **Cut-out mask** for App Groups whose windows aren't adjacent in z-order, and as an automatic fallback if an asynchronous order check fails.
 
-See `spikes/s4-order-relative/RESULT.md`. The final decision is taken when Phase 0 ends.
+See `spikes/order-relative/RESULT.md`. The final decision is taken when Phase 0 ends.
 
 ## Phase 0 outcome (2026-12-05)
 Final decision, replacing the original "Decision" above:

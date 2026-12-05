@@ -1,0 +1,17 @@
+[package]
+name = "settings-slint"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Spike S9 (b): the settings window as a separate Slint process. Size, start-up time, look."
+
+[dependencies]
+slint = "1.19"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Standalone: spikes never join the app workspace.
+[workspace]

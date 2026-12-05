@@ -23,7 +23,7 @@ Option 2 (Slint), with platform styles. Fall back to option 3 (egui) if spike S9
 - Toolkit friction exceeds the cost of two native UIs.
 
 ## Update after spike S9 (2026-12-05)
-A mock Settings window in Slint 1.19 (`spikes/s9-settings-slint`), run as a separate process (ADR-033 option b), measured on macOS 27.2.1:
+A mock Settings window in Slint 1.19 (`spikes/settings-slint`), run as a separate process (ADR-033 option b), measured on macOS 27.2.1:
 - **Size:** 12.3 MB release binary (stripped, thin LTO, default features).
 - **Start-up:** 0.33–0.38 s from launch to window (warm), 0.7–2.2 s on the first launch of a new binary.
 - **Memory:** 33 MB physical footprint (femtovg), or 23 MB with the software renderer.

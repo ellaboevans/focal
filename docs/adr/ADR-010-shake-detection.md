@@ -28,7 +28,7 @@ Option 2.
 - False positives exceed 1 per hour in daily use, or detection misses more than 1 in 20 intended shakes.
 
 ## Phase 0 outcome (2026-12-05)
-Replace the starting defaults above with the S8 values (`spikes/s8-shake-detector/RESULT.md`):
+Replace the starting defaults above with the S8 values (`spikes/shake-detector/RESULT.md`):
 - **Strokes:** between turning points with 4 pt hysteresis, on **both axes**.
 - **Sensitivity 5 (default):**
   - 3 reversals (4 strokes)

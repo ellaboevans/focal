@@ -1,0 +1,24 @@
+[package]
+name = "menubar-shell"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Spike S9: menu-bar item under the Prohibited policy, and two ways to show Settings"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", features = ["CFArray", "CFString", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", features = ["CGWindow"] }
+objc2-foundation = { version = "0.3", features = [
+  "NSGeometry", "NSArray", "NSString", "NSDictionary", "NSValue", "NSTimer", "NSDate", "NSRunLoop", "NSObject", "block2",
+] }
+objc2-app-kit = { version = "0.3", features = [
+  "NSApplication", "NSResponder", "NSWindow", "NSView", "NSVisualEffectView", "NSScreen",
+  "NSColor", "NSGraphics", "NSWorkspace", "NSRunningApplication", "NSEvent",
+  "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSMenu", "NSMenuItem",
+  "NSRunningApplication", "libc",
+] }
+
+# Standalone: spikes never join the app workspace.
+[workspace]

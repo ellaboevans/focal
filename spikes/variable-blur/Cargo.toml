@@ -1,0 +1,20 @@
+[package]
+name = "variable-blur"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Spike S10: can the behind-window material do a true graduated blur (radius varying across the screen) with Core Animation's variableBlur filter?"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", features = ["CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", features = ["CGColor", "CGColorSpace", "CGContext", "CGBitmapContext", "CGImage"] }
+objc2-quartz-core = { version = "0.3", features = ["CALayer", "CAGradientLayer", "CATransaction", "objc2-core-graphics"] }
+objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSArray", "NSString", "NSValue", "NSDate", "NSRunLoop", "NSKeyValueCoding", "NSObject"] }
+objc2-app-kit = { version = "0.3", features = [
+  "NSApplication", "NSResponder", "NSWindow", "NSView", "NSVisualEffectView", "NSScreen", "NSColor",
+  "NSGraphics", "objc2-quartz-core", "objc2-core-graphics",
+] }
+
+# Standalone: spikes never join the app workspace.
+[workspace]

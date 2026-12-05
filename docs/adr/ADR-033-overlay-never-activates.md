@@ -29,7 +29,7 @@ Default lean: **(b)**. It fits ADR-016's IPC design, keeps the always-running pr
 - S9 shows the status item and Settings work cleanly with a policy switch in one process. Then (a) is simpler.
 
 ## Update after spike S9 (2026-12-05)
-S9 tested both options on macOS 27.2.1 (`spikes/s9-menubar-shell/RESULT.md`):
+S9 tested both options on macOS 27.2.1 (`spikes/menubar-shell/RESULT.md`):
 - **The status item works under Prohibited.** It is visible and its menu opens and dispatches actions, and neither the item nor its menu takes focus. The item is drawn by the system outside our process and follows the active display's menu bar.
 - **Option (a) works, with drawbacks.**
   - The policy switches back and forth reliably, and focus returns to the previous app by itself in 9–19 ms.
