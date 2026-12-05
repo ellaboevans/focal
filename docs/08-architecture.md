@@ -1,0 +1,124 @@
+# 08: Proposed architecture for our build
+
+Working name: **"Focal"**. It is a placeholder; any name that is not "Monocle" will do (ADR-029).
+
+## 8.1 Principles
+1. **One brain, two bodies.** All behaviour (state, rules, gestures, commands, settings) lives in a platform-neutral core. Each OS gets a thin "platform adapter" that only *observes* (windows, displays, input) and *renders* (overlays).
+2. **Zero permissions by default.** Optional capabilities (precision tracking, Tier B effects, Dock/taskbar hide) are opt-in, each with a clear explanation.
+3. **No network.** No telemetry, licensing or auto-update in the personal build.
+4. **Everything is a command.** Hotkeys, gestures, tray-menu items, URL scheme and CLI all produce the same command objects into one queue (ADR-016).
+5. **Rebuild on doubt.** Any environment change (display, Space or desktop, sleep, DPI) tears down and rebuilds the overlays from state (ADR-021).
+6. **Flags for experiments**, as Monocle does (ADR-030).
+
+## 8.2 Component diagram (described)
+
+    ┌──────────────────────────── Focal process ─────────────────────────────┐
+    │                                                                         │
+    │  INPUT SOURCES                CORE (platform-neutral)        OUTPUTS    │
+    │  ─────────────                ───────────────────────        ───────    │
+    │  Hotkey service  ───┐                                                   │
+    │  Gesture engine  ───┤      ┌──────────────────────┐                     │
+    │   (shake, corner,   ├────► │ Command bus (queue)  │                     │
+    │    modifier peek)   │      └──────────┬───────────┘                     │
+    │  Tray/menu-bar UI ──┤                 ▼                                 │
+    │  URL scheme handler ┤      ┌──────────────────────┐    ┌──────────────┐ │
+    │  CLI / IPC server ──┘      │ State machine        │───►│ Render plan  │ │
+    │                            │ (Off/On/Peek/Suspend)│    │ (per display)│ │
+    │  PLATFORM OBSERVERS        └──────────┬───────────┘    └──────┬───────┘ │
+    │  ──────────────────                   │                       ▼         │
+    │  Focus tracker ────────► Focus model ─┤            ┌──────────────────┐ │
+    │  Window geometry ──────►  (focused    │            │ Overlay renderer │ │
+    │  Display topology ─────►   set, rects)│            │ (mac: material + │ │
+    │  Environment watcher ──►              │            │  mask; win: DWM  │ │
+    │  (sleep, Space, DPI,     ┌────────────┴─────────┐  │  backdrop/z-order│ │
+    │   power, transparency)   │ Rules engine         │  │  or Tier B)      │ │
+    │                          │ (ignore, groups,     │  └──────────────────┘ │
+    │                          │  app-wide, pins)     │                       │
+    │  Settings store ◄──────► └──────────────────────┘    Settings UI window │
+    │  (file + watcher)                                                       │
+    └─────────────────────────────────────────────────────────────────────────┘
+
+## 8.3 Core modules (shared)
+
+| Module | Responsibility | Notes |
+|---|---|---|
+| **Command bus** | Typed commands with a source tag (hotkey, gesture, url, cli, ui); serialised processing on the core thread | ADR-016 |
+| **State machine** | `Off`, `On(mode)`, `Peeking(until)`, `Suspended(reason)`; transitions trigger the render plan | §8.5 |
+| **Focus model** | Normalised view of "what is focused": app ID, window IDs, rectangles, display ID | Fed by the platform observers |
+| **Rules engine** | Given the focus model and settings, computes the **clear set** (windows to keep sharp) or **bypass** (ignored app, so no overlay) | ADR-015 |
+| **Render planner** | For each display: effect parameters (blur, tint, grain, saturation, opacity), mode mask (Ambient gradient or Deep), clear regions, transition | Pure function from state to plan, so it is unit-testable |
+| **Gesture engine** | Shake detection from pointer samples; corner-flick; modifier holds | ADR-010, ADR-022 |
+| **Settings** | Schema, defaults, validation, migration, file watcher (hot reload), profiles | ADR-017 |
+| **IPC/CLI protocol** | Request/response messages (JSON) over a Unix domain socket (macOS) or named pipe (Windows) | ADR-016 |
+
+## 8.4 Platform adapters
+
+| Concern | macOS adapter | Windows adapter |
+|---|---|---|
+| App shell | Accessory (agent) app, no Dock icon, status item | Tray-only Win32 app, single instance |
+| Focus tracking | Workspace activation notifications + on-screen window list (bounds, PID, z-order) | Foreground WinEvent hook |
+| Geometry updates | Adaptive polling of the window list (high rate during mouse-down drags, low otherwise); optional Accessibility observer in "precision mode" | Not needed for the z-order design; location-change hook only for cut-out cases |
+| Overlay placement | Above normal windows, below menus/Dock; **mask with holes** | **Directly below the foreground window** in z-order; non-topmost |
+| Blur | System behind-window material; radius and saturation through the advanced-effects module (private, flagged) | DWM transient backdrop (Win 11 22H2+); Tier B capture renderer optional |
+| Tint/grain/gradient | Core Animation layers above the material | DirectComposition visuals above the backdrop |
+| Displays | Screen list + reconfiguration callback | Monitor enumeration + display/DPI change messages |
+| Environment | Space change, sleep/wake, lock, Reduce Transparency, Stage Manager setting, "separate Spaces" setting | Power/session messages, virtual desktop switch, Transparency setting, Battery Saver, fullscreen/presentation state |
+| Hotkeys | Carbon hot-key registration | System hotkey registration |
+| Pointer | Mouse-location polling | Cursor-position polling |
+| Dock/taskbar hide | Apple Events to System Events (Automation prompt) | App-bar auto-hide state message |
+| URL scheme | Info.plist URL type | HKCU protocol registration |
+| Login item | Service-management login item | HKCU Run key |
+
+## 8.5 State machine
+
+| State | Entered by | Leaves to | Overlay |
+|---|---|---|---|
+| **Off** | toggle/off command; start-up default | On | none |
+| **On(Ambient \| Deep)** | toggle/on | Off, Peeking, Suspended | rendered per plan |
+| **Peeking(until t)** | Shift+shake, corner flick, peek hotkey, hover-unblur | back to On when t passes **and** the modifier is released | faded out |
+| **Suspended(reason)** | ignored app frontmost; desktop clicked; file drag; fullscreen game; screen locked; display rebuild in progress | back to On when the reason clears | hidden (fast fade) |
+
+Mode switching (Ambient ↔ Deep) and effect changes are **parameter updates** inside On, not state transitions, so they animate smoothly.
+
+## 8.6 Data model (settings, described in prose; ADR-017 covers the format)
+
+- **general**: launch-at-login; start-enabled; menu-bar/tray click action; theme.
+- **effect**: blur radius 0–100; blur-free flag; tint (preset, accent, or hex) and tint opacity 0–100; grain 0–100; monochrome on/off and intensity 0–100; overlay opacity 0–100; fade duration in ms; reveal style (fade or cursor); transition between windows on/off.
+- **mode**: ambient or deep; ambient gradient falloff (distance and softness).
+- **displays**: per-screen or global; per-display overrides (enabled, effect profile); "dim displays without keyboard focus" option.
+- **rules**: ignored apps (by bundle ID or executable path); app groups (name and list of apps); app-wide focus on/off; pinned windows (session-only); desktop-click reveals.
+- **gestures**: shake enabled; sensitivity 1–10; shake-toggle action (on/off); shake-peek modifier and action; peek minimum duration; corner peek (corners selected, dwell or flick); hover-unblur.
+- **hotkeys**: toggle, mode, ignore, peek, settings.
+- **environment**: auto-hide Dock/menu bar or taskbar; Stage Manager strip clear/blur (Mac); suspend in fullscreen games (Win); low-power fallback to blur-free; Reduce Transparency fallback.
+- **advanced**: Tier B renderer (Win); private-material tweaks (Mac); experimental flags.
+- **profiles**: named effect presets (for example "Calm", "Deep work", "Light mode"), with optional automatic switching by system appearance (light or dark).
+
+## 8.7 Main event flows
+
+**A. Focus change (macOS)**
+App activation notification → focus tracker reads the window list → focus model updated → rules engine → render planner computes new holes → renderer animates mask (window-to-window transition) → done. Target: under 50 ms to a stable frame.
+
+**B. Focus change (Windows, Tier A)**
+Foreground hook fires → debounce about 16 ms → rules engine → if bypass, hide overlay; otherwise **re-insert each monitor's overlay directly below the new foreground window** (plus extra clear windows for groups or app-wide focus) → animate tint and opacity.
+
+**C. Window dragged (macOS)**
+Mouse-down detected → geometry polling at display refresh rate → hole follows the window → mouse-up → polling drops to idle rate (about 2–4 Hz safety poll, or 0 with event-driven checks only).
+
+**D. Shake to toggle**
+Pointer samples at about 120 Hz → gesture engine finds N direction reversals within T ms above amplitude A (scaled by sensitivity) → emit toggle, or peek if the modifier is held → cooldown 500 ms.
+
+**E. Display hot-plug or wake**
+Environment watcher → state `Suspended(rebuild)` → destroy overlays → enumerate displays → create overlays → recompute focus → resume previous state.
+
+**F. URL/CLI command**
+OS delivers the URL (or the CLI connects to the socket or pipe) → parse → command bus → state change → (CLI only) reply with a JSON state snapshot.
+
+## 8.8 Repository layout (proposal, as a folder description, not code)
+
+- `core/`: state machine, rules, planner, gestures, settings, protocol (no OS dependencies; fully unit-testable)
+- `platform-macos/`: AppKit shell, observers, overlay renderer, advanced-effects module (flagged)
+- `platform-windows/`: Win32 shell, hooks, DWM renderer, Tier B renderer (flagged)
+- `cli/`: thin client for the IPC protocol
+- `settings-ui/`: settings window (ADR-019)
+- `tools/`: pointer-trace recorder and replayer for gesture tuning; overlay test harness (doc 11)
+- `docs/`: these research files and ADRs

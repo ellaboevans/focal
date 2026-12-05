@@ -1,0 +1,27 @@
+# ADR-004: macOS blur through the system behind-window material; custom radius and saturation as a flagged advanced module
+
+- **Status**: Proposed (confirm in spikes S1 and S3)
+- **Date**: 2026-12-05
+
+## Context
+Monocle states that macOS draws the blur and that no Screen Recording permission is needed. Its developer says custom blur strength came from "hacking NSVisualEffectView" because Apple doesn't expose it [06]. Reduce Transparency makes system materials render gray [01]. Terminals (iTerm2, Alacritty, par-term) use a private window-server call to set a window background blur radius, with a known bug where radius 0 disables blur permanently [12].
+
+## Options considered
+1. **Public behind-window material only.** Pros: fully supported; zero permission; GPU-composited. Cons: fixed blur look; no grayscale.
+2. **Public material + private tweak of its internal backdrop filters** (blur radius, saturation). Pros: Monocle-equivalent control; still no permissions. Cons: undocumented; may break on macOS updates.
+3. **Private window-server blur-radius call on our transparent overlay window.** Pros: a single call; used by well-known terminals. Cons: private; radius only (no saturation); the radius-0 bug.
+4. **ScreenCaptureKit + Core Image.** Pros: unlimited effects. Cons: Screen Recording permission and its recurring confirmation prompts; latency; power; the overlay must be excluded from capture. Contradicts the core value.
+
+## Decision
+- **Baseline** (always available): option 1.
+- **Advanced effects module** (feature-flagged, default on, auto-disables itself if a self-check fails): option 2 for radius and saturation. Option 3 is kept as a secondary fallback for radius only (never set radius 0; use blur-free mode instead).
+- Option 4 is rejected for the product. It may be used in internal test tooling only.
+
+## Consequences
+- **Self-check at start-up and after OS updates**: verify the expected internal layer and filter structure exists. If not, log it, disable the advanced module, and show "Custom blur unavailable on this macOS version" in Settings.
+- Monochrome intensity maps to backdrop saturation (100% monochrome = saturation 0).
+- **Blur-free mode** = keep the overlay but hide or disable the material; tint, grain and the desaturation path remain where possible. If desaturation is impossible without the material, blur-free monochrome uses a minimal-radius material (ADR-014).
+- **Reduce Transparency on**: switch to blur-free automatically and tell the user why (ADR-024).
+
+## Revisit when
+- A macOS release breaks the module, or Apple exposes blur radius or vibrancy filter controls publicly.

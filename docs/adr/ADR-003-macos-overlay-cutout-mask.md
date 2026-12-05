@@ -1,0 +1,23 @@
+# ADR-003: macOS overlay placement by a cut-out mask above normal windows
+
+- **Status**: Proposed (confirm in spikes S2 and S4)
+- **Date**: 2026-12-05
+
+## Context
+The focused window must stay sharp while everything else is blurred. Without Accessibility, a process cannot reliably insert its window between another app's windows. Reports say ordering relative to another process's window number is unsupported or unreliable [06 §6.2]. Monocle needs no Accessibility, and its changelog mentions "screen bounds", several sharp same-app windows, and visible Stage Manager strips, all consistent with masking [06].
+
+## Options considered
+1. **Cut-out mask.** One overlay per display, above normal windows and below the menu bar, Dock and pop-up menus. Holes are cut at the bounds of the windows in the clear set, from the CoreGraphics window list. Pros: no permissions; supports any number of holes (groups, app-wide); deterministic. Cons: geometry must be tracked by polling; rounded corners must be approximated; floating panels of the focused app outside its window need explicit handling.
+2. **Order the overlay just below the focused window** (relative to its window number). Pros: no geometry tracking; menus and sheets automatically correct. Cons: cross-process ordering is reportedly unreliable; another app's window re-ordering can push it around.
+3. **Accessibility-driven** (raise or observe windows through AX). Pros: precise, event-driven. Cons: needs the Accessibility permission, which is a trust barrier and goes against the zero-permission goal.
+
+## Decision
+Option 1 as the default. **Spike S4** checks option 2 on current macOS. If it works reliably it can become an optional alternative strategy, behind a flag, for single-hole cases. Option 3 becomes the opt-in "precision mode" for geometry events only (ADR-005), never required.
+
+## Consequences
+- The renderer needs a mask layer supporting a union of rounded rectangles plus a feathered edge (for Ambient gradient, ADR-012).
+- All on-screen windows of the frontmost process at levels above normal (panels, popovers) are added to the clear set.
+- Corner radius per macOS version must be measured (macOS 26 uses larger radii) and kept in a small lookup table.
+
+## Revisit when
+- Apple ships a public API for per-window effects or cross-app ordering, or spike S4 shows option 2 is robust.
