@@ -2,12 +2,24 @@
 
 Blur everything but the window in use, on macOS and Windows. ("Focal" is a working name.)
 
+To install on your Mac, run `./scripts/install-app.sh`, then `open /Applications/Focal.app`.
+
+![Focal: the Settings window over a graduated blur with film grain, sharp at the top and deepening towards the bottom](assets/screenshot.png)
+
+## What it does
+
+- **Keeps your window sharp:** everything behind the window you're using is blurred, tinted or turned monochrome. Each display keeps its own front window sharp.
+- **Graduated blur:** blur only part of the screen, deepest at one edge and fading out as far as you choose. The blur radius itself changes across the screen, with no double image.
+- **Textures:** film grain, frosted glass, or mist (fogged glass with condensation droplets).
+- **Smooth:** the blur fades in and out, and crossfades when you switch windows.
+- **Stays out of the way:** it never takes focus and needs no permissions. Ignored apps (Finder by default) turn the blur off while they're in front.
+
 ## Run it (macOS)
 
-    ./scripts/install-app.sh      # build, sign and copy Focal.app to /Applications
+    ./scripts/install-app.sh      # build, sign and copy Focal.app to /Applications (restarts it if running)
     open /Applications/Focal.app
 
-Or, without installing: `./scripts/build-app.sh && open build/Focal.app`, or a dev build in the terminal: `cargo build --workspace && ./target/debug/focal` (`FOCAL_LOG=debug` for detail). Build the workspace, not just `cargo run`, so the Settings window (`focal-settings`) sits next to `focal`.
+Or, without installing: `./scripts/build-app.sh && open build/Focal.app`. For a build in the terminal, run `cargo build --release --workspace && ./target/release/focal` (`FOCAL_LOG=debug` for detail). Build the whole workspace, not just `cargo run`, so the Settings window (`focal-settings`) sits next to `focal`.
 
 Focal never takes focus and needs no permissions. It has no Dock icon; use the **◐ icon in the menu bar**: click to turn the blur on or off, right-click (or Control-click) for the menu.
 
