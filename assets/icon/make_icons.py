@@ -529,13 +529,17 @@ def menubar_glyph(state):
 
 def export(name):
     icon = Image.open(OUT / f"{name}.png").convert("RGBA")
-    # The .icns: every size macOS asks for.
+    # The .icns holds the art full-bleed: since macOS 26 the system cuts
+    # app icons to its own rounded shape, and an icon with the shape, margin
+    # and shadow drawn in (as in variants/) gets shrunk onto a grey plate.
+    # (On macOS 25 and older a full-bleed icon shows as a plain square.)
+    art = to_pil(VARIANTS[name]()).convert("RGBA")
     with tempfile.TemporaryDirectory() as tmp:
         iconset = Path(tmp) / "AppIcon.iconset"
         iconset.mkdir()
         for size in (16, 32, 128, 256, 512):
-            icon.resize((size, size), Image.LANCZOS).save(iconset / f"icon_{size}x{size}.png")
-            icon.resize((size * 2, size * 2), Image.LANCZOS).save(iconset / f"icon_{size}x{size}@2x.png")
+            art.resize((size, size), Image.LANCZOS).save(iconset / f"icon_{size}x{size}.png")
+            art.resize((size * 2, size * 2), Image.LANCZOS).save(iconset / f"icon_{size}x{size}@2x.png")
         subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(REPO / "assets" / "AppIcon.icns")], check=True)
     # The Settings window's logo: the icon's body, no margin or shadow.
     icon.crop((100, 100, 924, 924)).resize((128, 128), Image.LANCZOS).save(SETTINGS_LOGO)

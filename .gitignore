@@ -3,3 +3,4 @@ build/
 .DS_Store
 .signing-identity
 spikes/*/target/
+__pycache__/

@@ -114,6 +114,14 @@ else
 fi
 
 codesign --verify --deep --strict "$destination"
+# Tell Launch Services about the new copy, so Finder, the Dock and the app
+# launcher show its current icon instead of one cached from an older build.
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+for bundle in "$destination" "$destination/Contents/Helpers/Focal Settings.app"; do
+  # One bundle per call: given two, it registers only the first.
+  [ -x "$lsregister" ] && "$lsregister" -f "$bundle" 2>/dev/null || true
+  touch "$bundle"
+done
 printf 'Installed %s\n' "$destination"
 if $was_running; then
   open "$destination"
