@@ -1,0 +1,277 @@
+//! Cursor-shake detection (ADR-010): count quick direction reversals along
+//! one axis inside a time window. Pure: feed it samples, get detections.
+//!
+//! A "stroke" runs from one turning point to the next. A turning point is
+//! found when the pointer retreats from its furthest point by more than a
+//! small hysteresis, so jitter does not count. A stroke is *valid* when it
+//! is long enough, fast enough, short enough in time and mostly along the
+//! axis. A shake is a chain of consecutive valid strokes, all inside the
+//! time window, with at least `min_reversals` reversals (strokes - 1).
+
+#[derive(Clone, Copy, Debug)]
+pub struct Sample {
+    /// Milliseconds since the start of the trace.
+    pub t: f64,
+    /// Pointer position in points (logical pixels).
+    pub x: f64,
+    pub y: f64,
+    /// A mouse button is held (dragging): never a shake.
+    pub buttons: bool,
+    pub shift: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Config {
+    pub min_reversals: usize,
+    pub min_stroke: f64,
+    pub min_peak_speed: f64,
+    pub max_stroke_ms: f64,
+    pub window_ms: f64,
+    pub max_drift: f64,
+    pub cooldown_ms: f64,
+    pub hysteresis: f64,
+}
+
+impl Config {
+    /// Sensitivity 1 (hardest to trigger) to 10 (easiest).
+    pub fn for_sensitivity(s: u8) -> Self {
+        let s = s.clamp(1, 10);
+        let k = (s - 1) as f64 / 9.0;
+        let lerp = |a: f64, b: f64| a + (b - a) * k;
+        Self {
+            min_reversals: match s {
+                1..=3 => 4,
+                4..=7 => 3,
+                _ => 2,
+            },
+            min_stroke: lerp(90.0, 25.0),
+            min_peak_speed: lerp(2000.0, 600.0),
+            max_stroke_ms: lerp(250.0, 450.0),
+            window_ms: lerp(600.0, 1000.0),
+            max_drift: 0.6,
+            cooldown_ms: 700.0,
+            hysteresis: 4.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Detection {
+    pub t: f64,
+    pub shift: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Stroke {
+    start_t: f64,
+    valid: bool,
+}
+
+/// Tracks strokes along one axis.
+#[derive(Clone, Debug, Default)]
+struct Axis {
+    /// Turning point the current stroke started from.
+    origin: Option<(f64, f64)>, // (t, pos)
+    /// Furthest point reached in the current direction.
+    extreme: Option<(f64, f64)>,
+    dir: f64, // +1, -1 or 0 (undecided)
+    peak_speed: f64,
+    drift: f64,
+    chain: Vec<Stroke>,
+}
+
+impl Axis {
+    /// Feed one step; returns a finished stroke when the pointer turns.
+    fn step(&mut self, cfg: &Config, t: f64, pos: f64, speed: f64, off_axis: f64) -> Option<Stroke> {
+        let (Some(origin), Some(extreme)) = (self.origin, self.extreme) else {
+            self.origin = Some((t, pos));
+            self.extreme = Some((t, pos));
+            return None;
+        };
+        self.drift += off_axis;
+        if self.dir == 0.0 {
+            let d = pos - origin.1;
+            if d.abs() > cfg.hysteresis {
+                self.dir = d.signum();
+                self.extreme = Some((t, pos));
+                self.peak_speed = speed;
+            }
+            return None;
+        }
+        if (pos - extreme.1) * self.dir >= 0.0 {
+            // Still moving the same way: extend.
+            self.extreme = Some((t, pos));
+            self.peak_speed = self.peak_speed.max(speed);
+            return None;
+        }
+        if (extreme.1 - pos).abs() <= cfg.hysteresis {
+            return None; // jitter
+        }
+        // Turned: the stroke ran from origin to extreme.
+        let length = (extreme.1 - origin.1).abs();
+        let duration = extreme.0 - origin.0;
+        let stroke = Stroke {
+            start_t: origin.0,
+            valid: length >= cfg.min_stroke
+                && self.peak_speed >= cfg.min_peak_speed
+                && duration <= cfg.max_stroke_ms
+                && self.drift <= cfg.max_drift * length,
+        };
+        self.origin = Some(extreme);
+        self.extreme = Some((t, pos));
+        self.dir = -self.dir;
+        self.peak_speed = speed;
+        self.drift = 0.0;
+        Some(stroke)
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+pub struct Detector {
+    cfg: Config,
+    last: Option<Sample>,
+    x: Axis,
+    y: Axis,
+    cooldown_until: f64,
+}
+
+impl Detector {
+    pub fn new(cfg: Config) -> Self {
+        Self { cfg, last: None, x: Axis::default(), y: Axis::default(), cooldown_until: f64::MIN }
+    }
+
+    pub fn push(&mut self, s: Sample) -> Option<Detection> {
+        let Some(prev) = self.last.replace(s) else { return None };
+        if s.buttons {
+            self.x.reset();
+            self.y.reset();
+            return None;
+        }
+        let dt = (s.t - prev.t).max(1e-3);
+        let (dx, dy) = (s.x - prev.x, s.y - prev.y);
+        let (vx, vy) = (dx.abs() / dt * 1000.0, dy.abs() / dt * 1000.0);
+        let cfg = self.cfg;
+        let mut fired = false;
+        for (axis, pos, speed, off) in [(&mut self.x, s.x, vx, dy.abs()), (&mut self.y, s.y, vy, dx.abs())] {
+            if let Some(stroke) = axis.step(&cfg, s.t, pos, speed, off) {
+                if stroke.valid {
+                    axis.chain.push(stroke);
+                } else {
+                    axis.chain.clear();
+                }
+                // Keep only strokes inside the window.
+                axis.chain.retain(|k| s.t - k.start_t <= cfg.window_ms);
+                if axis.chain.len() > cfg.min_reversals && s.t >= self.cooldown_until {
+                    fired = true;
+                }
+            }
+            // A stroke that has run too long without turning breaks the chain.
+            if let Some(origin) = axis.origin {
+                if axis.dir != 0.0 && s.t - origin.0 > cfg.max_stroke_ms * 2.0 {
+                    axis.chain.clear();
+                }
+            }
+        }
+        if fired {
+            self.cooldown_until = s.t + cfg.cooldown_ms;
+            self.x.chain.clear();
+            self.y.chain.clear();
+            return Some(Detection { t: s.t, shift: s.shift });
+        }
+        None
+    }
+}
+
+/// Run a detector over a whole trace.
+pub fn detect(cfg: Config, samples: &[Sample]) -> Vec<Detection> {
+    let mut d = Detector::new(cfg);
+    samples.iter().filter_map(|s| d.push(*s)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 120 Hz samples of a path given as a function of time in ms.
+    fn trace(ms: f64, f: impl Fn(f64) -> (f64, f64)) -> Vec<Sample> {
+        (0..=(ms / 8.333) as usize)
+            .map(|i| {
+                let t = i as f64 * 8.333;
+                let (x, y) = f(t);
+                Sample { t, x, y, buttons: false, shift: false }
+            })
+            .collect()
+    }
+
+    fn shake(amplitude: f64, hz: f64) -> impl Fn(f64) -> (f64, f64) {
+        move |t| (500.0 + amplitude * (t / 1000.0 * hz * std::f64::consts::TAU).sin(), 400.0)
+    }
+
+    #[test]
+    fn a_brisk_side_to_side_shake_fires_at_default_sensitivity() {
+        let d = detect(Config::for_sensitivity(5), &trace(1200.0, shake(120.0, 4.0)));
+        assert!(!d.is_empty(), "no detection");
+        assert!(d[0].t < 800.0, "too slow: {}", d[0].t);
+    }
+
+    #[test]
+    fn a_vertical_shake_fires_too() {
+        let d = detect(Config::for_sensitivity(5), &trace(1200.0, |t| {
+            let (x, _) = shake(120.0, 4.0)(t);
+            (400.0, x)
+        }));
+        assert!(!d.is_empty());
+    }
+
+    #[test]
+    fn a_fast_straight_fling_does_not_fire() {
+        let d = detect(Config::for_sensitivity(10), &trace(600.0, |t| (t * 3.0, 300.0)));
+        assert!(d.is_empty());
+    }
+
+    #[test]
+    fn a_slow_wobble_does_not_fire() {
+        let d = detect(Config::for_sensitivity(5), &trace(4000.0, shake(120.0, 0.6)));
+        assert!(d.is_empty(), "{d:?}");
+    }
+
+    #[test]
+    fn tiny_jitter_does_not_fire() {
+        let d = detect(Config::for_sensitivity(10), &trace(2000.0, shake(3.0, 8.0)));
+        assert!(d.is_empty());
+    }
+
+    #[test]
+    fn nothing_fires_while_a_button_is_held() {
+        let mut s = trace(1200.0, shake(120.0, 4.0));
+        s.iter_mut().for_each(|s| s.buttons = true);
+        assert!(detect(Config::for_sensitivity(10), &s).is_empty());
+    }
+
+    #[test]
+    fn cooldown_limits_a_long_shake_to_one_detection_per_window() {
+        let d = detect(Config::for_sensitivity(5), &trace(1500.0, shake(120.0, 4.0)));
+        for w in d.windows(2) {
+            assert!(w[1].t - w[0].t >= 700.0);
+        }
+    }
+
+    #[test]
+    fn shift_is_reported() {
+        let mut s = trace(1200.0, shake(120.0, 4.0));
+        s.iter_mut().for_each(|s| s.shift = true);
+        assert!(detect(Config::for_sensitivity(5), &s)[0].shift);
+    }
+
+    #[test]
+    fn lower_sensitivity_is_stricter() {
+        // A gentle shake (80 pt strokes, peak about 750 pt/s): fires when
+        // sensitive, not when strict.
+        let gentle = trace(1500.0, shake(40.0, 3.0));
+        assert!(!detect(Config::for_sensitivity(10), &gentle).is_empty());
+        assert!(detect(Config::for_sensitivity(1), &gentle).is_empty());
+    }
+}
