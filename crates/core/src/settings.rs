@@ -1,0 +1,402 @@
+//! Settings (ADR-017): a versioned TOML file, hot-reloaded. Values out of
+//! range are clamped and invalid entries fall back to their defaults, each
+//! with a warning, so a typo never stops the app or loses the rest of the file.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, SystemTime};
+
+use serde::{Deserialize, Serialize};
+
+use crate::color::{TintColor, parse_tint};
+use crate::hotkey::{Hotkey, parse_hotkey};
+
+pub const VERSION: i64 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub version: i64,
+    pub general: General,
+    pub effect: Effect,
+    pub displays: Displays,
+    pub rules: Rules,
+    pub hotkeys: Hotkeys,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct General {
+    /// Blur as soon as Focal starts.
+    pub start_enabled: bool,
+    pub launch_at_login: bool,
+    /// What a left click on the menu-bar icon does. Right-click always opens the menu.
+    pub menu_bar_click: ClickAction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClickAction {
+    Toggle,
+    Menu,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effect {
+    /// 0–100 (ADR-014).
+    pub blur: i64,
+    /// Keep the overlay but do not blur: tint and monochrome only.
+    pub blur_free: bool,
+    /// "accent", a preset name, or "#rrggbb".
+    pub tint: String,
+    /// 0–100, mapped to 0–60% alpha.
+    pub tint_opacity: i64,
+    /// 0–100: 0 = full colour, 100 = greyscale.
+    pub monochrome: i64,
+    /// 0–100.
+    pub opacity: i64,
+    /// 0–1000 ms.
+    pub fade_ms: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DisplayMode {
+    /// Each display keeps its own front window sharp.
+    PerScreen,
+    /// Only the focused window is sharp; other displays are fully blurred.
+    Global,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Displays {
+    pub mode: DisplayMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rules {
+    /// Apps that switch the blur off while they are frontmost (bundle ID on
+    /// macOS, executable path on Windows).
+    pub ignored_apps: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hotkeys {
+    pub toggle: String,
+    pub ignore_app: String,
+    pub settings: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            general: General::default(),
+            effect: Effect::default(),
+            displays: Displays::default(),
+            rules: Rules::default(),
+            hotkeys: Hotkeys::default(),
+        }
+    }
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle }
+    }
+}
+
+impl Default for Effect {
+    fn default() -> Self {
+        Self {
+            blur: 55,
+            blur_free: false,
+            tint: "accent".into(),
+            tint_opacity: 15,
+            monochrome: 0,
+            opacity: 100,
+            fade_ms: 220,
+        }
+    }
+}
+
+impl Default for Displays {
+    fn default() -> Self {
+        Self { mode: DisplayMode::PerScreen }
+    }
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        // Finder owns the desktop; blurring "everything but Finder" is never wanted.
+        Self { ignored_apps: vec!["com.apple.finder".into()] }
+    }
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Self {
+            toggle: "ctrl+alt+cmd+f".into(),
+            ignore_app: "ctrl+alt+cmd+e".into(),
+            settings: "ctrl+alt+cmd+comma".into(),
+        }
+    }
+}
+
+/// Settings after validation: what the engine and adapters use.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resolved {
+    pub tint: TintColor,
+    pub hotkeys: ResolvedHotkeys,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ResolvedHotkeys {
+    pub toggle: Option<Hotkey>,
+    pub ignore_app: Option<Hotkey>,
+    pub settings: Option<Hotkey>,
+}
+
+impl Settings {
+    /// Clamp and check every value in place; returns the resolved values and
+    /// one warning per problem.
+    pub fn validate(&mut self) -> (Resolved, Vec<String>) {
+        let mut warnings = Vec::new();
+        if self.version > VERSION {
+            warnings.push(format!("settings version {} is newer than this build ({VERSION}); unknown keys are ignored", self.version));
+        }
+        let e = &mut self.effect;
+        for (name, value, lo, hi) in [
+            ("effect.blur", &mut e.blur, 0, 100),
+            ("effect.tint_opacity", &mut e.tint_opacity, 0, 100),
+            ("effect.monochrome", &mut e.monochrome, 0, 100),
+            ("effect.opacity", &mut e.opacity, 0, 100),
+            ("effect.fade_ms", &mut e.fade_ms, 0, 1000),
+        ] {
+            let clamped = (*value).clamp(lo, hi);
+            if clamped != *value {
+                warnings.push(format!("{name} = {value} is outside {lo}–{hi}; using {clamped}"));
+                *value = clamped;
+            }
+        }
+        let tint = parse_tint(&e.tint).unwrap_or_else(|err| {
+            warnings.push(format!("effect.tint: {err}; using accent"));
+            TintColor::Accent
+        });
+        let mut hotkey = |name: &str, text: &str| {
+            parse_hotkey(text).unwrap_or_else(|err| {
+                warnings.push(format!("hotkeys.{name}: {err}; disabled"));
+                None
+            })
+        };
+        let hotkeys = ResolvedHotkeys {
+            toggle: hotkey("toggle", &self.hotkeys.toggle),
+            ignore_app: hotkey("ignore_app", &self.hotkeys.ignore_app),
+            settings: hotkey("settings", &self.hotkeys.settings),
+        };
+        let mut seen = std::collections::HashSet::new();
+        for (name, hk) in [("toggle", hotkeys.toggle), ("ignore_app", hotkeys.ignore_app), ("settings", hotkeys.settings)] {
+            if let Some(hk) = hk
+                && !seen.insert(hk)
+            {
+                warnings.push(format!("hotkeys.{name}: {hk} is already used by another action"));
+            }
+        }
+        self.rules.ignored_apps.retain(|a| !a.trim().is_empty());
+        (Resolved { tint, hotkeys }, warnings)
+    }
+
+    pub fn is_ignored(&self, app_id: &str) -> bool {
+        self.rules.ignored_apps.iter().any(|a| a.eq_ignore_ascii_case(app_id))
+    }
+}
+
+/// Parse and validate a settings file's text. A syntax error rejects the
+/// whole file (the caller keeps its previous settings); anything else is
+/// repaired with a warning.
+pub fn parse(text: &str) -> Result<(Settings, Resolved, Vec<String>), String> {
+    let mut settings: Settings = toml::from_str(text).map_err(|e| e.to_string())?;
+    let (resolved, warnings) = settings.validate();
+    Ok((settings, resolved, warnings))
+}
+
+/// The file written on first run: every setting at its default, explained.
+pub const DEFAULT_FILE: &str = r##"# Focal settings. Saved changes apply immediately.
+version = 1
+
+[general]
+start_enabled = true        # blur as soon as Focal starts
+launch_at_login = false
+menu_bar_click = "toggle"   # left click on the menu-bar icon: "toggle" or "menu"
+
+[effect]
+blur = 55                   # 0–100
+blur_free = false           # true: no blur, only tint and monochrome
+tint = "accent"             # "accent", blue, purple, pink, red, orange, yellow, green, graphite, black, or "#rrggbb"
+tint_opacity = 15           # 0–100
+monochrome = 0              # 0–100 (100 = greyscale)
+opacity = 100               # 0–100
+fade_ms = 220               # 0–1000
+
+[displays]
+mode = "per-screen"         # "per-screen": each display keeps its front window sharp; "global": only the focused window
+
+[rules]
+# Apps that switch the blur off while they are in front (bundle IDs).
+ignored_apps = ["com.apple.finder"]
+
+[hotkeys]
+# Modifiers: ctrl, alt (option), shift, cmd. Use "" to disable.
+toggle = "ctrl+alt+cmd+f"
+ignore_app = "ctrl+alt+cmd+e"
+settings = "ctrl+alt+cmd+comma"
+"##;
+
+/// The settings file on disk.
+pub struct SettingsFile {
+    pub path: PathBuf,
+}
+
+impl SettingsFile {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    /// Read the file, creating it with the defaults if it does not exist.
+    pub fn load_or_create(&self) -> std::io::Result<String> {
+        match std::fs::read_to_string(&self.path) {
+            Ok(text) => Ok(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(dir) = self.path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(&self.path, DEFAULT_FILE)?;
+                Ok(DEFAULT_FILE.to_string())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Replace `rules.ignored_apps`, keeping the rest of the file, comments included.
+    pub fn write_ignored_apps(&self, apps: &[String]) -> Result<(), String> {
+        let text = std::fs::read_to_string(&self.path).unwrap_or_else(|_| DEFAULT_FILE.to_string());
+        let updated = set_ignored_apps(&text, apps)?;
+        write_atomically(&self.path, &updated).map_err(|e| e.to_string())
+    }
+
+    /// Start a thread that polls the file once a second and sends its text
+    /// whenever it changes. Polling a single file's modification time costs
+    /// nothing noticeable and works for editors that replace files on save.
+    pub fn watch(&self) -> mpsc::Receiver<String> {
+        let (tx, rx) = mpsc::channel();
+        let path = self.path.clone();
+        std::thread::Builder::new()
+            .name("settings-watch".into())
+            .spawn(move || {
+                let stamp = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+                let mut last: Option<SystemTime> = stamp(&path);
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                    let now = stamp(&path);
+                    if now != last {
+                        last = now;
+                        if let Ok(text) = std::fs::read_to_string(&path)
+                            && tx.send(text).is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            })
+            .expect("spawn settings watcher");
+        rx
+    }
+}
+
+fn set_ignored_apps(text: &str, apps: &[String]) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let mut array = toml_edit::Array::new();
+    for a in apps {
+        array.push(a.as_str());
+    }
+    let rules = doc.entry("rules").or_insert(toml_edit::table());
+    let table = rules.as_table_mut().ok_or("[rules] is not a table")?;
+    match table.get_mut("ignored_apps").and_then(|i| i.as_value_mut()) {
+        // Keep the existing key's comments and position.
+        Some(value) => {
+            let decor = value.decor().clone();
+            *value = toml_edit::Value::Array(array);
+            *value.decor_mut() = decor;
+        }
+        None => {
+            table.insert("ignored_apps", toml_edit::value(array));
+        }
+    }
+    Ok(doc.to_string())
+}
+
+fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_file_matches_defaults() {
+        let (s, _, warnings) = parse(DEFAULT_FILE).unwrap();
+        assert_eq!(s, Settings::default());
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn missing_sections_use_defaults() {
+        let (s, _, _) = parse("[effect]\nblur = 10\n").unwrap();
+        assert_eq!(s.effect.blur, 10);
+        assert_eq!(s.effect.tint_opacity, 15);
+        assert_eq!(s.rules.ignored_apps, vec!["com.apple.finder"]);
+    }
+
+    #[test]
+    fn repairs_bad_values_with_warnings() {
+        let (s, r, w) = parse("[effect]\nblur = 300\ntint = \"teal\"\n[hotkeys]\ntoggle = \"ctrl+alt+hyper+x\"\n").unwrap();
+        assert_eq!(s.effect.blur, 100);
+        assert_eq!(r.tint, TintColor::Accent);
+        assert_eq!(r.hotkeys.toggle, None);
+        assert!(r.hotkeys.ignore_app.is_some());
+        assert_eq!(w.len(), 3, "{w:?}");
+    }
+
+    #[test]
+    fn warns_on_duplicate_hotkeys() {
+        let (_, _, w) = parse("[hotkeys]\nignore_app = \"ctrl+alt+cmd+f\"\n").unwrap();
+        assert!(w.iter().any(|m| m.contains("already used")), "{w:?}");
+    }
+
+    #[test]
+    fn syntax_error_rejects_file() {
+        assert!(parse("[effect\nblur = 1").is_err());
+        assert!(parse("[effect]\nblur = \"high\"").is_err(), "wrong type is a file error");
+    }
+
+    #[test]
+    fn editing_ignored_apps_keeps_comments() {
+        let out = set_ignored_apps(DEFAULT_FILE, &["com.apple.finder".into(), "com.example.app".into()]).unwrap();
+        assert!(out.contains("# Apps that switch the blur off"));
+        assert!(out.contains("blur = 55                   # 0–100"));
+        let (s, _, _) = parse(&out).unwrap();
+        assert_eq!(s.rules.ignored_apps, vec!["com.apple.finder", "com.example.app"]);
+    }
+
+    #[test]
+    fn ignored_match_is_case_insensitive() {
+        assert!(Settings::default().is_ignored("com.apple.Finder"));
+    }
+}

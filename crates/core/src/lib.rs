@@ -1,4 +1,18 @@
 //! Focal's platform-neutral core: the state machine, rules engine, render
-//! planner, gesture detection, settings and command bus. Nothing in here
-//! touches an OS API; the platform adapters feed it events and draw what it
-//! plans. See docs/08-architecture.md and docs/adr/ADR-001.
+//! planner, settings and commands. Nothing in here touches an OS API; the
+//! platform adapters feed it events and draw what it plans. See
+//! docs/08-architecture.md and docs/adr/ADR-001.
+
+pub mod color;
+pub mod command;
+pub mod engine;
+pub mod geometry;
+pub mod hotkey;
+pub mod plan;
+pub mod settings;
+
+pub use command::{Command, Source, Suspension};
+pub use engine::{Action, Engine, Status};
+pub use geometry::{App, Display, DisplayId, Rect, Snapshot, Window, WindowId};
+pub use plan::{Bypass, EffectParams, OverlayPlan, Plan};
+pub use settings::{Resolved, Settings, SettingsFile};

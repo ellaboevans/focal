@@ -1,0 +1,203 @@
+//! The state machine (docs/08 §8.5): Off, On, Suspended. Phase 1 has no
+//! modes or peeking yet. The adapter feeds it commands and screen
+//! observations, carries out the actions it returns, and renders `plan()`.
+
+use std::collections::BTreeSet;
+
+use crate::command::{Command, Source, Suspension};
+use crate::geometry::{App, Snapshot};
+use crate::plan::{Bypass, Plan, plan};
+use crate::settings::{Resolved, ResolvedHotkeys, Settings};
+
+/// Side effects the adapter must carry out.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// Write the ignore list back to the settings file.
+    PersistIgnoredApps(Vec<String>),
+    /// (Re-)register the global hotkeys.
+    RegisterHotkeys(ResolvedHotkeys),
+    SetLaunchAtLogin(bool),
+    OpenSettings,
+    Quit,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Status {
+    pub enabled: bool,
+    pub suspended: Vec<Suspension>,
+    pub bypass: Option<Bypass>,
+    pub frontmost: Option<App>,
+}
+
+pub struct Engine {
+    settings: Settings,
+    resolved: Resolved,
+    enabled: bool,
+    suspensions: BTreeSet<Suspension>,
+    snapshot: Snapshot,
+}
+
+impl Engine {
+    pub fn new(settings: Settings, resolved: Resolved) -> Self {
+        let enabled = settings.general.start_enabled;
+        Self { settings, resolved, enabled, suspensions: BTreeSet::new(), snapshot: Snapshot::default() }
+    }
+
+    /// Actions to run once at start-up.
+    pub fn startup_actions(&self) -> Vec<Action> {
+        vec![
+            Action::RegisterHotkeys(self.resolved.hotkeys.clone()),
+            Action::SetLaunchAtLogin(self.settings.general.launch_at_login),
+        ]
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn resolved(&self) -> &Resolved {
+        &self.resolved
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn active(&self) -> bool {
+        self.enabled && self.suspensions.is_empty()
+    }
+
+    pub fn observe(&mut self, snapshot: Snapshot) {
+        self.snapshot = snapshot;
+    }
+
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    pub fn plan(&self) -> Plan {
+        plan(&self.settings, &self.resolved, &self.snapshot, self.active())
+    }
+
+    pub fn status(&self) -> Status {
+        Status {
+            enabled: self.enabled,
+            suspended: self.suspensions.iter().copied().collect(),
+            bypass: self.plan().bypass,
+            frontmost: self.snapshot.frontmost.clone(),
+        }
+    }
+
+    pub fn handle(&mut self, command: Command, source: Source) -> Vec<Action> {
+        log::debug!("command {command:?} from {source:?}");
+        match command {
+            Command::Toggle => self.enabled = !self.enabled,
+            Command::On => self.enabled = true,
+            Command::Off => self.enabled = false,
+            Command::ToggleIgnoreFrontmost => {
+                let Some(id) = self.snapshot.frontmost.as_ref().and_then(|a| a.id.clone()) else {
+                    log::info!("ignore: the frontmost app has no identifier");
+                    return Vec::new();
+                };
+                return if self.settings.is_ignored(&id) { self.unignore(&id) } else { self.ignore(id) };
+            }
+            Command::IgnoreApp(id) => return self.ignore(id),
+            Command::UnignoreApp(id) => return self.unignore(&id),
+            Command::ApplySettings(new) => {
+                let (settings, resolved) = *new;
+                let mut actions = Vec::new();
+                if resolved.hotkeys != self.resolved.hotkeys {
+                    actions.push(Action::RegisterHotkeys(resolved.hotkeys.clone()));
+                }
+                if settings.general.launch_at_login != self.settings.general.launch_at_login {
+                    actions.push(Action::SetLaunchAtLogin(settings.general.launch_at_login));
+                }
+                self.settings = settings;
+                self.resolved = resolved;
+                return actions;
+            }
+            Command::Suspend(reason) => {
+                self.suspensions.insert(reason);
+            }
+            Command::Resume(reason) => {
+                self.suspensions.remove(&reason);
+            }
+            Command::OpenSettings => return vec![Action::OpenSettings],
+            Command::Quit => return vec![Action::Quit],
+        }
+        Vec::new()
+    }
+
+    fn ignore(&mut self, id: String) -> Vec<Action> {
+        if self.settings.is_ignored(&id) {
+            return Vec::new();
+        }
+        self.settings.rules.ignored_apps.push(id);
+        vec![Action::PersistIgnoredApps(self.settings.rules.ignored_apps.clone())]
+    }
+
+    fn unignore(&mut self, id: &str) -> Vec<Action> {
+        let before = self.settings.rules.ignored_apps.len();
+        self.settings.rules.ignored_apps.retain(|a| !a.eq_ignore_ascii_case(id));
+        if self.settings.rules.ignored_apps.len() == before {
+            return Vec::new();
+        }
+        vec![Action::PersistIgnoredApps(self.settings.rules.ignored_apps.clone())]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::{Display, Rect, Window};
+    use crate::settings::parse;
+
+    fn engine() -> Engine {
+        let mut s = Settings::default();
+        let (r, _) = s.validate();
+        let mut e = Engine::new(s, r);
+        e.observe(Snapshot {
+            displays: vec![Display { id: 1, frame: Rect::new(0.0, 0.0, 1000.0, 800.0) }],
+            windows: vec![Window { id: 7, pid: 42, frame: Rect::new(10.0, 10.0, 300.0, 200.0) }],
+            frontmost: Some(App { pid: 42, id: Some("com.example.editor".into()), name: Some("Editor".into()) }),
+        });
+        e
+    }
+
+    #[test]
+    fn toggle_and_suspend() {
+        let mut e = engine();
+        assert!(e.active() && e.plan().overlays[0].visible);
+        e.handle(Command::Toggle, Source::Hotkey);
+        assert!(!e.active() && !e.plan().overlays[0].visible);
+        e.handle(Command::Toggle, Source::Menu);
+        e.handle(Command::Suspend(Suspension::Sleep), Source::System);
+        e.handle(Command::Suspend(Suspension::DisplayRebuild), Source::System);
+        e.handle(Command::Resume(Suspension::Sleep), Source::System);
+        assert!(!e.active(), "still rebuilding displays");
+        e.handle(Command::Resume(Suspension::DisplayRebuild), Source::System);
+        assert!(e.active());
+    }
+
+    #[test]
+    fn ignore_frontmost_round_trip() {
+        let mut e = engine();
+        let a = e.handle(Command::ToggleIgnoreFrontmost, Source::Hotkey);
+        assert_eq!(a, vec![Action::PersistIgnoredApps(vec!["com.apple.finder".into(), "com.example.editor".into()])]);
+        assert_eq!(e.status().bypass, Some(Bypass::IgnoredApp("com.example.editor".into())));
+        let a = e.handle(Command::ToggleIgnoreFrontmost, Source::Hotkey);
+        assert_eq!(a, vec![Action::PersistIgnoredApps(vec!["com.apple.finder".into()])]);
+        assert_eq!(e.status().bypass, None);
+    }
+
+    #[test]
+    fn applying_settings_reports_what_changed() {
+        let mut e = engine();
+        let (s, r, _) = parse("[general]\nlaunch_at_login = true\n[hotkeys]\ntoggle = \"ctrl+alt+cmd+b\"\n").unwrap();
+        let a = e.handle(Command::ApplySettings(Box::new((s, r.clone()))), Source::SettingsFile);
+        assert_eq!(a, vec![Action::RegisterHotkeys(r.hotkeys), Action::SetLaunchAtLogin(true)]);
+        let (s, r, _) = parse("[general]\nlaunch_at_login = true\n[hotkeys]\ntoggle = \"ctrl+alt+cmd+b\"\n[effect]\nblur = 5\n").unwrap();
+        assert!(e.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile).is_empty());
+        assert_eq!(e.settings().effect.blur, 5);
+    }
+}

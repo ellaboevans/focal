@@ -11,6 +11,10 @@ rust-version = "1.88"
 
 [workspace.dependencies]
 focal-core = { path = "crates/core" }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+log = "0.4"
+toml_edit = "0.25"
 
 [package]
 name = "focal"

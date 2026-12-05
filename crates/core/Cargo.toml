@@ -6,3 +6,7 @@ rust-version.workspace = true
 description = "Focal's platform-neutral half: state, rules, gestures, settings, commands"
 
 [dependencies]
+serde.workspace = true
+toml.workspace = true
+log.workspace = true
+toml_edit.workspace = true

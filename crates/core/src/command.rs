@@ -1,0 +1,43 @@
+//! Everything that changes Focal's state is a command (ADR-016): hotkeys,
+//! the menu, the URL scheme, the CLI and system events all produce these.
+
+use crate::settings::{Resolved, Settings};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Hotkey,
+    Menu,
+    Url,
+    Cli,
+    Gesture,
+    SettingsFile,
+    System,
+}
+
+/// Reasons the overlay is temporarily hidden while Focal stays on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Suspension {
+    /// Displays changed; overlays are being rebuilt (ADR-021).
+    DisplayRebuild,
+    /// The machine is going to sleep or the displays are asleep.
+    Sleep,
+    /// The session is locked or switched out.
+    SessionInactive,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    Toggle,
+    On,
+    Off,
+    /// Add the frontmost app to the ignore list, or remove it if already there.
+    ToggleIgnoreFrontmost,
+    IgnoreApp(String),
+    UnignoreApp(String),
+    /// A new, already validated settings file.
+    ApplySettings(Box<(Settings, Resolved)>),
+    Suspend(Suspension),
+    Resume(Suspension),
+    OpenSettings,
+    Quit,
+}
