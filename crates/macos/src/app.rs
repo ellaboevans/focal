@@ -232,6 +232,9 @@ impl Controller {
         let hint = self.engine.resolved().hotkeys.toggle.map(|h| h.to_string());
         let front = status.frontmost.as_ref().and_then(|a| a.name.clone()).unwrap_or_default();
         let key = (statusbar::describe(&status), login, hint.clone(), front);
+        if self.status_cache.as_ref().map(|k| &k.0) != Some(&key.0) {
+            log::info!("{}", key.0);
+        }
         if force || self.status_cache.as_ref() != Some(&key) {
             self.status.update(self.mtm, &status, login, hint);
             self.status_cache = Some(key);
