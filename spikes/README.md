@@ -1,10 +1,10 @@
 # Spikes
 
-Phase 0 prototypes from docs/09-roadmap.md. Each spike answers one question, lives in its own folder as a standalone crate (outside the workspace), and ends with a `RESULT.md` recording what we learned and which ADRs it confirms or changes. Spike code is never promoted into the app as-is.
+Phase 0 prototypes from docs/09-roadmap.md. Each spike answers one question, lives in its own folder as a standalone crate (with an empty `[workspace]` table, so it never joins the app workspace), and ends with a `RESULT.md` recording what we learned and which ADRs it confirms or changes. Spike code is never promoted into the app as-is.
 
 | # | Spike | Status |
 |---|---|---|
-| S1 | macOS material overlay | Not started |
+| S1 | macOS material overlay | Passed (automated); manual checks pending, see [RESULT](s1-material-overlay/RESULT.md) |
 | S2 | macOS cut-out mask | Not started |
 | S3 | macOS blur radius and saturation | Not started |
 | S4 | macOS order-relative alternative | Not started |
