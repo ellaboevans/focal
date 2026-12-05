@@ -285,7 +285,12 @@ impl Controller {
             let Some(d) = self.overlays.iter_mut().find(|d| d.display == op.display) else { continue };
             let target = if op.visible { Target::Below(op.below) } else { Target::Hidden };
             if d.fader.target() != target {
-                log::debug!("display {}: {:?} → {target:?} over {duration:.2}s", d.display, d.fader.target());
+                let window = op.below.and_then(|id| self.engine.snapshot().windows.iter().find(|w| w.id == id).cloned());
+                log::debug!(
+                    "display {}: {:?} → {target:?} over {duration:.2}s (window {window:?})",
+                    d.display,
+                    d.fader.target()
+                );
             }
             d.fader.set(target, now, duration);
         }

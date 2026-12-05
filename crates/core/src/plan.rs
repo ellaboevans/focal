@@ -171,17 +171,34 @@ pub fn plan(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, activ
                     snapshot.windows.iter().find(|w| snapshot.display_of(w) == Some(d.id)).map(|w| w.id)
                 }
             };
-            // A window filling the display (full screen) leaves nothing
-            // behind it to blur. And on macOS a full-screen window has its
-            // own Space, where the overlay cannot go below it: it would end
-            // up on top and blur the window itself.
-            let filled = below
-                .and_then(|id| snapshot.windows.iter().find(|w| w.id == id))
-                .is_some_and(|w| snapshot.display_of(w) == Some(d.id) && w.frame.fills(&d.frame));
+            let filled = below.is_some_and(|id| app_fills_display(snapshot, d, id));
             OverlayPlan { display: d.id, visible: !filled, below }
         })
         .collect();
     Plan { overlays, effect, bypass: None }
+}
+
+/// Whether the app owning window `target` fills display `d`, i.e. is full
+/// screen there: going down the display's windows from the front, one of
+/// the app's windows fills the display before any other app's window shows.
+/// Then nothing behind it shows, so there is nothing to blur. On macOS a
+/// full-screen window also has its own Space, where the overlay cannot go
+/// below it: it would end up on top and blur the window itself.
+///
+/// Not just `target`: a full-screen app can keep smaller windows of its own
+/// above the one that fills the screen (a browser's toolbar in full screen),
+/// and the smallest front one is what Focal keeps sharp.
+fn app_fills_display(snapshot: &Snapshot, d: &crate::geometry::Display, target: WindowId) -> bool {
+    let Some(pid) = snapshot.windows.iter().find(|w| w.id == target).map(|w| w.pid) else { return false };
+    for w in snapshot.windows.iter().filter(|w| snapshot.display_of(w) == Some(d.id)) {
+        if w.pid != pid {
+            return false;
+        }
+        if w.frame.fills(&d.frame) {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -251,6 +268,17 @@ mod tests {
         assert!(p.overlays[1].visible, "the other display still blurs");
         // A large window that does not fill the display keeps the overlay.
         snap.windows[0].frame = Rect::new(0.0, 38.0, 1710.0, 1000.0);
+        assert!(plan(&s, &r, &snap, true).overlays[0].visible);
+        // A full-screen browser keeps its toolbar as a separate window above
+        // the page: that small window is the front one, and the app still
+        // fills the display.
+        let mut snap = snapshot(100, "editor");
+        snap.windows.insert(0, Window { id: 9, pid: 100, frame: Rect::new(0.0, 38.0, 1710.0, 90.0) });
+        snap.windows[1].frame = Rect::new(0.0, 38.0, 1710.0, 1074.0);
+        let p = plan(&s, &r, &snap, true);
+        assert_eq!(p.overlays[0], OverlayPlan { display: 1, visible: false, below: Some(9) });
+        // But another app's window in between means it is not full screen.
+        snap.windows.insert(1, Window { id: 40, pid: 400, frame: Rect::new(100.0, 300.0, 300.0, 300.0) });
         assert!(plan(&s, &r, &snap, true).overlays[0].visible);
         // Global mode: a full-screen window on another display is not the
         // focused one, so it still gets blurred.
