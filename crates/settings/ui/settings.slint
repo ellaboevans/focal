@@ -439,15 +439,12 @@ export component SettingsWindow inherits Window {
                     padding-left: 6px;
                     padding-bottom: 12px;
                     spacing: 9px;
-                    Rectangle {
-                        width: 28px;
-                        height: 28px;
-                        border-radius: 14px;
-                        background: Theme.dark ? #3a3a3c : #ffffff;
-                        Rectangle {
-                            width: 16px; height: 16px; border-radius: 8px; border-width: 2px; border-color: Theme.accent; clip: true;
-                            Rectangle { x: 0; width: 8px; height: 16px; background: Theme.accent; }
-                        }
+                    // The app icon (assets/icon/make_icons.py --export).
+                    Image {
+                        source: @image-url("logo.png");
+                        width: 30px;
+                        height: 30px;
+                        image-rendering: smooth;
                     }
                     VerticalLayout {
                         alignment: center;
@@ -879,7 +876,16 @@ export component SettingsWindow inherits Window {
                 // ----- About -----
                 if root.page == 5: VerticalLayout {
                     spacing: 12px;
-                    PageHeader { title: "Focal " + root.version; subtitle: "Blurs everything but the window you are using. No permissions, no network."; }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        Image {
+                            source: @image-url("logo.png");
+                            width: 64px;
+                            height: 64px;
+                            image-rendering: smooth;
+                        }
+                        PageHeader { title: "Focal " + root.version; subtitle: "Blurs everything but the window you are using. No permissions, no network."; }
+                    }
                     Card {
                         Row {
                             title: "Settings file";

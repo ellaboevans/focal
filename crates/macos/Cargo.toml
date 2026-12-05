@@ -18,7 +18,7 @@ objc2-service-management = { version = "0.3", features = ["SMAppService"] }
 objc2-foundation = { version = "0.3", features = [
   "NSGeometry", "NSArray", "NSString", "NSDictionary", "NSValue", "NSTimer", "NSDate", "NSRunLoop",
   "NSNotification", "NSOperation", "NSURL", "NSError", "NSObject", "NSKeyValueCoding", "NSObjCRuntime",
-  "NSBundle", "block2",
+  "NSBundle", "NSData", "block2",
 ] }
 objc2-app-kit = { version = "0.3", features = [
   "NSApplication", "NSResponder", "NSWindow", "NSView", "NSVisualEffectView", "NSScreen",

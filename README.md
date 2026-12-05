@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon/variants/1-iris.png" width="128" alt="Focal icon: a painted iris, sharp in a blurred world">
+</p>
+
 # Focal
 
 Blur everything but the window in use, on macOS and Windows. ("Focal" is a working name.)
@@ -14,6 +18,10 @@ To install on your Mac, run `./scripts/install-app.sh`, then `open /Applications
 - **Smooth:** the blur fades in and out, and crossfades when you switch windows.
 - **Shake to toggle:** shake the pointer to turn the blur on or off. Hold Shift and shake to peek behind it for two seconds, or for as long as you hold Shift.
 - **Stays out of the way:** it never takes focus and needs no permissions. Ignored apps (Finder by default) turn the blur off while they're in front.
+
+## The icon
+
+Every concept is "something sharp in a blurred world", drawn by `assets/icon/make_icons.py` (procedural, no source images). The iris is the app icon. Its simplified form is the menu-bar glyph (on, off, paused) and the Settings logo. The other concepts are kept in `assets/icon/variants/` (see `sheet.png`).
 
 ## Run it (macOS)
 

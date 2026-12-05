@@ -9,7 +9,7 @@ use objc2_app_kit::{
     NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSEventMask,
     NSEventType, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSObjectProtocol, NSString, ns_string};
+use objc2_foundation::{NSData, NSObjectProtocol, NSSize, NSString, ns_string};
 
 use focal_core::settings::ClickAction;
 use focal_core::{Bypass, Command, Status, Suspension};
@@ -76,7 +76,18 @@ pub struct StatusBar {
     toggle: Retained<NSMenuItem>,
     ignore: Retained<NSMenuItem>,
     login: Retained<NSMenuItem>,
+    /// The iris glyph: on, off, paused (`assets/icon/make_icons.py`).
+    glyphs: [Option<Retained<NSImage>>; 3],
     _target: Retained<Target>,
+}
+
+/// An 18 pt template image from a 36 px PNG drawn for @2x.
+fn glyph(mtm: MainThreadMarker, png: &'static [u8]) -> Option<Retained<NSImage>> {
+    let data = NSData::with_bytes(png);
+    let image = NSImage::initWithData(mtm.alloc::<NSImage>(), &data)?;
+    image.setSize(NSSize::new(18.0, 18.0));
+    image.setTemplate(true);
+    Some(image)
 }
 
 fn item(mtm: MainThreadMarker, title: &str, action: Option<Sel>, target: &Target) -> Retained<NSMenuItem> {
@@ -147,28 +158,30 @@ impl StatusBar {
             }
             menu.addItem(mi);
         }
-        Self { item: status_item, menu, state, toggle, ignore, login, _target: target }
+        let glyphs = [
+            glyph(mtm, include_bytes!("../assets/menubar-on.png")),
+            glyph(mtm, include_bytes!("../assets/menubar-off.png")),
+            glyph(mtm, include_bytes!("../assets/menubar-paused.png")),
+        ];
+        Self { item: status_item, menu, state, toggle, ignore, login, glyphs, _target: target }
     }
 
     /// Refresh the icon, tooltip and menu titles.
     pub fn update(&self, mtm: MainThreadMarker, status: &Status, launch_at_login: bool, toggle_hint: Option<String>) {
         let text = describe(status);
         let active = status.enabled && status.suspended.is_empty() && status.bypass.is_none();
-        let symbol = match (status.enabled, active) {
-            (false, _) => "circle.dashed",
-            (true, true) => "circle.lefthalf.filled",
-            (true, false) => "circle.slash",
+        let glyph = match (status.enabled, active) {
+            (false, _) => &self.glyphs[1],
+            (true, true) => &self.glyphs[0],
+            (true, false) => &self.glyphs[2],
         };
         if let Some(button) = self.item.button(mtm) {
-            let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                &NSString::from_str(symbol),
-                Some(&NSString::from_str(&text)),
-            );
-            if let Some(image) = image {
-                image.setTemplate(true);
-                button.setImage(Some(&image));
-            } else {
-                button.setTitle(ns_string!("◐"));
+            match glyph {
+                Some(image) => {
+                    image.setAccessibilityDescription(Some(&NSString::from_str(&text)));
+                    button.setImage(Some(image));
+                }
+                None => button.setTitle(ns_string!("◐")),
             }
             let tip = match &toggle_hint {
                 Some(hk) => format!("Focal: {text} ({hk} to toggle)"),
