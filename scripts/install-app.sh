@@ -94,6 +94,18 @@ if [ ! -d "$install_dir" ]; then
   fi
 fi
 
+# Quit the installed copy before replacing it. A Settings window left open
+# keeps running the old build, and opening Settings brings that one forward,
+# so new pages would not show up. Settings save as they change: nothing is lost.
+focal_exe="$destination/Contents/MacOS/focal"
+settings_exe="$destination/Contents/Helpers/Focal Settings.app/Contents/MacOS/focal-settings"
+was_running=false
+if pgrep -fx "$focal_exe" >/dev/null 2>&1; then
+  was_running=true
+fi
+pkill -fx "$settings_exe" 2>/dev/null || true
+pkill -fx "$focal_exe" 2>/dev/null || true
+
 if [ -w "$install_dir" ] && { [ ! -e "$destination" ] || [ -w "$destination" ]; }; then
   ditto "$source_app" "$destination"
 else
@@ -103,5 +115,10 @@ fi
 
 codesign --verify --deep --strict "$destination"
 printf 'Installed %s\n' "$destination"
-printf 'Start it with: open "%s"\n' "$destination"
+if $was_running; then
+  open "$destination"
+  printf 'Restarted Focal.\n'
+else
+  printf 'Start it with: open "%s"\n' "$destination"
+fi
 
