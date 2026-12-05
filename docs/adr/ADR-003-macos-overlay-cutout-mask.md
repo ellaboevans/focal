@@ -21,3 +21,10 @@ Option 1 as the default. **Spike S4** checks option 2 on current macOS. If it wo
 
 ## Revisit when
 - Apple ships a public API for per-window effects or cross-app ordering, or spike S4 shows option 2 is robust.
+
+## Update after spike S4 (2026-12-05)
+Spike S4 found that option 2, ordering the overlay directly below another process's window, **works on macOS 27.2.1**. It applies in 8–16 ms in both directions, holds while windows move, and tracks real apps as focus changes. It also needs no drag tracking and keeps the window's exact shape. The proposed decision becomes a **hybrid**:
+- **Default: order below** the focused window (Global) or each display's front window (Per-screen).
+- **Cut-out mask** for App Groups whose windows aren't adjacent in z-order, and as an automatic fallback if an asynchronous order check fails.
+
+See `spikes/s4-order-relative/RESULT.md`. The final decision is taken when Phase 0 ends.

@@ -7,7 +7,7 @@ All ADRs are **Proposed** until the Phase 0 spikes (see `../09-roadmap.md`) conf
 | 000 | Template and conventions | Process | — |
 | 001 | Native platform shells around a shared core | Architecture | S9 |
 | 002 | Rust for the core and both adapters | Technology | S9 |
-| 003 | macOS overlay placement by cut-out mask | macOS rendering | S2, S4 |
+| 003 | macOS overlay placement by cut-out mask (S4 update: hybrid, order-below by default) | macOS rendering | S2, S4 |
 | 004 | macOS blur through system material; advanced radius/saturation module | macOS rendering | S1, S3 |
 | 005 | macOS focus tracking without Accessibility (opt-in precision mode) | macOS observation | S2 |
 | 006 | Windows overlay z-order insertion below foreground | Windows rendering | S5 |
