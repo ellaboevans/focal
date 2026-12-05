@@ -101,6 +101,7 @@ pub fn describe(status: &Status) -> String {
             Suspension::DisplayRebuild => "Paused: displays are changing",
             Suspension::Sleep => "Paused: asleep",
             Suspension::SessionInactive => "Paused: session inactive",
+            Suspension::Peek => "Peeking: release Shift to blur again",
         }
         .into();
     }

@@ -12,6 +12,7 @@ To install on your Mac, run `./scripts/install-app.sh`, then `open /Applications
 - **Graduated blur:** blur only part of the screen, deepest at one edge and fading out as far as you choose. The blur radius itself changes across the screen, with no double image.
 - **Textures:** film grain, frosted glass, or mist (fogged glass with condensation droplets).
 - **Smooth:** the blur fades in and out, and crossfades when you switch windows.
+- **Shake to toggle:** shake the pointer to turn the blur on or off. Hold Shift and shake to peek behind it for two seconds, or for as long as you hold Shift.
 - **Stays out of the way:** it never takes focus and needs no permissions. Ignored apps (Finder by default) turn the blur off while they're in front.
 
 ## Run it (macOS)

@@ -21,6 +21,7 @@ pub struct Settings {
     pub effect: Effect,
     pub gradient: Gradient,
     pub displays: Displays,
+    pub gestures: Gestures,
     pub rules: Rules,
     pub hotkeys: Hotkeys,
 }
@@ -115,6 +116,24 @@ pub struct Displays {
     pub mode: DisplayMode,
 }
 
+/// Pointer shakes (ADR-010, ADR-022).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gestures {
+    /// Shake the pointer to turn the blur on or off.
+    pub shake_toggle: bool,
+    /// Hold Shift and shake to peek behind the blur.
+    pub shake_peek: bool,
+    /// 1–10; 8 and above can trigger in normal use (S8).
+    pub sensitivity: i64,
+}
+
+impl Default for Gestures {
+    fn default() -> Self {
+        Self { shake_toggle: true, shake_peek: true, sensitivity: 5 }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Rules {
@@ -139,6 +158,7 @@ impl Default for Settings {
             effect: Effect::default(),
             gradient: Gradient::default(),
             displays: Displays::default(),
+            gestures: Gestures::default(),
             rules: Rules::default(),
             hotkeys: Hotkeys::default(),
         }
@@ -228,6 +248,7 @@ impl Settings {
             ("effect.texture_strength", &mut e.texture_strength, 0, 100),
             ("gradient.reach", &mut self.gradient.reach, 0, 100),
             ("gradient.softness", &mut self.gradient.softness, 0, 100),
+            ("gestures.sensitivity", &mut self.gestures.sensitivity, 1, 10),
         ] {
             let clamped = (*value).clamp(lo, hi);
             if clamped != *value {
@@ -304,6 +325,11 @@ softness = 70               # 0–100: 0 = a hard line, 100 = fades over the who
 
 [displays]
 mode = "per-screen"         # "per-screen": each display keeps its front window sharp; "global": only the focused window
+
+[gestures]
+shake_toggle = true         # shake the pointer to turn the blur on or off
+shake_peek = true           # hold Shift and shake to see behind the blur (2 s, or while Shift is held)
+sensitivity = 5             # 1–10; 8 and above can trigger in normal use
 
 [rules]
 # Apps that switch the blur off while they are in front (bundle IDs).
@@ -479,6 +505,9 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("gradient", "reach", g.reach.into())?;
     set("gradient", "softness", g.softness.into())?;
     set("displays", "mode", mode_name(s.displays.mode).into())?;
+    set("gestures", "shake_toggle", s.gestures.shake_toggle.into())?;
+    set("gestures", "shake_peek", s.gestures.shake_peek.into())?;
+    set("gestures", "sensitivity", s.gestures.sensitivity.into())?;
     let mut apps = toml_edit::Array::new();
     for a in &s.rules.ignored_apps {
         apps.push(a.as_str());

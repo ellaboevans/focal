@@ -26,3 +26,6 @@ The **Peeking** state fades the overlay out with the fast-fade duration. It does
 
 ## Phase 0 outcome (2026-12-05)
 S8 read the Shift state correctly at every detected shake, with no permission (`NSEvent.modifierFlags`). Corner Peek and hover-unblur are not spiked; they reuse the pointer sampling S8 measured.
+
+## Phase 3 outcome (2026-12-05)
+Shift-shake peek is built and shares the engine's suspension set as `Suspension::Peek`. The core `Gestures` type decides what a shake means. Shift held, with peeking on, suspends the blur. Releasing Shift resumes it once at least 2 s (`PEEK_MIN_MS`) have passed. A plain shake toggles the blur and ends any peek. A peek is ignored while the blur is off, so none is left behind. Corner Peek, hover-unblur and a peek hotkey are not built yet; they can reuse the same suspension.

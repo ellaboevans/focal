@@ -23,6 +23,8 @@ pub enum Suspension {
     Sleep,
     /// The session is locked or switched out.
     SessionInactive,
+    /// Peeking behind the blur: Shift-shake (ADR-022). Never persisted.
+    Peek,
 }
 
 #[derive(Clone, Debug, PartialEq)]

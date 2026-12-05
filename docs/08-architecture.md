@@ -111,6 +111,8 @@ Order-below mode (default): nothing to do. The overlay sits under the window in 
 **D. Shake to toggle**
 Pointer samples at about 120 Hz → gesture engine finds N direction reversals within T ms above amplitude A (scaled by sensitivity) → emit toggle, or peek if the modifier is held → re-arm after 0.8 s of quiet (ADR-010).
 
+**As built (Phase 3, `focal_core::shake`):** the macOS app polls the pointer (120 Hz while moving, 15 Hz at rest, off when both actions are disabled) and feeds `Gestures::push`. A shake sends `Toggle`. A Shift-shake sends `Suspend(Peek)`, and `Resume(Peek)` follows once Shift is up and at least 2 s have passed. The menu-bar status reads "Peeking: release Shift to blur again". The Settings window has a Gestures page with both switches and the sensitivity slider (warning at 8+).
+
 **E. Display hot-plug or wake**
 Environment watcher → state `Suspended(rebuild)` → destroy overlays → enumerate displays → create overlays → recompute focus → resume previous state.
 

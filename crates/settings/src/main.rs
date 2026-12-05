@@ -89,6 +89,9 @@ fn show(ui: &SettingsWindow, state: &State) {
     });
     ui.set_gradient_reach(g.reach as f32);
     ui.set_gradient_softness(g.softness as f32);
+    ui.set_shake_toggle(s.gestures.shake_toggle);
+    ui.set_shake_peek(s.gestures.shake_peek);
+    ui.set_shake_sensitivity(s.gestures.sensitivity as f32);
     ui.set_display_mode(match s.displays.mode {
         DisplayMode::PerScreen => 0,
         DisplayMode::Global => 1,
@@ -155,6 +158,9 @@ fn read(ui: &SettingsWindow, s: &mut Settings) {
         .unwrap_or(Edge::None);
     s.gradient.reach = ui.get_gradient_reach().round() as i64;
     s.gradient.softness = ui.get_gradient_softness().round() as i64;
+    s.gestures.shake_toggle = ui.get_shake_toggle();
+    s.gestures.shake_peek = ui.get_shake_peek();
+    s.gestures.sensitivity = ui.get_shake_sensitivity().round() as i64;
     s.displays.mode = if ui.get_display_mode() == 1 { DisplayMode::Global } else { DisplayMode::PerScreen };
 }
 
@@ -437,7 +443,7 @@ fn screenshot_pages(ui: &SettingsWindow, dir: String) -> Timer {
         step.set(n + 1);
         // Even steps switch page, odd steps capture it once it has drawn.
         let page = n / 2;
-        if page > 6 {
+        if page > 7 {
             let _ = slint::quit_event_loop();
             return;
         }

@@ -1,5 +1,5 @@
-//! The state machine (docs/08 §8.5): Off, On, Suspended. Phase 1 has no
-//! modes or peeking yet. The adapter feeds it commands and screen
+//! The state machine (docs/08 §8.5): Off, On, Suspended (peeking is a
+//! suspension). No modes yet. The adapter feeds it commands and screen
 //! observations, carries out the actions it returns, and renders `plan()`.
 
 use std::collections::BTreeSet;
@@ -94,9 +94,15 @@ impl Engine {
             other => log::debug!("command {other:?} from {source:?}"),
         }
         match command {
-            Command::Toggle => self.enabled = !self.enabled,
-            Command::On => self.enabled = true,
-            Command::Off => self.enabled = false,
+            // Turning the blur on or off ends a peek.
+            Command::Toggle => {
+                self.enabled = !self.enabled;
+                self.suspensions.remove(&Suspension::Peek);
+            }
+            Command::On | Command::Off => {
+                self.enabled = command == Command::On;
+                self.suspensions.remove(&Suspension::Peek);
+            }
             Command::ToggleIgnoreFrontmost => {
                 let Some(id) = self.snapshot.frontmost.as_ref().and_then(|a| a.id.clone()) else {
                     log::info!("ignore: the frontmost app has no identifier");
@@ -119,6 +125,8 @@ impl Engine {
                 self.resolved = resolved;
                 return actions;
             }
+            // Peeking only makes sense while the blur is on.
+            Command::Suspend(Suspension::Peek) if !self.enabled => {}
             Command::Suspend(reason) => {
                 self.suspensions.insert(reason);
             }
@@ -154,6 +162,32 @@ mod tests {
     use super::*;
     use crate::geometry::{Display, Rect, Window};
     use crate::settings::parse;
+
+    #[test]
+    fn peeking_hides_the_overlay_until_resumed_and_toggling_ends_it() {
+        let mut e = engine();
+        assert!(e.plan().overlays[0].visible);
+        e.handle(Command::Suspend(Suspension::Peek), Source::Gesture);
+        assert!(!e.plan().overlays[0].visible);
+        assert!(e.enabled(), "peeking leaves Focal on");
+        e.handle(Command::Resume(Suspension::Peek), Source::Gesture);
+        assert!(e.plan().overlays[0].visible);
+        // A plain shake during a peek turns the blur off and ends the peek;
+        // the next one turns it back on, not into a peek.
+        e.handle(Command::Suspend(Suspension::Peek), Source::Gesture);
+        e.handle(Command::Toggle, Source::Gesture);
+        e.handle(Command::Toggle, Source::Gesture);
+        assert!(e.plan().overlays[0].visible);
+    }
+
+    #[test]
+    fn no_peek_while_the_blur_is_off() {
+        let mut e = engine();
+        e.handle(Command::Off, Source::Hotkey);
+        e.handle(Command::Suspend(Suspension::Peek), Source::Gesture);
+        e.handle(Command::On, Source::Hotkey);
+        assert!(e.plan().overlays[0].visible, "no stale peek left behind");
+    }
 
     fn engine() -> Engine {
         let mut s = Settings::default();

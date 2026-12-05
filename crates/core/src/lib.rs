@@ -11,6 +11,7 @@ pub mod geometry;
 pub mod hotkey;
 pub mod plan;
 pub mod settings;
+pub mod shake;
 pub mod texture;
 
 pub use command::{Command, Source, Suspension};

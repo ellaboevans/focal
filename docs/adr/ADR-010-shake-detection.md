@@ -44,3 +44,6 @@ Replace the starting defaults above with the S8 values (`spikes/shake-detector/R
 Measured: effectively 11/12 shakes, 0 false triggers, about 0.5 s latency.
 
 **Pending:** a 30–60 min soak test (the "≤ 1 false trigger per hour" target) and a mouse recording.
+
+## Phase 3 outcome (2026-12-05)
+Built in `focal_core::shake` with the S8 values above. The detector and its 12 trace tests were ported unchanged. On macOS the overlay process polls `NSEvent.mouseLocation`, `pressedMouseButtons` and `modifierFlags`, which needs no permission. It polls at 120 Hz while the pointer moves and at 15 Hz once it has been still for a moment, and stops when both gesture actions are off. A held mouse button resets the detector, so drags never trigger it. In use, the sampling adds about 0.45% of one core while the pointer moves. A per-app suppression list (games, drawing apps) is not built yet.

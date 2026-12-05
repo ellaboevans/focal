@@ -15,7 +15,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification, NSColor,
-    NSColorSpace, NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSColorSpace, NSEvent, NSEventModifierFlags, NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
     NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
     NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceSessionDidResignActiveNotification,
@@ -25,6 +25,7 @@ use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName,
 
 use focal_core::color::Rgb;
 use focal_core::settings::{self, SettingsFile};
+use focal_core::shake::{Gestures, Sample};
 use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
 
 use crate::displays::{self, Screen};
@@ -43,6 +44,12 @@ const FRAME: f64 = 1.0 / 120.0;
 /// for a moment (it is launching, or still ordering its window in). Wait
 /// this long before treating "no window" as real, or every launch flickers.
 const NO_WINDOW_GRACE: f64 = 0.3;
+/// Pointer sampling for shake gestures (S8): fast while the pointer moves,
+/// slow while it is still. NSEvent's pointer position needs no permission.
+const SAMPLE_FAST: f64 = 1.0 / 120.0;
+const SAMPLE_SLOW: f64 = 1.0 / 15.0;
+/// Still for this long (ms): drop to the slow rate.
+const POINTER_IDLE_MS: f64 = 500.0;
 
 pub fn settings_path() -> PathBuf {
     settings::default_path()
@@ -64,6 +71,11 @@ struct Controller {
     /// that looks again once the grace period is over.
     no_window_since: Option<f64>,
     grace_timer: Option<Retained<NSTimer>>,
+    gestures: Gestures,
+    /// The pointer-sampling timer and whether it runs at the fast rate.
+    sampler: Option<(Retained<NSTimer>, bool)>,
+    pointer: (f64, f64),
+    pointer_moved_ms: f64,
     status: StatusBar,
     status_cache: Option<(String, bool, Option<String>, String)>,
     hotkeys: Hotkeys,
@@ -383,10 +395,54 @@ impl Controller {
                 }
                 if &s != self.engine.settings() || &r != self.engine.resolved() {
                     log::info!("settings reloaded");
+                    self.gestures.configure(&s.gestures);
                     self.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile);
+                    self.update_sampler();
                 }
             }
             Err(e) => log::error!("settings file not applied, fix it and save again: {e}"),
+        }
+    }
+
+    /// One pointer sample for the shake detector.
+    fn sample(&mut self) {
+        let t = self.now() * 1000.0;
+        let p = NSEvent::mouseLocation();
+        if (p.x, p.y) != self.pointer {
+            self.pointer = (p.x, p.y);
+            self.pointer_moved_ms = t;
+        }
+        let sample = Sample {
+            t,
+            x: p.x,
+            y: p.y,
+            buttons: NSEvent::pressedMouseButtons() != 0,
+            shift: NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Shift),
+        };
+        if let Some(command) = self.gestures.push(sample) {
+            log::info!("shake: {command:?}");
+            self.handle(command, Source::Gesture);
+        }
+        self.update_sampler();
+    }
+
+    /// Start, stop or change the rate of pointer sampling.
+    fn update_sampler(&mut self) {
+        let t = self.now() * 1000.0;
+        let want = self.gestures.enabled().then_some(t - self.pointer_moved_ms < POINTER_IDLE_MS);
+        if self.sampler.as_ref().map(|(_, fast)| *fast) == want {
+            return;
+        }
+        if let Some((timer, _)) = self.sampler.take() {
+            timer.invalidate();
+        }
+        if let Some(fast) = want {
+            let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+                with(Controller::sample);
+            });
+            let interval = if fast { SAMPLE_FAST } else { SAMPLE_SLOW };
+            let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(interval, true, &block) };
+            self.sampler = Some((timer, fast));
         }
     }
 
@@ -440,6 +496,7 @@ pub fn run() {
 
     let file = SettingsFile::new(settings_path());
     let (settings, resolved) = load(&file);
+    let settings_gestures = settings.gestures.clone();
     log::info!("Focal {} starting; settings: {}", env!("CARGO_PKG_VERSION"), file.path.display());
     let settings_rx = file.watch();
     let screens = displays::screens(mtm);
@@ -456,6 +513,10 @@ pub fn run() {
         clock: std::time::Instant::now(),
         no_window_since: None,
         grace_timer: None,
+        gestures: Gestures::new(&settings_gestures),
+        sampler: None,
+        pointer: (f64::NAN, f64::NAN),
+        pointer_moved_ms: 0.0,
         status: StatusBar::new(mtm),
         status_cache: None,
         hotkeys: Hotkeys::new(),
@@ -467,6 +528,7 @@ pub fn run() {
         rebuild_timer: None,
         settings_child: None,
     };
+    controller.update_sampler();
     for action in controller.engine.startup_actions() {
         controller.run_action(action);
     }

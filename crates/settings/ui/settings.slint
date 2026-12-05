@@ -42,7 +42,7 @@ component SectionIcon inherits Rectangle {
     width: 22px;
     height: 22px;
     border-radius: 6px;
-    background: kind == 0 ? #8e8e93 : kind == 1 ? #0a84ff : kind == 2 ? #30b0c7 : kind == 3 ? #ff453a : kind == 4 ? #bf5af2 : kind == 6 ? #ff9f0a : #636366;
+    background: kind == 0 ? #8e8e93 : kind == 1 ? #0a84ff : kind == 2 ? #30b0c7 : kind == 3 ? #ff453a : kind == 4 ? #bf5af2 : kind == 6 ? #ff9f0a : kind == 7 ? #34c759 : #636366;
 
     // General: a toggle switch
     if kind == 0: Rectangle {
@@ -71,6 +71,12 @@ component SectionIcon inherits Rectangle {
         background: @linear-gradient(0deg, white 0%, white 30%, #ffffff00 85%);
         Rectangle { x: 3px; y: 3px; width: 1.5px; height: 1.5px; border-radius: 0.75px; background: white; }
         Rectangle { x: 7px; y: 4.5px; width: 1.5px; height: 1.5px; border-radius: 0.75px; background: white; }
+    }
+    // Gestures: a zigzag, the path of a shaken pointer
+    if kind == 7: Path {
+        width: 14px; height: 14px; viewbox-width: 14; viewbox-height: 14;
+        commands: "M 1.5 9 L 4.5 4 L 7 10 L 9.5 4 L 12.5 9";
+        stroke: white; stroke-width: 1.6px; fill: transparent;
     }
     // Shortcuts and About: a glyph
     if kind == 4 || kind == 5: Text {
@@ -385,6 +391,9 @@ export component SettingsWindow inherits Window {
     in-out property <float> gradient-softness;
     in-out property <int> texture-kind;
     in-out property <float> texture-strength;
+    in-out property <bool> shake-toggle;
+    in-out property <bool> shake-peek;
+    in-out property <float> shake-sensitivity;
     in property <[Swatch]> swatches;
     in-out property <string> custom-tint;
     in property <string> tint-error;
@@ -453,6 +462,7 @@ export component SettingsWindow inherits Window {
                     { text: "Appearance", kind: 1, page: 1 },
                     { text: "Gradient & Texture", kind: 6, page: 6 },
                     { text: "Displays", kind: 2, page: 2 },
+                    { text: "Gestures", kind: 7, page: 7 },
                     { text: "Ignored Apps", kind: 3, page: 3 },
                     { text: "Shortcuts", kind: 4, page: 4 },
                     { text: "About", kind: 5, page: 5 },
@@ -685,6 +695,62 @@ export component SettingsWindow inherits Window {
                             text: "Restore Defaults";
                             clicked => { root.restore-shape(); }
                         }
+                    }
+                }
+
+                // ----- Gestures -----
+                if root.page == 7: VerticalLayout {
+                    spacing: 12px;
+                    PageHeader { title: "Gestures"; subtitle: "Shake the pointer quickly from side to side or up and down. Changes apply immediately."; }
+                    Card {
+                        Row {
+                            title: "Shake to turn the blur on or off";
+                            AccentSwitch {
+                                checked <=> root.shake-toggle;
+                                toggled => { root.changed(); }
+                            }
+                        }
+                        Row {
+                            title: "Hold Shift and shake to peek";
+                            detail: "Clears the blur for two seconds, or for as long as you keep holding Shift.";
+                            last: true;
+                            AccentSwitch {
+                                checked <=> root.shake-peek;
+                                toggled => { root.changed(); }
+                            }
+                        }
+                    }
+                    if root.shake-toggle || root.shake-peek: Card {
+                        Row {
+                            title: "Sensitivity";
+                            detail: root.shake-sensitivity >= 8
+                                ? "This high, ordinary fast mouse movement can set it off."
+                                : "Higher takes a shorter, gentler shake.";
+                            last: true;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                width: 260px;
+                                Text { text: "Firm"; font-size: 12px; color: Theme.secondary; vertical-alignment: center; }
+                                AccentSlider {
+                                    minimum: 1;
+                                    maximum: 10;
+                                    value <=> root.shake-sensitivity;
+                                    changed(v) => { root.changed(); }
+                                }
+                                Text {
+                                    text: "Light";
+                                    font-size: 12px;
+                                    color: root.shake-sensitivity >= 8 ? Theme.warning : Theme.secondary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: "A shake doesn't count while a mouse button is down, so dragging and drawing are safe.";
+                        font-size: 12px;
+                        color: Theme.secondary;
+                        wrap: word-wrap;
                     }
                 }
 
