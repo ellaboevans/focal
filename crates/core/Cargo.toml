@@ -1,0 +1,8 @@
+[package]
+name = "focal-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Focal's platform-neutral half: state, rules, gestures, settings, commands"
+
+[dependencies]

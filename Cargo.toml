@@ -1,0 +1,28 @@
+[workspace]
+members = [".", "crates/*"]
+# Phase 0 spikes are throwaway prototypes, each its own crate; tracked in git, built on their own.
+exclude = ["spikes"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[workspace.dependencies]
+focal-core = { path = "crates/core" }
+
+[package]
+name = "focal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Blur everything but the window in use, on macOS and Windows"
+
+[dependencies]
+focal-core.workspace = true
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
