@@ -24,7 +24,7 @@ use objc2_quartz_core::{CAGradientLayer, CALayer, CATransaction};
 
 use focal_core::color::Rgb;
 use focal_core::settings::{Edge, Texture};
-use focal_core::{EffectParams, Fader, GradientParams, texture};
+use focal_core::{EffectParams, Fader, GradientParams, Target, texture};
 
 use crate::displays::Screen;
 use crate::windowlist::directly_below;
@@ -388,8 +388,12 @@ impl Overlay {
         // Normal level: ordering relative to other apps' windows only works
         // within one level (S4).
         window.setLevel(NSNormalWindowLevel);
+        // One Space per window, so each Space's blur slides with its
+        // windows when Spaces change (a window on every Space stays put and
+        // covers the incoming Space). Shown again, it moves to the active
+        // Space. `DisplaySpaces` keeps one pair per Space.
         window.setCollectionBehavior(
-            NSWindowCollectionBehavior::CanJoinAllSpaces
+            NSWindowCollectionBehavior::MoveToActiveSpace
                 | NSWindowCollectionBehavior::Stationary
                 | NSWindowCollectionBehavior::IgnoresCycle
                 | NSWindowCollectionBehavior::FullScreenAuxiliary,
@@ -597,9 +601,124 @@ impl DisplayOverlays {
         moved
     }
 
+    /// `Some(true)` if it shows on its display's current Space (it is in
+    /// the on-screen window list), `Some(false)` if it shows on another
+    /// Space, `None` if nothing shows. (`NSWindow.isOnActiveSpace` is no
+    /// use here: it is false on every display but the focused one.)
+    fn on_current_space(&self, on_screen: &[u64]) -> Option<bool> {
+        let shown: Vec<&Overlay> = self.slots.iter().filter(|o| o.is_visible()).collect();
+        (!shown.is_empty()).then(|| shown.iter().any(|o| on_screen.contains(&o.number())))
+    }
+
+    /// Bring an overlay on another Space up to date without moving it:
+    /// new effect values, or ordered out if its fader says hidden.
+    fn restyle(&self, now: f64, effect: &EffectParams, accent: Rgb) {
+        for (o, v) in self.slots.iter().zip(self.fader.view(now)) {
+            if v.level <= 0.0 {
+                o.hide();
+            } else if o.is_visible() {
+                o.set_effect(effect, accent);
+                o.set_alpha(v.level * effect.opacity);
+            }
+        }
+    }
+
     pub fn close(&self) {
         for o in &self.slots {
             o.close();
         }
+    }
+}
+
+/// A display's overlays: one pair for each Space they have been shown on.
+/// Only the active Space's pair (`current`) follows the plan. The others
+/// stay where they were, below their Space's front window, so going back
+/// slides in a correct blur with no work from us. They are hidden when
+/// the blur goes off, and reused once hidden.
+pub struct DisplaySpaces {
+    pub display: u32,
+    screen: Screen,
+    sets: Vec<DisplayOverlays>,
+    current: usize,
+}
+
+impl DisplaySpaces {
+    pub fn new(mtm: MainThreadMarker, screen: &Screen) -> Self {
+        Self { display: screen.id, screen: screen.clone(), sets: vec![DisplayOverlays::new(mtm, screen)], current: 0 }
+    }
+
+    pub fn current(&self) -> &DisplayOverlays {
+        &self.sets[self.current]
+    }
+
+    pub fn current_mut(&mut self) -> &mut DisplayOverlays {
+        &mut self.sets[self.current]
+    }
+
+    pub fn numbers(&self) -> impl Iterator<Item = u64> + '_ {
+        self.sets.iter().flat_map(DisplayOverlays::numbers)
+    }
+
+    pub fn ensure_effect(&self) {
+        self.sets.iter().for_each(DisplayOverlays::ensure_effect);
+    }
+
+    /// After a Space change: take this Space's pair, or else a hidden one
+    /// (it moves here when shown), or else a new one. Returns a note for
+    /// the log when the pair changed.
+    pub fn follow_space(&mut self, mtm: MainThreadMarker, now: f64, on_screen: &[u64]) -> Option<String> {
+        let spaces: Vec<Option<bool>> = self.sets.iter().map(|s| s.on_current_space(on_screen)).collect();
+        let here: Vec<usize> = (0..spaces.len()).filter(|&i| spaces[i] == Some(true)).collect();
+        let pick = if here.contains(&self.current) {
+            self.current
+        } else if let Some(&i) = here.first() {
+            i
+        } else if let Some(i) = spaces.iter().position(Option::is_none) {
+            i
+        } else {
+            self.sets.push(DisplayOverlays::new(mtm, &self.screen));
+            self.sets.len() - 1
+        };
+        // Two pairs on one Space (a Space was removed and its windows moved
+        // here): keep one.
+        for &i in &here {
+            if i != pick {
+                self.sets[i].fader.set(Target::Hidden, now, 0.0);
+            }
+        }
+        if pick == self.current {
+            return None;
+        }
+        // The pair left behind stops where its fade was going.
+        self.sets[self.current].fader.settle();
+        let note = format!("pair {} → {} of {}", self.current, pick, self.sets.len());
+        self.current = pick;
+        if spaces.get(pick).copied().flatten().is_none() {
+            // A hidden pair starts from nothing, whatever it showed before.
+            self.sets[pick].fader = Fader::new();
+        }
+        Some(note)
+    }
+
+    /// Hide the pairs on other Spaces (the blur is off or suspended).
+    pub fn hide_others(&mut self, now: f64) {
+        for (i, set) in self.sets.iter_mut().enumerate() {
+            if i != self.current && set.fader.target() != Target::Hidden {
+                set.fader.set(Target::Hidden, now, 0.0);
+            }
+        }
+    }
+
+    /// Bring the pairs on other Spaces up to date (effect, hiding).
+    pub fn restyle_others(&self, now: f64, effect: &EffectParams, accent: Rgb) {
+        for (i, set) in self.sets.iter().enumerate() {
+            if i != self.current {
+                set.restyle(now, effect, accent);
+            }
+        }
+    }
+
+    pub fn close(&self) {
+        self.sets.iter().for_each(DisplayOverlays::close);
     }
 }

@@ -133,6 +133,13 @@ impl Fader {
         })
     }
 
+    /// Jump to the end of any fade in progress.
+    pub fn settle(&mut self) {
+        for s in &mut self.slots {
+            s.ramp = Ramp::at_rest(s.ramp.to);
+        }
+    }
+
     /// Whether any slot is still changing: keep drawing frames until not.
     pub fn animating(&self, now: f64) -> bool {
         self.slots.iter().any(|s| !s.ramp.done(now))
@@ -230,6 +237,17 @@ mod tests {
         f.set(Target::Below(Some(3)), 0.0, 0.0);
         assert_eq!(levels(&f, 0.0), [0.0, 1.0]);
         assert!(!f.animating(0.0));
+    }
+
+    #[test]
+    fn settling_ends_a_fade() {
+        let mut f = Fader::new();
+        f.set(Target::Below(Some(1)), 0.0, 0.0);
+        f.set(Target::Below(Some(2)), 1.0, D);
+        f.settle();
+        assert_eq!(levels(&f, 1.0), [0.0, 1.0]);
+        assert!(!f.animating(1.0));
+        assert_eq!(f.target(), Target::Below(Some(2)));
     }
 
     #[test]

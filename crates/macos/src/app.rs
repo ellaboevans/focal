@@ -30,7 +30,7 @@ use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, S
 
 use crate::displays::{self, Screen};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
-use crate::overlay::DisplayOverlays;
+use crate::overlay::DisplaySpaces;
 use crate::statusbar::{self, StatusBar};
 use crate::{login, windowlist};
 
@@ -61,7 +61,12 @@ struct Controller {
     file: SettingsFile,
     settings_rx: Receiver<String>,
     screens: Vec<Screen>,
-    overlays: Vec<DisplayOverlays>,
+    overlays: Vec<DisplaySpaces>,
+    /// The active Space changed: pick each display's overlay pair again
+    /// at the next observation.
+    space_changed: bool,
+    /// A Space is sliding: observations change nothing until it ends.
+    sliding: bool,
     /// Effect and accent from the last render, for fade frames.
     drawn: Option<(EffectParams, Rgb)>,
     /// Runs only while a fade is in progress.
@@ -295,6 +300,7 @@ impl Controller {
         }
         for op in &plan.overlays {
             let Some(d) = self.overlays.iter_mut().find(|d| d.display == op.display) else { continue };
+            let d = d.current_mut();
             let target = if op.visible { Target::Below(op.below) } else { Target::Hidden };
             if d.fader.target() != target {
                 let window = op.below.and_then(|id| self.engine.snapshot().windows.iter().find(|w| w.id == id).cloned());
@@ -306,7 +312,15 @@ impl Controller {
             }
             d.fader.set(target, now, duration);
         }
-        self.drawn = Some((plan.effect, accent()));
+        let accent = accent();
+        let active = self.engine.active();
+        for d in &mut self.overlays {
+            if !active {
+                d.hide_others(now);
+            }
+            d.restyle_others(now, &plan.effect, accent);
+        }
+        self.drawn = Some((plan.effect, accent));
         if self.draw(now, true) {
             log::debug!("overlays re-ordered: {:?}", plan.overlays);
         }
@@ -316,12 +330,12 @@ impl Controller {
     /// Draw every display at `now`, and keep frames coming while a fade runs.
     fn draw(&mut self, now: f64, reorder: bool) -> bool {
         let Some((effect, accent)) = self.drawn else { return false };
-        let ours: Vec<u64> = self.overlays.iter().flat_map(DisplayOverlays::numbers).collect();
+        let ours: Vec<u64> = self.overlays.iter().flat_map(DisplaySpaces::numbers).collect();
         let mut moved = false;
         for d in &self.overlays {
-            moved |= d.draw(now, &effect, accent, &self.stack, &ours, reorder);
+            moved |= d.current().draw(now, &effect, accent, &self.stack, &ours, reorder);
         }
-        let animating = self.overlays.iter().any(|d| d.fader.animating(now));
+        let animating = self.overlays.iter().any(|d| d.current().fader.animating(now));
         match (&self.frame_timer, animating) {
             (None, true) => {
                 let block = RcBlock::new(|_t: NonNull<NSTimer>| {
@@ -366,6 +380,17 @@ impl Controller {
             DispatchQueue::main().exec_async(move || {
                 let again = with(|c| {
                     c.query_in_flight = false;
+                    if c.wait_for_slide(&obs.desktop) {
+                        return false;
+                    }
+                    if std::mem::take(&mut c.space_changed) {
+                        let now = c.now();
+                        for d in &mut c.overlays {
+                            if let Some(note) = d.follow_space(c.mtm, now, &obs.stack) {
+                                log::debug!("display {}: new Space, overlay {note}", d.display);
+                            }
+                        }
+                    }
                     c.stack = obs.stack;
                     c.engine.observe(Snapshot {
                         displays: displays::as_displays(&c.screens),
@@ -380,6 +405,26 @@ impl Controller {
                 }
             });
         });
+    }
+
+    /// Whether a Space is sliding (`desktop` from the window list). If so,
+    /// change nothing until it ends: mid-slide the list mixes both Spaces'
+    /// windows, so a plan would place overlays against windows that are
+    /// arriving. Each Space's overlays slide with it, so there is nothing
+    /// to do meanwhile. The Space-change notification right after the
+    /// slide (or the regular tick, if a swipe is cancelled) looks again.
+    fn wait_for_slide(&mut self, desktop: &[focal_core::Rect]) -> bool {
+        let displays: Vec<focal_core::Rect> = self.screens.iter().map(|s| s.cg_frame).collect();
+        if !focal_core::space_sliding(desktop, &displays) {
+            if std::mem::take(&mut self.sliding) {
+                log::debug!("the Space slide ended");
+            }
+            return false;
+        }
+        if !std::mem::replace(&mut self.sliding, true) {
+            log::debug!("a Space is sliding: waiting for it to end");
+        }
+        true
     }
 
     fn reload_settings_file(&mut self) {
@@ -475,7 +520,7 @@ impl Controller {
             d.close();
         }
         self.screens = displays::screens(self.mtm);
-        self.overlays = self.screens.iter().map(|s| DisplayOverlays::new(self.mtm, s)).collect();
+        self.overlays = self.screens.iter().map(|s| DisplaySpaces::new(self.mtm, s)).collect();
         self.stack.clear();
         log::info!("overlays rebuilt for displays {:?}", self.screens.iter().map(|s| s.id).collect::<Vec<_>>());
         self.handle(Command::Resume(Suspension::DisplayRebuild), Source::System);
@@ -500,7 +545,7 @@ pub fn run() {
     log::info!("Focal {} starting; settings: {}", env!("CARGO_PKG_VERSION"), file.path.display());
     let settings_rx = file.watch();
     let screens = displays::screens(mtm);
-    let overlays = screens.iter().map(|s| DisplayOverlays::new(mtm, s)).collect();
+    let overlays = screens.iter().map(|s| DisplaySpaces::new(mtm, s)).collect();
     let mut controller = Controller {
         mtm,
         engine: Engine::new(settings, resolved),
@@ -508,6 +553,8 @@ pub fn run() {
         settings_rx,
         screens,
         overlays,
+        space_changed: false,
+        sliding: false,
         drawn: None,
         frame_timer: None,
         clock: std::time::Instant::now(),
@@ -543,7 +590,12 @@ pub fn run() {
     let _observers = unsafe {
         [
             observe(&ws, NSWorkspaceDidActivateApplicationNotification, refresh),
-            observe(&ws, NSWorkspaceActiveSpaceDidChangeNotification, refresh),
+            observe(&ws, NSWorkspaceActiveSpaceDidChangeNotification, || {
+                with(|c| {
+                    c.space_changed = true;
+                    c.request_observation();
+                });
+            }),
             observe(&ws, NSWorkspaceWillSleepNotification, || send(Command::Suspend(Suspension::Sleep), Source::System)),
             observe(&ws, NSWorkspaceScreensDidSleepNotification, || send(Command::Suspend(Suspension::Sleep), Source::System)),
             observe(&ws, NSWorkspaceDidWakeNotification, || {

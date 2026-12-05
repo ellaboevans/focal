@@ -59,6 +59,20 @@ pub fn stack_fills<'a>(frames: impl IntoIterator<Item = &'a Rect>, display: &Rec
     reach >= display.y + display.h - SLACK
 }
 
+/// Whether a Space is sliding on some display, from the desktop-level
+/// windows (`desktop`, wallpapers among them). At rest, every
+/// display-wide one sits at a display's origin. While Spaces slide, macOS
+/// lists both Spaces' wallpapers, moving sideways. Until the slide ends,
+/// the window list mixes the two Spaces' windows and still reports the
+/// old Space as the active one.
+pub fn space_sliding(desktop: &[Rect], displays: &[Rect]) -> bool {
+    let near = |a: f64, b: f64| (a - b).abs() <= 1.0;
+    desktop.iter().any(|w| {
+        displays.iter().any(|d| near(w.w, d.w) && near(w.y, d.y))
+            && !displays.iter().any(|d| near(w.x, d.x) && near(w.y, d.y))
+    })
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Display {
     pub id: DisplayId,
@@ -105,5 +119,32 @@ impl Snapshot {
     pub fn focused_window(&self) -> Option<&Window> {
         let pid = self.frontmost.as_ref()?.pid;
         self.windows.iter().find(|w| w.pid == pid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sliding_wallpaper_means_a_space_is_changing() {
+        let displays = [Rect::new(0.0, 0.0, 1710.0, 1112.0), Rect::new(1710.0, -61.0, 1920.0, 1080.0)];
+        let at_rest = [
+            Rect::new(0.0, 0.0, 1710.0, 1112.0),
+            Rect::new(1710.0, -61.0, 1920.0, 1080.0),
+            Rect::new(8.0, 46.0, 180.0, 180.0),
+        ];
+        assert!(!space_sliding(&at_rest, &displays));
+        let mid_slide = [Rect::new(-1205.0, 0.0, 1710.0, 1112.0), Rect::new(569.0, 0.0, 1710.0, 1112.0)];
+        assert!(space_sliding(&mid_slide, &displays));
+        // A small desktop window off a display's origin is not a wallpaper.
+        assert!(!space_sliding(&[Rect::new(577.0, 226.0, 360.0, 360.0)], &displays));
+    }
+
+    #[test]
+    fn same_sized_displays_side_by_side_are_at_rest() {
+        let displays = [Rect::new(0.0, 0.0, 1920.0, 1080.0), Rect::new(1920.0, 0.0, 1920.0, 1080.0)];
+        assert!(!space_sliding(&displays, &displays));
+        assert!(space_sliding(&[Rect::new(960.0, 0.0, 1920.0, 1080.0)], &displays));
     }
 }

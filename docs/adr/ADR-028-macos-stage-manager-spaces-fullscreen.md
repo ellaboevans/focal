@@ -18,3 +18,16 @@ Monocle 3.5 auto-detects Stage Manager and keeps its strip visible; 3.5.1 adds "
 
 ## Revisit when
 - Apple changes Stage Manager's layout or exposes its geometry.
+
+## Phase 3 outcome: Space switching (2026-12-05)
+Overlays that joined every Space (`CanJoinAllSpaces | Stationary`) stayed still while Spaces slid. They kept their place in the window order, so they covered the incoming Space's windows and showed as a dark smudge until a fade removed them. Measurements:
+- During a slide, macOS still reports the old Space as active, and the on-screen window list holds both Spaces' windows, moving sideways. App-activation and Space-change notifications arrive only after the slide ends.
+- A window that does not join all Spaces stays on its own Space and slides with it. Hidden and shown again, it stays tied to that Space, unless it has `MoveToActiveSpace`, in which case it moves to the active Space about 17 ms later.
+- Each Space has its own wallpaper window. During a slide the wallpapers sit off their display's origin.
+- `NSWindow.isOnActiveSpace` is false on every display except the focused one, so it cannot say which display's Space changed.
+
+Decision:
+- Overlay windows use `MoveToActiveSpace | Stationary`. Each display keeps one overlay pair per Space it has blurred (`DisplaySpaces`).
+- After a Space change, a display re-picks its pair if the current pair is missing from the on-screen window list. It takes the pair showing on that Space, else a hidden one, else a new one.
+- The pairs left on other Spaces stay below their Space's front window, so going back slides in a correct blur. They are hidden when the blur goes off.
+- While any wallpaper is off its display's origin (`focal_core::space_sliding`), observations change nothing. The compositor slides each Space's overlays, so a slide costs Focal no work.

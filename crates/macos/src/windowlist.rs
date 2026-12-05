@@ -16,6 +16,10 @@ use focal_core::{Rect, Window};
 /// window in use".
 const MIN_SIZE: f64 = 40.0;
 
+/// Desktop-level windows smaller than this (desktop icons, widgets) cannot
+/// be a wallpaper.
+const DESKTOP_MIN: f64 = 400.0;
+
 #[derive(Debug, Default)]
 pub struct Observation {
     /// Other processes' normal-level windows, front to back.
@@ -23,6 +27,9 @@ pub struct Observation {
     /// Every normal-level window number front to back, ours included: used
     /// to check where our overlays sit.
     pub stack: Vec<u64>,
+    /// Display-sized windows below the normal level (wallpapers): they
+    /// show when a Space is sliding (`focal_core::space_sliding`).
+    pub desktop: Vec<Rect>,
 }
 
 fn key(k: &CFString) -> &NSString {
@@ -37,7 +44,7 @@ fn number(d: &NSDictionary<NSString, AnyObject>, k: &NSString) -> Option<f64> {
 pub fn observe(own_pid: i32) -> Observation {
     let mut obs = Observation::default();
     let Some(list) = CGWindowListCopyWindowInfo(
-        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        CGWindowListOption::OptionOnScreenOnly,
         0,
     ) else {
         return obs;
@@ -51,6 +58,22 @@ pub fn observe(own_pid: i32) -> Observation {
         let (Some(num), Some(pid), Some(layer)) = (number(&d, k_num), number(&d, k_pid), number(&d, k_layer)) else {
             continue;
         };
+        let bounds = || {
+            let b = d.objectForKey(k_bounds).and_then(|b| b.downcast::<NSDictionary>().ok())?;
+            let b: &NSDictionary<NSString, AnyObject> =
+                unsafe { &*((&*b) as *const NSDictionary as *const NSDictionary<NSString, AnyObject>) };
+            let get = |k: &NSString| number(b, k).unwrap_or(0.0);
+            Some(Rect::new(get(ns_string!("X")), get(ns_string!("Y")), get(ns_string!("Width")), get(ns_string!("Height"))))
+        };
+        if layer < 0.0 {
+            if let Some(frame) = bounds()
+                && frame.w >= DESKTOP_MIN
+                && frame.h >= DESKTOP_MIN
+            {
+                obs.desktop.push(frame);
+            }
+            continue;
+        }
         if layer != 0.0 {
             continue;
         }
@@ -59,10 +82,7 @@ pub fn observe(own_pid: i32) -> Observation {
         if pid == own_pid || number(&d, k_alpha).unwrap_or(1.0) <= 0.01 {
             continue;
         }
-        let Some(b) = d.objectForKey(k_bounds).and_then(|b| b.downcast::<NSDictionary>().ok()) else { continue };
-        let b: &NSDictionary<NSString, AnyObject> = unsafe { &*((&*b) as *const NSDictionary as *const NSDictionary<NSString, AnyObject>) };
-        let get = |k: &NSString| number(b, k).unwrap_or(0.0);
-        let frame = Rect::new(get(ns_string!("X")), get(ns_string!("Y")), get(ns_string!("Width")), get(ns_string!("Height")));
+        let Some(frame) = bounds() else { continue };
         if frame.w < MIN_SIZE || frame.h < MIN_SIZE {
             continue;
         }
