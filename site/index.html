@@ -14,23 +14,29 @@
 <meta name="theme-color" content="#0b0a12">
 <link rel="icon" type="image/png" href="img/favicon-64.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-/* Inter, SIL Open Font License 1.1 (fonts/OFL.txt). Only downloaded where
-   the system font isn't San Francisco: Macs and iPhones use their own. */
+/* Geist and Geist Mono, SIL Open Font License 1.1 (fonts/OFL.txt). */
 @font-face {
-  font-family: "Inter";
-  src: url(fonts/inter-latin.woff2) format("woff2");
-  font-weight: 400 700;
+  font-family: "Geist";
+  src: url(fonts/geist-latin.woff2) format("woff2");
+  font-weight: 100 900;
   font-display: swap;
 }
-/* Arial resized to Inter's width and line metrics (measured in Chrome), so
-   text set in it takes the same space and nothing moves when Inter swaps in. */
 @font-face {
-  font-family: "Inter Fallback";
+  font-family: "Geist Mono";
+  src: url(fonts/geist-mono-latin.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+/* Arial resized to Geist's width and line metrics (measured in Chrome), so
+   text set in it takes the same space and nothing moves when Geist swaps in. */
+@font-face {
+  font-family: "Geist Fallback";
   src: local("Arial"), local("ArialMT"), local("Liberation Sans");
-  size-adjust: 107.36%;
-  ascent-override: 90.35%;
-  descent-override: 22.36%;
+  size-adjust: 102.92%;
+  ascent-override: 98.14%;
+  descent-override: 28.18%;
   line-gap-override: 0%;
 }
 
@@ -49,8 +55,10 @@
   --gold: #ffc94a;
   --violet: #8b6cff;
   --iris: conic-gradient(from 210deg, var(--teal), var(--green), var(--gold), var(--ember), var(--violet), var(--teal));
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Inter Fallback", "Segoe UI", system-ui, sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: "Geist", "Geist Fallback", system-ui, sans-serif;
+  --code: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  /* The demo windows are macOS, so they keep its own font. */
+  --mac-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Geist", "Geist Fallback", system-ui, sans-serif;
   --wrap: min(1160px, 100% - 2 * clamp(20px, 5vw, 40px));
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
@@ -71,7 +79,7 @@ img { max-width: 100%; }
 main { overflow-x: clip; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 8px; }
 .wrap { width: var(--wrap); margin-inline: auto; }
-code, pre, kbd { font-family: var(--mono); }
+code, pre, kbd { font-family: var(--code); }
 
 /* Navigation: glass, like the menu bar it sits under. */
 .nav {
@@ -93,8 +101,8 @@ code, pre, kbd { font-family: var(--mono); }
 @media (max-width: 720px) { .nav-links a:not(.pill) { display: none; } }
 
 /* Type: San Francisco, set tight, the way Mac apps present themselves. */
-h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.035em; text-wrap: balance; }
-h1 { font-size: clamp(2.6rem, 7vw, 5.4rem); line-height: 1.03; letter-spacing: -0.045em; }
+h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.03em; text-wrap: balance; }
+h1 { font-size: clamp(2.6rem, 7vw, 5.4rem); line-height: 1.03; letter-spacing: -0.04em; }
 h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.07; }
 .two-tone span { color: var(--dim); }
 .two-tone .l1 { color: var(--ink); }
@@ -175,7 +183,10 @@ h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.07; }
 @property --mono { syntax: "<number>"; inherits: true; initial-value: 0; }
 @property --gtop { syntax: "<number>"; inherits: true; initial-value: 1; }
 @property --tint-color { syntax: "<color>"; inherits: true; initial-value: #8b6cff; }
+/* The demo and Focal's quick panel beside it are macOS, so they use its font. */
+.demo { --sans: var(--mac-ui); }
 .scene {
+  --sans: var(--mac-ui);
   transition: --blur 0.35s var(--ease), --tint 0.35s var(--ease), --mono 0.45s var(--ease), --gtop 0.6s var(--ease), --tint-color 0.45s var(--ease);
   container-type: inline-size;
   position: relative;
@@ -385,7 +396,7 @@ section { padding-top: clamp(96px, 13vw, 160px); }
 /* Automation: a terminal driving a scene. */
 .auto { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 24px; margin-top: 48px; align-items: start; }
 .cmds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.cmds button { font: 13px var(--mono); color: var(--ink); background: rgb(255 255 255 / 0.06); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; cursor: pointer; transition: background 0.2s, border-color 0.2s; }
+.cmds button { font: 13px var(--code); color: var(--ink); background: rgb(255 255 255 / 0.06); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; cursor: pointer; transition: background 0.2s, border-color 0.2s; }
 .cmds button:hover { background: rgb(255 255 255 / 0.1); border-color: var(--line-2); }
 .terminal { border-radius: 18px; background: #0e0c16; border: 1px solid var(--line); overflow: hidden; }
 .terminal .tbar { display: flex; gap: 7px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
@@ -403,7 +414,11 @@ section { padding-top: clamp(96px, 13vw, 160px); }
 .faq summary::-webkit-details-marker { display: none; }
 .faq summary::after { content: "+"; font-size: 22px; font-weight: 300; color: var(--dim); transition: rotate 0.25s var(--ease); }
 .faq details[open] summary::after { rotate: 45deg; }
-.faq details p { margin: -6px 0 22px; color: var(--dim); max-width: 44rem; }
+.faq details p { margin: 0 0 12px; color: var(--dim); max-width: 44rem; }
+.faq details p:first-of-type { margin-top: -6px; }
+.faq details p:last-child { margin-bottom: 22px; }
+.faq details a { color: var(--ink); text-underline-offset: 3px; text-decoration-color: var(--line-2); }
+.faq details a:hover { text-decoration-color: currentColor; }
 .faq details[data-open="true"] summary::after, .faq details[open]:not([data-open]) summary::after { rotate: 45deg; }
 
 /* FAQ illustrations: tilted cards beside the questions. */
@@ -648,7 +663,7 @@ footer .made img { width: 22px; height: 22px; }
       <details data-q="free"><summary>Is it free?</summary><p>Yes. Focal is free and open source under the MIT licence.</p></details>
       <details data-q="access"><summary>What does it need access to?</summary><p>Nothing. Focal finds the window in front from public window information, so it needs no Accessibility or Screen Recording permission. It never takes focus from the app you're using.</p></details>
       <details data-q="collect"><summary>Does it collect anything?</summary><p>No. Focal has no analytics and sends nothing anywhere. Your settings stay in a text file on your Mac.</p></details>
-      <details data-q="download"><summary>Why is there no download yet?</summary><p>A signed, notarized download is on its way. Until then, you can build Focal from source in a few minutes with the steps below.</p></details>
+      <details data-q="download"><summary>Why is there no download yet?</summary><p>A signed, notarized download is on its way. Until then, you can build Focal from source in a few minutes with the steps below.</p><p>Signing and notarizing need a paid Apple Developer membership. Help of any kind toward that is welcome, whether a donation, a sponsored membership or something else. Get in touch on <a href="https://github.com/ellaboevans/focal/issues">GitHub</a> or <a href="https://www.linkedin.com/in/evanselabo">LinkedIn</a>.</p></details>
       <details data-q="macs"><summary>Which Macs does it run on?</summary><p>Any Mac with macOS 14 Sonoma or later.</p></details>
       <details data-q="windows"><summary>Is there a Windows version?</summary><p>One for Windows 11 is planned and coming soon. Follow along on GitHub or LinkedIn for news.</p></details>
     </div>
@@ -1239,7 +1254,7 @@ footer .made img { width: 22px; height: 22px; }
     // Under 500 ms, so the content below settles while the click still counts as the cause.
     const timing = { duration: 320, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)" };
     document.querySelectorAll(".faq details").forEach((d) => {
-      const summary = d.querySelector("summary"), body = d.querySelector("p");
+      const summary = d.querySelector("summary"), body = d.querySelectorAll("p");
       let anim = null;
       summary.addEventListener("click", (e) => {
         if (calm.matches) return; // let it open and close at once
@@ -1253,11 +1268,11 @@ footer .made img { width: 22px; height: 22px; }
         const to = open ? d.offsetHeight : summary.offsetHeight + border;
         d.style.overflow = "hidden";
         anim = d.animate({ height: [from + "px", to + "px"] }, timing);
-        body.animate(open ? { opacity: [0, 1], translate: ["0 -6px", "0 0"] } : { opacity: [1, 0], translate: ["0 0", "0 -6px"] }, { ...timing, fill: open ? "none" : "forwards" });
+        body.forEach((p) => p.animate(open ? { opacity: [0, 1], translate: ["0 -6px", "0 0"] } : { opacity: [1, 0], translate: ["0 0", "0 -6px"] }, { ...timing, fill: open ? "none" : "forwards" }));
         anim.onfinish = () => {
           anim = null;
           d.style.overflow = "";
-          if (!open) { d.open = false; body.getAnimations().forEach((a) => a.cancel()); }
+          if (!open) { d.open = false; body.forEach((p) => p.getAnimations().forEach((a) => a.cancel())); }
         };
       });
       // Opened another way (find in page, or Reduce Motion): keep the card in step.

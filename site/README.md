@@ -1,10 +1,11 @@
 # Focal's landing page
 
 One static page, no build step: `index.html` with its CSS and script inline,
-and the icon and screenshot in `img/`. Type is the system font (San Francisco
-on Apple devices, as most Mac app sites use), with Inter (SIL Open Font
-License, `fonts/OFL.txt`) hosted here for everyone else, so the page makes no
-third-party requests.
+and the icon and screenshot in `img/`. Type is Geist, with Geist Mono for
+code (SIL Open Font License, `fonts/OFL.txt`), hosted here so the page makes
+no third-party requests. A resized Arial stands in until Geist loads, so text
+doesn't move when it arrives. The demo windows and Focal's quick panel keep
+the macOS system font, since they show macOS.
 
 The demos are plain HTML: each `.scene` is a small desktop whose `.fx`
 overlay sits just below the front window with `backdrop-filter`, as Focal's
