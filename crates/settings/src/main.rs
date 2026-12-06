@@ -398,12 +398,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         move || {
             let path = state.borrow().file.path.clone();
-            let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(path).spawn();
+            reveal(path);
         }
     });
-    ui.on_reveal_log(move || {
-        let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(log_path()).spawn();
-    });
+    ui.on_reveal_log(move || reveal(log_path()));
 
     // Follow edits made elsewhere (the Ignore hotkey, a text editor).
     let rx = state.borrow().file.watch();
@@ -458,7 +456,24 @@ fn screenshot_pages(ui: &SettingsWindow, dir: String) -> Timer {
     timer
 }
 
+/// Must match `log_path` in the `focal` binary (src/logger.rs).
 fn log_path() -> String {
+    if cfg!(windows) {
+        let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        return format!("{local}\\Focal\\focal.log");
+    }
     let home = std::env::var("HOME").unwrap_or_default();
     format!("{home}/Library/Logs/Focal/focal.log")
+}
+
+/// Shows `path` selected in Finder or File Explorer.
+fn reveal(path: impl AsRef<std::ffi::OsStr>) {
+    let path = path.as_ref();
+    let _ = if cfg!(windows) {
+        let mut arg = std::ffi::OsString::from("/select,");
+        arg.push(path);
+        std::process::Command::new("explorer").arg(arg).spawn()
+    } else {
+        std::process::Command::new("/usr/bin/open").arg("-R").arg(path).spawn()
+    };
 }

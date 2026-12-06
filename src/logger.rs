@@ -37,9 +37,14 @@ impl log::Log for Logger {
     fn flush(&self) {}
 }
 
+/// `~/Library/Logs/Focal` on macOS, `%LOCALAPPDATA%\Focal` on Windows
+/// (where HOME is usually unset).
 pub fn log_path() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
-    if cfg!(target_os = "macos") {
+    if cfg!(windows) {
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or(home);
+        local.join("Focal").join("focal.log")
+    } else if cfg!(target_os = "macos") {
         home.join("Library/Logs/Focal/focal.log")
     } else {
         home.join(".focal/focal.log")
