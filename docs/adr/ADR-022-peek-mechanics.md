@@ -37,3 +37,15 @@ A file drag is a suspension like a peek: `Suspension::FileDrag` hides the overla
   - It counts as a file drag if the pasteboard types include `public.file-url` or a promised file (Photos, Mail).
 - **End**: the drag ends when `NSEvent.pressedMouseButtons` shows the button up. That event isn't used because global monitors don't see the events of a drag session in progress.
 - Window moves and text selection don't use the drag pasteboard, so they never trigger it.
+
+## Corner Peek, built on macOS (2026-12-06)
+- **Setting**: `gestures.corner_peek`, which takes `"off"`, `"top-left"`, `"top-right"`, `"bottom-left"` or `"bottom-right"`. It's off by default, because corners collide with the Apple menu and with Hot Corners.
+  - Panel: More › Gestures › Corner Peek, an Off/↖/↗/↙/↘ pill; VoiceOver reads the arrows as corner names.
+  - URL and CLI: `corner/…`.
+- **Detection** (`focal_core::corner`): the existing pointer sampler, 120 Hz while moving and 15 Hz at rest, feeds `CornerPeek`.
+  - The hot zone is 4 pt on each side of a corner the pointer stops at. Where displays meet, the pointer passes on to the next display, so those corners don't count.
+  - Arriving faster than 1500 pt/s peeks at once (a flick). Resting there for 300 ms peeks too.
+  - Leaving the zone for 500 ms ends the peek.
+  - A drag into the corner doesn't count.
+- **Suspension**: `Suspension::CornerPeek`, its own reason, so releasing Shift after a shake-peek can't end a corner peek. Toggling clears it, and it is ignored while the blur is off.
+- **Hot Corners**: the panel reads `com.apple.dock` `wvous-*-corner` and `wvous-*-modifier`. If the chosen corner has a Hot Corner that needs no modifier, the caption turns orange: "A macOS Hot Corner is set here too".

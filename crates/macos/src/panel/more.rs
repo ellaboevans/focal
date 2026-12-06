@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
-use focal_core::settings::{ClickAction, DisplayMode, Edge, Settings, Texture};
+use focal_core::settings::{ClickAction, DisplayMode, Edge, ScreenCorner, Settings, Texture};
 
 use super::{Content, Palette, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
 
@@ -38,6 +38,7 @@ pub enum Field {
     Shake,
     Peek,
     Sensitivity,
+    CornerPeek,
     RevealDesktop,
     FileDrag,
     StartEnabled,
@@ -61,6 +62,23 @@ struct Row {
 
 const EDGES: [Edge; 5] = [Edge::None, Edge::Top, Edge::Bottom, Edge::Left, Edge::Right];
 const TEXTURES: [Texture; 4] = [Texture::None, Texture::Grain, Texture::Frost, Texture::Mist];
+const CORNERS: [ScreenCorner; 5] =
+    [ScreenCorner::Off, ScreenCorner::TopLeft, ScreenCorner::TopRight, ScreenCorner::BottomLeft, ScreenCorner::BottomRight];
+
+/// Corner Peek's caption, and its warning when macOS has a Hot Corner there.
+const CORNER_HINT: &str = "Push the pointer into the corner to peek";
+const CORNER_TAKEN: &str = "A macOS Hot Corner is set here too";
+
+/// What VoiceOver says for a choice drawn as an arrow.
+fn spoken_choice(text: &str) -> &str {
+    match text {
+        "↖" => "Top left",
+        "↗" => "Top right",
+        "↙" => "Bottom left",
+        "↘" => "Bottom right",
+        _ => text,
+    }
+}
 
 fn percent(v: i64) -> String {
     format!("{v}%")
@@ -73,7 +91,7 @@ fn seconds(v: i64) -> String {
 }
 
 /// Every row, by tag: a control's tag is its index here.
-const ROWS: [Row; 20] = [
+const ROWS: [Row; 21] = [
     Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
     Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
@@ -100,6 +118,12 @@ const ROWS: [Row; 20] = [
     Row { field: Field::Peek, title: "Hold ⇧ and shake to peek", detail: Some("See behind the blur while Shift is down"), kind: Kind::Switch },
     Row { field: Field::Sensitivity, title: "Sensitivity", detail: None, kind: Kind::Slider(1, 10, plain) },
     Row {
+        field: Field::CornerPeek,
+        title: "Corner Peek",
+        detail: Some(CORNER_HINT),
+        kind: Kind::Segments(&["Off", "↖", "↗", "↙", "↘"]),
+    },
+    Row {
         field: Field::RevealDesktop,
         title: "Click the desktop to see it",
         detail: Some("Clears the blur until you pick a window"),
@@ -122,8 +146,8 @@ const SECTIONS: [(&str, std::ops::Range<usize>); 6] = [
     ("GRADIENT", 5..8),
     ("TEXTURE", 8..10),
     ("DISPLAYS", 10..12),
-    ("GESTURES", 12..17),
-    ("GENERAL", 17..20),
+    ("GESTURES", 12..18),
+    ("GENERAL", 18..21),
 ];
 
 pub fn field(tag: isize) -> Option<Field> {
@@ -149,6 +173,7 @@ pub fn value(s: &Settings, f: Field) -> i64 {
         Field::Shake => b(s.gestures.shake_toggle),
         Field::Peek => b(s.gestures.shake_peek),
         Field::Sensitivity => s.gestures.sensitivity,
+        Field::CornerPeek => CORNERS.iter().position(|c| *c == s.gestures.corner_peek).unwrap_or(0) as i64,
         Field::RevealDesktop => b(s.gestures.reveal_desktop),
         Field::FileDrag => b(s.gestures.hide_on_file_drag),
         Field::StartEnabled => b(s.general.start_enabled),
@@ -177,6 +202,7 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
         Field::Shake => s.gestures.shake_toggle = on,
         Field::Peek => s.gestures.shake_peek = on,
         Field::Sensitivity => s.gestures.sensitivity = v,
+        Field::CornerPeek => s.gestures.corner_peek = CORNERS[pick(CORNERS.len())],
         Field::RevealDesktop => s.gestures.reveal_desktop = on,
         Field::FileDrag => s.gestures.hide_on_file_drag = on,
         Field::StartEnabled => s.general.start_enabled = on,
@@ -339,7 +365,7 @@ impl Segments {
         for (j, text) in choices.iter().enumerate() {
             let b = tile(mtm, rect(INSET + j as CGFloat * w, 0.0, w, height), target, sel!(segment:), text);
             b.setTag((row * 100 + j) as isize);
-            ax::radio(&b, text);
+            ax::radio(&b, spoken_choice(text));
             if let Some(layer) = b.layer() {
                 layer.setBorderWidth(0.0);
             }
@@ -473,6 +499,10 @@ pub struct More {
     blur_free_detail: Option<Retained<NSTextField>>,
     /// Whether the blur could be drawn when the Blur-free row was last shown.
     blur_unavailable: Option<bool>,
+    /// Corner Peek's caption, which warns of a clashing macOS Hot Corner.
+    corner_detail: Option<Retained<NSTextField>>,
+    /// The corner and whether it clashed, when the caption was last set.
+    corner_shown: Option<(ScreenCorner, bool)>,
 }
 
 /// The Blur-free caption while macOS draws no blur (ADR-032).
@@ -536,6 +566,7 @@ impl More {
         let mut inks = vec![header_title.clone()];
         let mut subs = vec![header_sub.clone()];
         let mut blur_free_detail = None;
+        let mut corner_detail = None;
         let mut icons = vec![];
         let mut chips = vec![back.clone()];
         let mut controls = Vec::new();
@@ -691,11 +722,18 @@ impl More {
                     Kind::Segments(labels) => {
                         let seg = Segments::new(mtm, row.title, labels, i, target, ROW_W, 30.0);
                         ax::decorative(&l);
-                        put(
-                            56.0,
-                            vec![(l, rect(0.0, 0.0, ROW_W, 19.0)), (seg.track.clone(), rect(0.0, 26.0, ROW_W, 30.0))],
-                            &mut y,
-                        );
+                        let mut items = vec![(l, rect(0.0, 0.0, ROW_W, 19.0)), (seg.track.clone(), rect(0.0, 26.0, ROW_W, 30.0))];
+                        if let Some(d) = row.detail {
+                            let dl = label(mtm, d, 12.0, unsafe { NSFontWeightRegular });
+                            ax::decorative(&dl);
+                            seg.track.setAccessibilityHelp(Some(&NSString::from_str(d)));
+                            subs.push(dl.clone());
+                            if row.field == Field::CornerPeek {
+                                corner_detail = Some(dl.clone());
+                            }
+                            items.push((as_view(&dl), rect(0.0, 62.0, ROW_W, 17.0)));
+                        }
+                        put(if row.detail.is_some() { 80.0 } else { 56.0 }, items, &mut y);
                         controls.push(Control::Segments(seg));
                     }
                 }
@@ -791,6 +829,8 @@ impl More {
             subs,
             blur_free_detail,
             blur_unavailable: None,
+            corner_detail,
+            corner_shown: None,
             icons,
             chips,
             swatches,
@@ -1014,6 +1054,22 @@ impl More {
                 }
                 Control::Segments(seg) => seg.choose(v.max(0) as usize, p),
             }
+        }
+        // Corner Peek: warn if macOS already uses that corner.
+        let corner = s.gestures.corner_peek;
+        let taken = crate::displays::hot_corner_taken(corner);
+        if recolour || self.corner_shown != Some((corner, taken)) {
+            if let (Some(l), Some(Control::Segments(seg))) = (
+                &self.corner_detail,
+                ROWS.iter().position(|r| r.field == Field::CornerPeek).and_then(|i| self.controls.get(i)),
+            ) {
+                let text = if taken { CORNER_TAKEN } else { CORNER_HINT };
+                l.setStringValue(&NSString::from_str(text));
+                let orange = super::ns(0.95, 0.45, 0.2, 1.0);
+                l.setTextColor(Some(if taken { &orange } else { &p.sub }));
+                seg.track.setAccessibilityHelp(Some(&NSString::from_str(text)));
+            }
+            self.corner_shown = Some((corner, taken));
         }
         // The sensitivity warning (S8).
         let sensitivity = ROWS.iter().position(|r| r.field == Field::Sensitivity);

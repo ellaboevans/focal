@@ -1,10 +1,10 @@
 //! Displays as `NSScreen`s (Cocoa frames, for the overlay windows) matched to
 //! CoreGraphics display IDs and bounds (top-left origin, like the window list).
 
-use objc2::MainThreadMarker;
+use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::NSScreen;
 use objc2_core_graphics::CGDisplayBounds;
-use objc2_foundation::{NSNumber, NSRect, ns_string};
+use objc2_foundation::{NSNumber, NSRect, NSString, ns_string};
 
 use focal_core::{Display, Rect};
 
@@ -46,4 +46,27 @@ pub fn to_cg(screens: &[Screen], x: f64, y: f64) -> Option<(f64, f64)> {
         let inside = x >= f.origin.x && x <= f.origin.x + f.size.width && y >= f.origin.y && y <= f.origin.y + f.size.height;
         inside.then_some((s.cg_frame.x + (x - f.origin.x), s.cg_frame.y + (f.origin.y + f.size.height - y)))
     })
+}
+
+/// Whether macOS has a Hot Corner on `corner` that a plain push sets off
+/// (System Settings › Desktop & Dock › Hot Corners, without a modifier).
+pub fn hot_corner_taken(corner: focal_core::settings::ScreenCorner) -> bool {
+    use focal_core::settings::ScreenCorner;
+    let key = match corner {
+        ScreenCorner::Off => return false,
+        ScreenCorner::TopLeft => "tl",
+        ScreenCorner::TopRight => "tr",
+        ScreenCorner::BottomLeft => "bl",
+        ScreenCorner::BottomRight => "br",
+    };
+    let Some(dock) = objc2_foundation::NSUserDefaults::initWithSuiteName(
+        objc2_foundation::NSUserDefaults::alloc(),
+        Some(ns_string!("com.apple.dock")),
+    ) else {
+        return false;
+    };
+    let action = dock.integerForKey(&NSString::from_str(&format!("wvous-{key}-corner")));
+    let modifier = dock.integerForKey(&NSString::from_str(&format!("wvous-{key}-modifier")));
+    // 0 and 1 both mean no action.
+    action > 1 && modifier == 0
 }

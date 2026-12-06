@@ -24,10 +24,11 @@ use objc2_app_kit::{
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSTimer, ns_string};
 
 use focal_core::color::Rgb;
+use focal_core::corner::{self, CornerPeek};
 use focal_core::desktop::DesktopFocus;
 use focal_core::plan::Environment;
 use focal_core::remote::{Last, Request};
-use focal_core::settings::{self, Edge, SettingsFile, Texture};
+use focal_core::settings::{self, Edge, ScreenCorner, SettingsFile, Texture};
 use focal_core::shake::{Gestures, Sample};
 use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
 
@@ -112,6 +113,8 @@ struct Controller {
     peek_timer: Option<Retained<NSTimer>>,
     /// The desktop was clicked and may still have focus (F24).
     desktop_focus: Option<DesktopFocus>,
+    /// Corner Peek's state (ADR-022).
+    corner: CornerPeek,
     /// Each display's app-wide holes, from the last plan.
     masks: Vec<(u32, Vec<focal_core::plan::MaskStep>)>,
     /// While the left button is down: the drag pasteboard's count at the
@@ -852,6 +855,18 @@ impl Controller {
             log::info!("shake: {command:?}");
             self.handle(command, Source::Gesture);
         }
+        let corner = self.engine.settings().gestures.corner_peek;
+        let command = if corner == ScreenCorner::Off || !self.engine.enabled() {
+            self.corner.stop()
+        } else {
+            let displays: Vec<focal_core::Rect> = self.screens.iter().map(|s| s.cg_frame).collect();
+            let in_zone = displays::to_cg(&self.screens, p.x, p.y).is_some_and(|q| corner::in_corner(q, &displays, corner));
+            self.corner.push(t, p.x, p.y, in_zone, sample.buttons)
+        };
+        if let Some(command) = command {
+            log::info!("corner peek: {command:?}");
+            self.handle(command, Source::Gesture);
+        }
         self.update_sampler();
     }
 
@@ -972,6 +987,7 @@ pub fn run() {
         peek_timer: None,
         desktop_focus: None,
         masks: Vec::new(),
+        corner: CornerPeek::default(),
         drag_watch: None,
     };
     controller.update_sampler();

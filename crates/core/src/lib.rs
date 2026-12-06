@@ -5,6 +5,7 @@
 
 pub mod color;
 pub mod command;
+pub mod corner;
 pub mod desktop;
 pub mod engine;
 pub mod fade;

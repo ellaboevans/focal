@@ -124,10 +124,12 @@ impl Engine {
             Command::Toggle => {
                 self.enabled = !self.enabled;
                 self.suspensions.remove(&Suspension::Peek);
+                self.suspensions.remove(&Suspension::CornerPeek);
             }
             Command::On | Command::Off => {
                 self.enabled = command == Command::On;
                 self.suspensions.remove(&Suspension::Peek);
+                self.suspensions.remove(&Suspension::CornerPeek);
             }
             Command::ToggleIgnoreFrontmost => {
                 let Some(id) = self.snapshot.frontmost.as_ref().and_then(|a| a.id.clone()) else {
@@ -152,7 +154,7 @@ impl Engine {
                 return actions;
             }
             // Peeking only makes sense while the blur is on.
-            Command::Suspend(Suspension::Peek) if !self.enabled => {}
+            Command::Suspend(Suspension::Peek | Suspension::CornerPeek) if !self.enabled => {}
             Command::Suspend(reason) => {
                 self.suspensions.insert(reason);
             }

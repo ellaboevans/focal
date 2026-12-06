@@ -130,11 +130,24 @@ pub struct Gestures {
     pub reveal_desktop: bool,
     /// Hide the blur while a file is being dragged, to show where it can go.
     pub hide_on_file_drag: bool,
+    /// Corner Peek: the screen corner that peeks behind the blur (ADR-022).
+    pub corner_peek: ScreenCorner,
+}
+
+/// A screen corner, or none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScreenCorner {
+    Off,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
 impl Default for Gestures {
     fn default() -> Self {
-        Self { shake_toggle: true, shake_peek: true, sensitivity: 5, reveal_desktop: true, hide_on_file_drag: true }
+        Self { shake_toggle: true, shake_peek: true, sensitivity: 5, reveal_desktop: true, hide_on_file_drag: true, corner_peek: ScreenCorner::Off }
     }
 }
 
@@ -339,6 +352,7 @@ shake_peek = true           # hold Shift and shake to see behind the blur (2 s, 
 sensitivity = 5             # 1–10; 8 and above can trigger in normal use
 reveal_desktop = true       # click the desktop to clear the blur until you pick a window
 hide_on_file_drag = true    # hide the blur while you drag a file, to see where it can go
+corner_peek = "off"         # push the pointer into this corner to peek: "off", "top-left", "top-right", "bottom-left" or "bottom-right"
 
 [rules]
 # Apps that switch the blur off while they are in front (bundle IDs).
@@ -483,6 +497,16 @@ pub fn edge_name(e: Edge) -> &'static str {
     }
 }
 
+pub fn corner_name(c: ScreenCorner) -> &'static str {
+    match c {
+        ScreenCorner::Off => "off",
+        ScreenCorner::TopLeft => "top-left",
+        ScreenCorner::TopRight => "top-right",
+        ScreenCorner::BottomLeft => "bottom-left",
+        ScreenCorner::BottomRight => "bottom-right",
+    }
+}
+
 fn mode_name(m: DisplayMode) -> &'static str {
     match m {
         DisplayMode::PerScreen => "per-screen",
@@ -521,6 +545,7 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("gestures", "sensitivity", s.gestures.sensitivity.into())?;
     set("gestures", "reveal_desktop", s.gestures.reveal_desktop.into())?;
     set("gestures", "hide_on_file_drag", s.gestures.hide_on_file_drag.into())?;
+    set("gestures", "corner_peek", corner_name(s.gestures.corner_peek).into())?;
     let mut apps = toml_edit::Array::new();
     for a in &s.rules.ignored_apps {
         apps.push(a.as_str());

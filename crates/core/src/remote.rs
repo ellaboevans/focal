@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use crate::color::parse_tint;
 use crate::command::Command;
-use crate::settings::{Edge, Settings, Texture};
+use crate::settings::{Edge, ScreenCorner, Settings, Texture};
 
 /// On, off, or the other one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +47,7 @@ pub enum Edit {
     Gradient(Edge),
     /// App-wide focus: Monocle's "reveal all".
     AppWide(Switch),
+    CornerPeek(ScreenCorner),
 }
 
 /// What the adapter remembers to turn a switch back on: the last gradient
@@ -92,6 +93,7 @@ impl Edit {
             }
             Edit::Gradient(edge) => s.gradient.edge = *edge,
             Edit::AppWide(sw) => s.rules.app_wide = sw.resolve(s.rules.app_wide),
+            Edit::CornerPeek(c) => s.gestures.corner_peek = *c,
         }
     }
 }
@@ -151,6 +153,7 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["gradient", e] => Request::Edit(Edit::Gradient(edge(e)?)),
         ["peek", s] => Request::Peek(seconds(s)?),
         ["reveal-all" | "app-wide", s] => Request::Edit(Edit::AppWide(switch(s)?)),
+        ["corner", c] | ["corner-peek", c] => Request::Edit(Edit::CornerPeek(corner(c)?)),
         ["display", ..] | ["check-updates"] => {
             return Err(format!("\"{}\" is a Monocle command Focal does not have", lower.join("/")));
         }
@@ -183,6 +186,17 @@ fn texture(text: &str) -> Result<Texture, String> {
         "frost" => Ok(Texture::Frost),
         "mist" => Ok(Texture::Mist),
         _ => Err(format!("\"{text}\" is not a texture: use none, grain, frost or mist")),
+    }
+}
+
+fn corner(text: &str) -> Result<ScreenCorner, String> {
+    match text {
+        "off" | "none" => Ok(ScreenCorner::Off),
+        "top-left" => Ok(ScreenCorner::TopLeft),
+        "top-right" => Ok(ScreenCorner::TopRight),
+        "bottom-left" => Ok(ScreenCorner::BottomLeft),
+        "bottom-right" => Ok(ScreenCorner::BottomRight),
+        _ => Err(format!("\"{text}\" is not a corner: use top-left, top-right, bottom-left, bottom-right or off")),
     }
 }
 
@@ -249,6 +263,8 @@ The same commands work as URLs: open focal://blur/40
   app-wide on|off|toggle     keep every window of the app in use sharp
                              (also: reveal-all)
   peek <seconds>             see behind the blur for a moment
+  corner <corner|off>        Corner Peek: top-left, top-right, bottom-left
+                             or bottom-right
   settings                   open More settings
   quit                       quit Focal
   help | --version
@@ -293,6 +309,7 @@ mod tests {
         assert_eq!(edit("gradient/top"), Edit::Gradient(Edge::Top));
         assert_eq!(edit("reveal-all/toggle"), Edit::AppWide(Switch::Toggle));
         assert_eq!(edit("app-wide/on"), Edit::AppWide(Switch::On));
+        assert_eq!(edit("corner/bottom-left"), Edit::CornerPeek(ScreenCorner::BottomLeft));
         assert_eq!(parse("peek/2.5"), Ok(Request::Peek(2.5)));
         assert_eq!(parse("ignore/com.Apple.Safari"), Ok(Request::Command(Command::IgnoreApp("com.Apple.Safari".into()))));
     }

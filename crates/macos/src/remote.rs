@@ -176,7 +176,7 @@ fn answer(line: &str, runner: Runner) -> Value {
 pub fn status_json(status: &Status, description: &str, settings: &focal_core::Settings) -> Value {
     let state = if !status.enabled {
         "off"
-    } else if status.suspended.contains(&focal_core::Suspension::Peek) {
+    } else if status.suspended.iter().any(|s| matches!(s, focal_core::Suspension::Peek | focal_core::Suspension::CornerPeek)) {
         "peeking"
     } else if !status.suspended.is_empty() || status.bypass.is_some() {
         "paused"
@@ -198,6 +198,7 @@ pub fn status_json(status: &Status, description: &str, settings: &focal_core::Se
             focal_core::Suspension::SessionInactive => "session-inactive",
             focal_core::Suspension::Peek => "peek",
             focal_core::Suspension::FileDrag => "file-drag",
+            focal_core::Suspension::CornerPeek => "corner-peek",
         })
         .collect();
     let frontmost = status.frontmost.as_ref().map(|a| {
@@ -221,5 +222,6 @@ pub fn status_json(status: &Status, description: &str, settings: &focal_core::Se
         "gradient": settings.gradient,
         "ignored_apps": settings.rules.ignored_apps,
         "app_wide": settings.rules.app_wide,
+        "corner_peek": focal_core::settings::corner_name(settings.gestures.corner_peek),
     })
 }

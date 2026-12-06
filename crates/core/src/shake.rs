@@ -265,7 +265,10 @@ impl Gestures {
 
     /// Whether the pointer needs sampling at all.
     pub fn enabled(&self) -> bool {
-        self.settings.shake_toggle || self.settings.shake_peek || self.peek_since.is_some()
+        self.settings.shake_toggle
+            || self.settings.shake_peek
+            || self.peek_since.is_some()
+            || self.settings.corner_peek != crate::settings::ScreenCorner::Off
     }
 
     pub fn peeking(&self) -> bool {

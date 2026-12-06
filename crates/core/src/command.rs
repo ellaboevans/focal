@@ -27,6 +27,8 @@ pub enum Suspension {
     Peek,
     /// A file is being dragged, so drop targets behind the blur show (F-drag).
     FileDrag,
+    /// The pointer is in the Corner Peek corner (ADR-022). Never persisted.
+    CornerPeek,
 }
 
 #[derive(Clone, Debug, PartialEq)]

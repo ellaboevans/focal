@@ -16,6 +16,7 @@ To install on your Mac, run `./scripts/install-app.sh`, then `open /Applications
 - **Graduated blur:** blur only part of the screen, deepest at one edge and fading out as far as you choose. The blur radius itself changes across the screen, with no double image.
 - **Textures:** film grain, frosted glass, or mist (fogged glass with condensation droplets).
 - **Smooth:** the blur fades in and out, and crossfades when you switch windows.
+- **Corner Peek (optional):** push the pointer into a screen corner you choose to see behind the blur; it comes back when you move away. The panel warns if macOS already has a Hot Corner there.
 - **Shake to toggle:** shake the pointer to turn the blur on or off. Hold Shift and shake to peek behind it for two seconds, or for as long as you hold Shift.
 - **App-wide focus (optional):** keep every window of the app you're using sharp, not just its front one. Other apps' windows on top of them stay blurred.
 - **Click the desktop to see it:** a click on bare desktop clears the blur until you pick a window again. (Finder is ignored by default, which already leaves the desktop clear; remove it in More settings to keep Finder's windows focused too.)

@@ -114,6 +114,7 @@ pub fn describe(status: &Status) -> String {
             Suspension::SessionInactive => "Paused: session inactive",
             Suspension::Peek => "Peeking: release Shift to blur again",
             Suspension::FileDrag => "Paused: dragging a file",
+            Suspension::CornerPeek => "Peeking: move out of the corner to blur again",
         }
         .into();
     }
