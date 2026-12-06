@@ -10,6 +10,7 @@ pub mod fade;
 pub mod geometry;
 pub mod hotkey;
 pub mod plan;
+pub mod remote;
 pub mod settings;
 pub mod shake;
 pub mod texture;

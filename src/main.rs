@@ -1,14 +1,27 @@
 //! Focal: blur everything but the window in use. This binary picks the
 //! platform adapter; all behaviour lives in `focal-core`.
 
+#[cfg(unix)]
+mod cli;
 mod logger;
 
 use std::fs::{File, TryLockError};
 
 fn main() {
-    if std::env::args().any(|a| a == "--version") {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version") {
         println!("focal {}", env!("CARGO_PKG_VERSION"));
         return;
+    }
+    // With a command, this is the command line talking to the running Focal.
+    if !args.is_empty() {
+        #[cfg(unix)]
+        std::process::exit(cli::run(&args));
+        #[cfg(not(unix))]
+        {
+            eprintln!("focal: the command line is not built for Windows yet (roadmap Phase 2)");
+            std::process::exit(1);
+        }
     }
     logger::init();
     let _lock = match single_instance() {

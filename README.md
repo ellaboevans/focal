@@ -18,6 +18,8 @@ To install on your Mac, run `./scripts/install-app.sh`, then `open /Applications
 - **Smooth:** the blur fades in and out, and crossfades when you switch windows.
 - **Shake to toggle:** shake the pointer to turn the blur on or off. Hold Shift and shake to peek behind it for two seconds, or for as long as you hold Shift.
 - **Stays out of the way:** it never takes focus and needs no permissions. Ignored apps (Finder by default) turn the blur off while they're in front.
+- **Scriptable:** a `focal://` URL scheme and a `focal` command that reports the state as JSON, for Raycast, Shortcuts, Keyboard Maestro or the shell.
+- **Accessible:** VoiceOver reads every control. Focal follows Reduce Motion, and switches to a tint when Reduce Transparency is on.
 
 ## The icon
 
@@ -44,6 +46,22 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
 - **Settings:** More settings… in the panel (or ⌃⌥⌘,, or Settings… in the menu) shows every option in the same glass: look and tint colour, gradient, texture, displays, gestures, general, ignored apps (add any running app), shortcuts (click one and type the new keys; Delete clears, Escape cancels), and the settings file and log. Everything is saved to `~/Library/Application Support/Focal/settings.toml`, which you can still edit by hand (comments are kept); saved changes apply within a second.
 - **Log:** `~/Library/Logs/Focal/focal.log`.
 
+### Automation
+
+`install-app.sh` links the `focal` command into `~/.local/bin` if that folder is on your PATH; otherwise it prints the `ln` command to run. The command sends to the running Focal:
+
+    focal status                  # the state, as JSON
+    focal get effect.blur         # one value from it
+    focal toggle                  # or on, off
+    focal blur 40                 # blur strength, 0 to 100
+    focal tint color red          # accent, a preset, or hex: ff8800
+    focal texture frost 60        # none, grain, frost or mist, with a strength
+    focal mode deep               # ambient (gradient) or deep (everywhere)
+    focal peek 3                  # see behind the blur for 3 seconds
+    focal help                    # everything else
+
+The same commands work as URLs, with `/` between words: `open focal://blur/40`, `open focal://tint/color/red`. A URL starts Focal if it isn't running. The paths match Monocle's, so launcher commands made for it work after you change the scheme.
+
 ## Windows: coming soon
 
 Focal for Windows 11 (22H2 or later) is planned but not built yet. Its design is in [docs/07-windows-feasibility.md](docs/07-windows-feasibility.md) and [ADR-007](docs/adr/ADR-007-windows-blur-and-min-os.md), and it is Phase 2 of the [roadmap](docs/09-roadmap.md).
@@ -53,4 +71,4 @@ Focal for Windows 11 (22H2 or later) is planned but not built yet. Its design is
 - Research, architecture and the plan: [docs/](docs/README.md)
 - Decisions: [docs/adr/](docs/adr/README.md)
 - Phase 0 prototypes: [spikes/](spikes/README.md)
-- Code: `crates/core` (platform-neutral: settings, engine, planner), `crates/macos` (the macOS adapter, including the glass panel), `src/` (the `focal` binary)
+- Code: `crates/core` (platform-neutral: settings, engine, planner), `crates/macos` (the macOS adapter, including the glass panel), `src/` (the `focal` binary, which is also the command line)

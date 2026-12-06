@@ -10,6 +10,7 @@ pub mod keycodes;
 mod login;
 mod overlay;
 mod panel;
+mod remote;
 mod statusbar;
 mod windowlist;
 

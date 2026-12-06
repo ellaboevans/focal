@@ -1,0 +1,323 @@
+//! Automation (ADR-016): the `focal://` URL scheme and the `focal` command
+//! line share one grammar, parsed here into requests the adapter carries
+//! out. Paths follow Monocle's (`toggle`, `blur/40`, `tint/color/red`…),
+//! plus Focal's own (`blurfree/on`, `texture/frost`, `gradient/top`,
+//! `peek/3`, `status`).
+
+use std::path::PathBuf;
+
+use crate::color::parse_tint;
+use crate::command::Command;
+use crate::settings::{Edge, Settings, Texture};
+
+/// On, off, or the other one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    On,
+    Off,
+    Toggle,
+}
+
+impl Switch {
+    /// The new value of a setting that is now `current`.
+    pub fn resolve(self, current: bool) -> bool {
+        match self {
+            Switch::On => true,
+            Switch::Off => false,
+            Switch::Toggle => !current,
+        }
+    }
+}
+
+/// A change to the effect settings.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    Blur(i64),
+    BlurFree(Switch),
+    /// Grain at this strength; 0 turns the texture off.
+    Grain(i64),
+    /// A texture, and optionally its strength.
+    Texture(Texture, Option<i64>),
+    Monochrome(Switch),
+    MonochromeLevel(i64),
+    TintColor(String),
+    TintOpacity(i64),
+    /// Monocle's modes: on = Ambient (the gradient), off = Deep (all over).
+    Ambient(Switch),
+    Gradient(Edge),
+}
+
+/// What the adapter remembers to turn a switch back on: the last gradient
+/// edge and monochrome level in use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Last {
+    pub edge: Edge,
+    pub monochrome: i64,
+}
+
+impl Edit {
+    /// Apply to `s`; the adapter then validates, applies and saves it.
+    pub fn apply(&self, s: &mut Settings, last: Last) {
+        let e = &mut s.effect;
+        match self {
+            Edit::Blur(v) => e.blur = *v,
+            Edit::BlurFree(sw) => e.blur_free = sw.resolve(e.blur_free),
+            Edit::Grain(0) => e.texture = Texture::None,
+            Edit::Grain(v) => {
+                e.texture = Texture::Grain;
+                e.texture_strength = *v;
+            }
+            Edit::Texture(t, v) => {
+                e.texture = *t;
+                if let Some(v) = v {
+                    e.texture_strength = *v;
+                }
+            }
+            Edit::Monochrome(sw) => {
+                let on = sw.resolve(e.monochrome > 0);
+                e.monochrome = if on { if e.monochrome > 0 { e.monochrome } else { last.monochrome.max(1) } } else { 0 };
+            }
+            Edit::MonochromeLevel(v) => e.monochrome = *v,
+            Edit::TintColor(c) => e.tint = c.clone(),
+            Edit::TintOpacity(v) => e.tint_opacity = *v,
+            Edit::Ambient(sw) => {
+                let on = sw.resolve(s.gradient.edge != Edge::None);
+                s.gradient.edge = match (on, s.gradient.edge) {
+                    (false, _) => Edge::None,
+                    (true, Edge::None) => if last.edge == Edge::None { Edge::Bottom } else { last.edge },
+                    (true, edge) => edge,
+                };
+            }
+            Edit::Gradient(edge) => s.gradient.edge = *edge,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Request {
+    Command(Command),
+    /// Ignore the app in front, stop ignoring it, or switch.
+    IgnoreFrontmost(Switch),
+    Edit(Edit),
+    /// Peek behind the blur for this many seconds.
+    Peek(f64),
+    /// Report the state; changes nothing.
+    Status,
+}
+
+/// The longest peek a command can ask for.
+pub const MAX_PEEK_SECONDS: f64 = 60.0;
+
+/// Parse a URL (`focal://blur/40`) or a path (`blur/40`). Case does not
+/// matter, except in bundle IDs; a query string is ignored.
+pub fn parse(input: &str) -> Result<Request, String> {
+    let text = input.trim();
+    let text = text.strip_prefix("focal://").or_else(|| text.strip_prefix("focal:")).unwrap_or(text);
+    let text = text.split(['?', '#']).next().unwrap_or("");
+    let parts: Vec<&str> = text.split('/').filter(|p| !p.is_empty()).collect();
+    let lower: Vec<String> = parts.iter().map(|p| p.to_ascii_lowercase()).collect();
+    let words: Vec<&str> = lower.iter().map(String::as_str).collect();
+    let request = match words.as_slice() {
+        [] => return Err("no command given; try \"focal help\"".into()),
+        ["toggle"] => Request::Command(Command::Toggle),
+        ["on"] => Request::Command(Command::On),
+        ["off"] => Request::Command(Command::Off),
+        ["status"] => Request::Status,
+        ["settings"] => Request::Command(Command::OpenSettings),
+        ["quit"] => Request::Command(Command::Quit),
+        ["ignore"] => Request::IgnoreFrontmost(Switch::On),
+        ["unignore"] => Request::IgnoreFrontmost(Switch::Off),
+        ["ignore", "toggle"] => Request::IgnoreFrontmost(Switch::Toggle),
+        // Bundle IDs keep their case: the list matches them as written.
+        ["ignore", _] => Request::Command(Command::IgnoreApp(parts[1].to_string())),
+        ["unignore", _] => Request::Command(Command::UnignoreApp(parts[1].to_string())),
+        ["blur", v] => Request::Edit(Edit::Blur(percent(v)?)),
+        ["blurfree" | "blur-free", s] => Request::Edit(Edit::BlurFree(switch(s)?)),
+        ["grain", v] => Request::Edit(Edit::Grain(percent(v)?)),
+        ["texture", t] => Request::Edit(Edit::Texture(texture(t)?, None)),
+        ["texture", t, v] => Request::Edit(Edit::Texture(texture(t)?, Some(percent(v)?))),
+        ["grayscale" | "greyscale" | "monochrome" | "mono", v] => match switch(v) {
+            Ok(s) => Request::Edit(Edit::Monochrome(s)),
+            Err(_) => Request::Edit(Edit::MonochromeLevel(percent(v)?)),
+        },
+        ["tint", "color" | "colour", c] => Request::Edit(Edit::TintColor(tint(c)?)),
+        ["tint", "opacity", v] => Request::Edit(Edit::TintOpacity(percent(v)?)),
+        ["mode", "ambient"] => Request::Edit(Edit::Ambient(Switch::On)),
+        ["mode", "deep"] => Request::Edit(Edit::Ambient(Switch::Off)),
+        ["mode", "toggle"] => Request::Edit(Edit::Ambient(Switch::Toggle)),
+        ["gradient", e] => Request::Edit(Edit::Gradient(edge(e)?)),
+        ["peek", s] => Request::Peek(seconds(s)?),
+        ["display", ..] | ["reveal-all", ..] | ["check-updates"] => {
+            return Err(format!("\"{}\" is a Monocle command Focal does not have", lower.join("/")));
+        }
+        _ => return Err(format!("unknown command \"{}\"; try \"focal help\"", parts.join("/"))),
+    };
+    Ok(request)
+}
+
+fn percent(text: &str) -> Result<i64, String> {
+    let digits = text.strip_suffix('%').unwrap_or(text);
+    match digits.parse::<i64>() {
+        Ok(v) if (0..=100).contains(&v) => Ok(v),
+        _ => Err(format!("\"{text}\" is not a whole number from 0 to 100")),
+    }
+}
+
+fn switch(text: &str) -> Result<Switch, String> {
+    match text {
+        "on" | "true" | "1" => Ok(Switch::On),
+        "off" | "false" | "0" => Ok(Switch::Off),
+        "toggle" => Ok(Switch::Toggle),
+        _ => Err(format!("\"{text}\" is not on, off or toggle")),
+    }
+}
+
+fn texture(text: &str) -> Result<Texture, String> {
+    match text {
+        "none" | "off" => Ok(Texture::None),
+        "grain" => Ok(Texture::Grain),
+        "frost" => Ok(Texture::Frost),
+        "mist" => Ok(Texture::Mist),
+        _ => Err(format!("\"{text}\" is not a texture: use none, grain, frost or mist")),
+    }
+}
+
+fn edge(text: &str) -> Result<Edge, String> {
+    match text {
+        "off" | "none" => Ok(Edge::None),
+        "bottom" => Ok(Edge::Bottom),
+        "top" => Ok(Edge::Top),
+        "left" => Ok(Edge::Left),
+        "right" => Ok(Edge::Right),
+        _ => Err(format!("\"{text}\" is not an edge: use top, bottom, left, right or off")),
+    }
+}
+
+/// `accent` (Monocle's `system`), a preset, or a hex colour with or
+/// without its `#`, as the settings file writes it.
+fn tint(text: &str) -> Result<String, String> {
+    let t = text.strip_prefix('#').unwrap_or(text);
+    let candidate = match t {
+        "system" | "accent" => "accent".to_string(),
+        _ if t.len() == 6 && t.chars().all(|c| c.is_ascii_hexdigit()) => format!("#{t}"),
+        _ => t.to_string(),
+    };
+    parse_tint(&candidate).map(|_| candidate)
+}
+
+fn seconds(text: &str) -> Result<f64, String> {
+    let digits = text.strip_suffix('s').unwrap_or(text);
+    match digits.parse::<f64>() {
+        Ok(v) if v > 0.0 && v <= MAX_PEEK_SECONDS => Ok(v),
+        _ => Err(format!("\"{text}\" is not a number of seconds from 0 to {MAX_PEEK_SECONDS}")),
+    }
+}
+
+/// Where the running Focal listens for the command line: a socket beside
+/// the settings file, readable only by its owner.
+pub fn socket_path() -> PathBuf {
+    crate::settings::default_path().with_file_name("focal.sock")
+}
+
+/// The command line's help.
+pub const HELP: &str = "\
+Usage: focal [command]
+
+With no command, Focal starts. With one, it is sent to the running Focal.
+The same commands work as URLs: open focal://blur/40
+
+  status                     the state, as JSON
+  get <key>                  one value from status, e.g. get effect.blur
+  toggle | on | off          turn the blur on or off
+  ignore | unignore          ignore the app in front, or stop
+  ignore toggle
+  ignore <bundle-id>         ignore an app by its bundle ID (unignore too)
+  blur <0-100>               blur strength
+  blurfree on|off|toggle     tint and monochrome only, no blur
+  tint color <name|rrggbb>   accent, blue, purple, pink, red, orange,
+                             yellow, green, graphite, black, or hex
+  tint opacity <0-100>
+  texture none|grain|frost|mist [0-100]
+  grain <0-100>              grain at this strength (0 turns it off)
+  mono on|off|toggle|<0-100> monochrome (also: grayscale)
+  mode ambient|deep|toggle   blur a band from one edge, or everywhere
+  gradient top|bottom|left|right|off
+  peek <seconds>             see behind the blur for a moment
+  settings                   open More settings
+  quit                       quit Focal
+  help | --version
+";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edit(path: &str) -> Edit {
+        match parse(path) {
+            Ok(Request::Edit(e)) => e,
+            other => panic!("{path}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_monocle_paths() {
+        assert_eq!(parse("focal://toggle"), Ok(Request::Command(Command::Toggle)));
+        assert_eq!(parse("ON"), Ok(Request::Command(Command::On)));
+        assert_eq!(parse("/off/"), Ok(Request::Command(Command::Off)));
+        assert_eq!(parse("ignore/toggle"), Ok(Request::IgnoreFrontmost(Switch::Toggle)));
+        assert_eq!(parse("unignore"), Ok(Request::IgnoreFrontmost(Switch::Off)));
+        assert_eq!(edit("blur/40"), Edit::Blur(40));
+        assert_eq!(edit("grain/0"), Edit::Grain(0));
+        assert_eq!(edit("grayscale/toggle"), Edit::Monochrome(Switch::Toggle));
+        assert_eq!(edit("grayscale/60"), Edit::MonochromeLevel(60));
+        assert_eq!(edit("tint/color/system"), Edit::TintColor("accent".into()));
+        assert_eq!(edit("tint/color/RED"), Edit::TintColor("red".into()));
+        assert_eq!(edit("tint/color/ff8800"), Edit::TintColor("#ff8800".into()));
+        assert_eq!(edit("tint/opacity/25%"), Edit::TintOpacity(25));
+        assert_eq!(edit("mode/deep"), Edit::Ambient(Switch::Off));
+        assert_eq!(parse("settings"), Ok(Request::Command(Command::OpenSettings)));
+        assert_eq!(parse("focal://quit?from=raycast"), Ok(Request::Command(Command::Quit)));
+    }
+
+    #[test]
+    fn parses_focal_paths() {
+        assert_eq!(parse("status"), Ok(Request::Status));
+        assert_eq!(edit("blurfree/on"), Edit::BlurFree(Switch::On));
+        assert_eq!(edit("texture/frost/70"), Edit::Texture(Texture::Frost, Some(70)));
+        assert_eq!(edit("gradient/top"), Edit::Gradient(Edge::Top));
+        assert_eq!(parse("peek/2.5"), Ok(Request::Peek(2.5)));
+        assert_eq!(parse("ignore/com.Apple.Safari"), Ok(Request::Command(Command::IgnoreApp("com.Apple.Safari".into()))));
+    }
+
+    #[test]
+    fn rejects_bad_input() {
+        for bad in ["", "blur/101", "blur/-1", "blur/lots", "tint/color/teal", "tint/color/12345", "peek/0", "peek/600", "texture/sand", "fly"] {
+            assert!(parse(bad).is_err(), "{bad:?} should be rejected");
+        }
+        assert!(parse("display/global").unwrap_err().contains("Monocle command"));
+    }
+
+    #[test]
+    fn edits_apply_to_settings() {
+        let last = Last { edge: Edge::Left, monochrome: 70 };
+        let mut s = Settings::default();
+        s.effect.monochrome = 0;
+        s.gradient.edge = Edge::None;
+        Edit::Monochrome(Switch::Toggle).apply(&mut s, last);
+        assert_eq!(s.effect.monochrome, 70, "back to the last level");
+        Edit::Monochrome(Switch::On).apply(&mut s, last);
+        assert_eq!(s.effect.monochrome, 70, "on stays at its level");
+        Edit::Monochrome(Switch::Off).apply(&mut s, last);
+        assert_eq!(s.effect.monochrome, 0);
+        Edit::Ambient(Switch::Toggle).apply(&mut s, last);
+        assert_eq!(s.gradient.edge, Edge::Left);
+        Edit::Ambient(Switch::Off).apply(&mut s, last);
+        assert_eq!(s.gradient.edge, Edge::None);
+        Edit::Grain(30).apply(&mut s, last);
+        assert_eq!((s.effect.texture, s.effect.texture_strength), (Texture::Grain, 30));
+        Edit::Grain(0).apply(&mut s, last);
+        assert_eq!(s.effect.texture, Texture::None);
+        Edit::BlurFree(Switch::Toggle).apply(&mut s, last);
+        assert!(s.effect.blur_free);
+    }
+}

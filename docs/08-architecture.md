@@ -128,7 +128,7 @@ OS delivers the URL (or the CLI connects to the socket or pipe) → parse → co
 - `core/`: state machine, rules, planner, gestures, settings, protocol (no OS dependencies; fully unit-testable)
 - `platform-macos/`: AppKit shell, observers, overlay renderer, advanced-effects module (flagged)
 - `platform-windows/`: Win32 shell, hooks, DWM renderer, Tier B renderer (flagged)
-- `cli/`: thin client for the IPC protocol
+- `cli/`: thin client for the IPC protocol (built: `src/cli.rs` in the `focal` binary; the grammar is `crates/core/src/remote.rs`, the server `crates/macos/src/remote.rs`)
 - settings UI: on macOS, the glass panel in `crates/macos/src/panel/` (ADR-034); Windows to be decided
 - `tools/`: pointer-trace recorder and replayer for gesture tuning; overlay test harness (doc 11)
 - `docs/`: these research files and ADRs

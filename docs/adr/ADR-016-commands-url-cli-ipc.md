@@ -1,6 +1,6 @@
 # ADR-016: A single command bus fed by hotkeys, gestures, UI, a URL scheme and a CLI over local IPC (with state read-back)
 
-- **Status**: Accepted, with the Settings process as a required client
+- **Status**: Accepted. Built on macOS on 2026-12-06 (see Implementation)
 - **Date**: 2026-12-05
 
 ## Context
@@ -24,3 +24,23 @@ Monocle's automation is a fire-and-forget `monocle://` URL scheme with about 26 
 S9 put Settings in a separate process (ADR-033), so the IPC channel is **required**, not just for the CLI:
 - Settings reads state, sends live-preview commands and receives changes over the same local socket.
 - The overlay process launches the Settings helper and keeps running if Settings crashes.
+
+## Superseded by ADR-034 (2026-12-06)
+Settings is now a panel inside the Focal process, so it no longer needs the IPC channel. The channel exists for the command line.
+
+## Implementation (macOS, 2026-12-06)
+- **Grammar**: `focal_core::remote::parse` is shared by URLs and the CLI. It parses Monocle's paths `toggle`, `on`, `off`, `ignore`, `unignore`, `ignore/toggle`, `blur/{pct}`, `grain/{pct}`, `grayscale/on|off|toggle|{pct}`, `tint/color/{preset|system|RRGGBB}`, `tint/opacity/{pct}`, `mode/ambient|deep|toggle`, `settings` and `quit`. It adds `blurfree/…`, `texture/{name}[/{pct}]`, `gradient/{edge|off}`, `peek/{seconds}`, `ignore/{bundle-id}`, `unignore/{bundle-id}` and `status`.
+  - `display/…`, `reveal-all/…` and `check-updates` are refused by name.
+  - `group/…` and `profile/…` wait for those features.
+- **URL scheme**: `CFBundleURLTypes` registers `focal`. URLs arrive as `kAEGetURL` Apple events, with a handler registered before the app runs, so a URL that launches Focal is still handled. This works with `LSBackgroundOnly`.
+- **Socket**: `~/Library/Application Support/Focal/focal.sock`, mode 0600.
+  - It is replaced at launch; the single-instance lock makes that safe.
+  - A thread accepts connections. Each request runs on the main thread (`dispatch_sync`), and the state after it is the reply.
+  - The protocol is one JSON line each way: `{"command":"blur/40"}`, then `{"ok":true,"status":{…}}` or `{"ok":false,"error":"…"}`. `quit` replies before it exits.
+- **CLI**: the `focal` binary run with arguments; with none it starts Focal.
+  - `focal blur 40` joins its words with `/`.
+  - `focal status` prints the JSON, and `focal get effect.blur` prints one value from it. Other commands print nothing on success.
+  - It validates commands before connecting. Exit codes: 2 for a bad command, 1 when Focal isn't running or refuses.
+  - `install-app.sh` links it into `~/.local/bin` when that folder is on PATH.
+- **Deviation**: an unknown URL is logged, not shown as a notification, because Focal has no notifications yet.
+- **Single instance**: a second launch with no arguments still exits on the lock; launching from a URL needs no forwarding, because LaunchServices sends the event to the running copy.

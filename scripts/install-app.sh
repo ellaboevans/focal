@@ -129,6 +129,22 @@ touch "$destination"
 # launcher showing a stale icon.
 [ -x "$lsregister" ] && "$lsregister" -u "$source_app" 2>/dev/null || true
 printf 'Installed %s\n' "$destination"
+
+# The `focal` command line is the app's own executable (ADR-016). Link it
+# into ~/.local/bin when that folder is already on PATH; never replace a
+# different `focal` found there.
+cli_dir="$HOME/.local/bin"
+cli_link="$cli_dir/focal"
+case ":$PATH:" in
+  *":$cli_dir:"*) on_path=true ;;
+  *) on_path=false ;;
+esac
+if $on_path && [ -d "$cli_dir" ] && { [ ! -e "$cli_link" ] || [ "$(readlink "$cli_link")" = "$focal_exe" ]; }; then
+  ln -sf "$focal_exe" "$cli_link"
+  printf 'Linked the focal command: %s\n' "$cli_link"
+elif [ "$(readlink "$cli_link" 2>/dev/null)" != "$focal_exe" ]; then
+  printf 'For the focal command, link it onto your PATH, e.g.:\n  ln -s "%s" /usr/local/bin/focal\n' "$focal_exe"
+fi
 if $was_running; then
   open "$destination"
   printf 'Restarted Focal.\n'

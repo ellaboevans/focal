@@ -8,6 +8,7 @@ description = "Focal's macOS adapter: overlays, focus tracking, menu-bar item, h
 [target.'cfg(target_os = "macos")'.dependencies]
 focal-core.workspace = true
 log.workspace = true
+serde_json.workspace = true
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
@@ -18,7 +19,7 @@ objc2-service-management = { version = "0.3", features = ["SMAppService"] }
 objc2-foundation = { version = "0.3", features = [
   "NSGeometry", "NSArray", "NSString", "NSDictionary", "NSValue", "NSTimer", "NSDate", "NSRunLoop",
   "NSNotification", "NSOperation", "NSURL", "NSError", "NSObject", "NSKeyValueCoding", "NSObjCRuntime",
-  "NSBundle", "NSData", "block2",
+  "NSBundle", "NSData", "NSAppleEventManager", "NSAppleEventDescriptor", "block2",
 ] }
 objc2-app-kit = { version = "0.3", features = [
   "NSApplication", "NSResponder", "NSWindow", "NSView", "NSVisualEffectView", "NSScreen",

@@ -25,6 +25,7 @@ use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName,
 
 use focal_core::color::Rgb;
 use focal_core::plan::Environment;
+use focal_core::remote::{Last, Request};
 use focal_core::settings::{self, Edge, SettingsFile, Texture};
 use focal_core::shake::{Gestures, Sample};
 use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
@@ -33,6 +34,7 @@ use crate::displays::{self, Screen};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::overlay::DisplaySpaces;
 use crate::panel::{self, Panel, PanelAction, PanelState};
+use crate::remote;
 use crate::statusbar::{self, StatusBar};
 use crate::{login, windowlist};
 
@@ -104,6 +106,8 @@ struct Controller {
     stack: Vec<u64>,
     own_pid: i32,
     rebuild_timer: Option<Retained<NSTimer>>,
+    /// Ends a peek asked for by URL or command line.
+    peek_timer: Option<Retained<NSTimer>>,
 }
 
 thread_local! {
@@ -130,6 +134,12 @@ fn send(command: Command, source: Source) {
     if busy {
         DispatchQueue::main().exec_async(move || send(command, source));
     }
+}
+
+/// Carry out a URL or command-line request; `None` if the controller is
+/// busy. Replies with the state afterwards.
+fn run_remote(request: Request, source: Source) -> Option<Result<serde_json::Value, String>> {
+    with(|c| c.remote(request, source))
 }
 
 pub fn dispatch(command: Command) {
@@ -384,6 +394,60 @@ impl Controller {
             blur_unavailable: status.blur_unavailable,
             settings: s.clone(),
         }
+    }
+
+    /// A request from a URL or the command line (ADR-016).
+    fn remote(&mut self, request: Request, source: Source) -> Result<serde_json::Value, String> {
+        match request {
+            Request::Status => {}
+            // Reply first: quitting ends the process.
+            Request::Command(Command::Quit) => DispatchQueue::main().exec_async(move || send(Command::Quit, source)),
+            Request::Command(command) => self.handle(command, source),
+            Request::IgnoreFrontmost(switch) => {
+                let status = self.engine.status();
+                let Some(id) = status.frontmost.as_ref().and_then(|a| a.id.clone()) else {
+                    return Err("no app in front to ignore".into());
+                };
+                let ignored = self.engine.settings().is_ignored(&id);
+                match (ignored, switch.resolve(ignored)) {
+                    (false, true) => self.handle(Command::IgnoreApp(id), source),
+                    (true, false) => self.handle(Command::UnignoreApp(id), source),
+                    _ => {}
+                }
+            }
+            Request::Edit(edit) => {
+                let mut s = self.engine.settings().clone();
+                edit.apply(&mut s, Last { edge: self.last_edge, monochrome: self.last_mono });
+                // Remember what to turn back on, as the panel does.
+                let before = self.engine.settings();
+                if before.gradient.edge != Edge::None && s.gradient.edge == Edge::None {
+                    self.last_edge = before.gradient.edge;
+                }
+                if before.effect.monochrome > 0 && s.effect.monochrome == 0 {
+                    self.last_mono = before.effect.monochrome;
+                }
+                if &s != self.engine.settings() {
+                    self.change_settings(s);
+                }
+            }
+            Request::Peek(seconds) => {
+                if !self.engine.enabled() {
+                    return Err("the blur is off, so there is nothing to peek behind".into());
+                }
+                self.handle(Command::Suspend(Suspension::Peek), source);
+                if let Some(t) = self.peek_timer.take() {
+                    t.invalidate();
+                }
+                let block = RcBlock::new(move |_t: NonNull<NSTimer>| {
+                    with(|c| c.peek_timer = None);
+                    send(Command::Resume(Suspension::Peek), source);
+                });
+                self.peek_timer = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(seconds, false, &block) });
+            }
+        }
+        self.update_status(false);
+        let status = self.engine.status();
+        Ok(remote::status_json(&status, &statusbar::describe(&status), self.engine.settings()))
     }
 
     fn reveal(&self, path: &std::path::Path, edit: bool) {
@@ -771,6 +835,7 @@ pub fn run() {
         stack: Vec::new(),
         own_pid: std::process::id() as i32,
         rebuild_timer: None,
+        peek_timer: None,
     };
     controller.update_sampler();
     controller.engine.set_environment(display_environment());
@@ -826,6 +891,8 @@ pub fn run() {
             }),
         ]
     };
+    let _url_handler = remote::handle_urls(mtm, run_remote);
+    remote::listen(focal_core::remote::socket_path(), run_remote);
     let tick = RcBlock::new(|_t: NonNull<NSTimer>| {
         with(Controller::tick);
     });
