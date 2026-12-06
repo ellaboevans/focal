@@ -15,13 +15,16 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification, NSColor,
-    NSColorSpace, NSEvent, NSEventMask, NSEventModifierFlags, NSPasteboard, NSPasteboardNameDrag, NSRunningApplication, NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSColorSpace, NSEvent, NSEventMask, NSEventModifierFlags, NSPasteboard, NSPasteboardNameDrag, NSRunningApplication, NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
     NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
     NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceSessionDidResignActiveNotification,
     NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification, NSWorkspaceWillSleepNotification,
 };
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSTimer, ns_string};
+use objc2_foundation::{
+    NSArray, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSTimer,
+    ns_string,
+};
 
 use focal_core::color::Rgb;
 use focal_core::corner::{self, CornerPeek};
@@ -426,8 +429,15 @@ impl Controller {
         moved
     }
 
+    /// The settings as the panel, URLs and the command line edit them:
+    /// the look is the one in use (the dark look in dark mode, if there is
+    /// one). `change_settings` takes the edited view back.
+    fn editable(&self) -> settings::Settings {
+        self.engine.settings().editing_view(self.engine.environment().dark)
+    }
+
     fn panel_state(&self) -> PanelState {
-        let s = self.engine.settings();
+        let s = &self.editable();
         let status = self.engine.status();
         let front = status.frontmost.as_ref().filter(|a| a.id.is_some());
         PanelState {
@@ -446,6 +456,13 @@ impl Controller {
             blur_unavailable: status.blur_unavailable,
             settings: s.clone(),
         }
+    }
+
+    /// The display preferences or light/dark mode changed.
+    fn environment_changed(&mut self) {
+        self.engine.set_environment(display_environment());
+        self.render();
+        self.update_status(true);
     }
 
     /// A request from a URL or the command line (ADR-016).
@@ -468,17 +485,17 @@ impl Controller {
                 }
             }
             Request::Edit(edit) => {
-                let mut s = self.engine.settings().clone();
+                let mut s = self.editable();
                 edit.apply(&mut s, Last { edge: self.last_edge, monochrome: self.last_mono });
                 // Remember what to turn back on, as the panel does.
-                let before = self.engine.settings();
+                let before = &self.editable();
                 if before.gradient.edge != Edge::None && s.gradient.edge == Edge::None {
                     self.last_edge = before.gradient.edge;
                 }
                 if before.effect.monochrome > 0 && s.effect.monochrome == 0 {
                     self.last_mono = before.effect.monochrome;
                 }
-                if &s != self.engine.settings() {
+                if &s != before {
                     self.change_settings(s);
                 }
             }
@@ -499,7 +516,8 @@ impl Controller {
         }
         self.update_status(false);
         let status = self.engine.status();
-        Ok(remote::status_json(&status, &statusbar::describe(&status), self.engine.settings()))
+        // The look in use, as the commands that change it see it.
+        Ok(remote::status_json(&status, &statusbar::describe(&status), &self.editable()))
     }
 
     fn reveal(&self, path: &std::path::Path, edit: bool) {
@@ -550,7 +568,7 @@ impl Controller {
                 return;
             }
             change => {
-                let mut s = self.engine.settings().clone();
+                let mut s = self.editable();
                 match change.clone() {
                     PanelAction::Edit(field, v) => panel::apply_field(&mut s, field, v),
                     PanelAction::Reset(i) => {
@@ -626,8 +644,10 @@ impl Controller {
         self.panel.update(&state);
     }
 
-    /// Apply `s` now and save it to the file shortly.
-    fn change_settings(&mut self, mut s: settings::Settings) {
+    /// Apply `view` (from `editable`, edited) now and save it to the file
+    /// shortly.
+    fn change_settings(&mut self, view: settings::Settings) {
+        let mut s = self.engine.settings().from_view(view, self.engine.environment().dark);
         let (r, warnings) = s.validate();
         for w in warnings {
             log::warn!("settings: {w}");
@@ -1033,14 +1053,17 @@ pub fn run() {
                 with(|c| c.schedule_rebuild("displays changed"));
             }),
             observe(&ws, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification, || {
-                with(|c| {
-                    c.engine.set_environment(display_environment());
-                    c.render();
-                    c.update_status(true);
-                });
+                with(Controller::environment_changed);
             }),
             observe(&default, NSSystemColorsDidChangeNotification, || {
                 with(Controller::render);
+            }),
+            // Light or dark mode changed (by hand or on a schedule). The
+            // app's appearance follows on the next turn, so read it then.
+            observe(&NSDistributedNotificationCenter::defaultCenter(), ns_string!("AppleInterfaceThemeChangedNotification"), || {
+                DispatchQueue::main().exec_async(|| {
+                    with(Controller::environment_changed);
+                });
             }),
         ]
     };
@@ -1066,6 +1089,11 @@ pub fn run() {
 fn display_environment() -> Environment {
     let ws = NSWorkspace::sharedWorkspace();
     Environment {
+        dark: MainThreadMarker::new().is_some_and(|mtm| {
+            let appearance = NSApplication::sharedApplication(mtm).effectiveAppearance();
+            let names = NSArray::from_slice(&[unsafe { NSAppearanceNameAqua }, unsafe { NSAppearanceNameDarkAqua }]);
+            appearance.bestMatchFromAppearancesWithNames(&names).is_some_and(|n| &*n == unsafe { NSAppearanceNameDarkAqua })
+        }),
         reduce_transparency: ws.accessibilityDisplayShouldReduceTransparency(),
         increase_contrast: ws.accessibilityDisplayShouldIncreaseContrast(),
     }

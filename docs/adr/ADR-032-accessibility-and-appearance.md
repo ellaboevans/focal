@@ -24,7 +24,17 @@ System materials render gray with Reduce Transparency [01]. DeskBlur detects thi
 - The app reads both at launch and again on `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification`.
 - While Reduce Transparency is on, the status reads "Tint is on: Reduce Transparency stops the blur". The panel's Blur slider is disabled, and More shows Blur-free on and locked, captioned "On while Reduce Transparency is on".
 - Reduce Motion: the panel's page switches, open and close animations, and the segment thumb all change at once.
-- Not built yet: light/dark effect profiles and the panic shortcut.
+- Light/dark looks are built (below). Not built yet: the panic shortcut.
 
 ## Revisit when
 - New OS accessibility settings affect compositing.
+
+## Light/dark looks, built on macOS (2026-12-06)
+- **Settings**: `general.dark_look` turns on a separate look for dark mode, `[dark]`, with the same keys as `[effect]`.
+  - Turning it on copies the current look, so nothing changes until it's edited.
+  - The file gets a `[dark]` table only once the dark look is in use. The gradient, gestures and everything else stay shared.
+- **Drawing**: `Environment.dark` carries the system appearance. The adapter reads `NSApp.effectiveAppearance` at launch and again on `AppleInterfaceThemeChangedNotification`, which covers scheduled and automatic switches too. `Engine::plan` draws `[dark]`, with its own resolved tint, when `Settings::dark_look_in_use`.
+- **Editing**: the panel, URLs and CLI edit `Settings::editing_view`, where `effect` is the look in use. `Settings::from_view` puts the edit back, so changes made in dark mode change only the dark look.
+  - The Look card's switch, "A look for dark mode", is captioned with the look being edited.
+  - `dark-look/on|off|toggle` works as a URL and CLI command.
+  - The status JSON shows the look in use and `dark_look`.

@@ -1079,6 +1079,7 @@ impl Panel {
     }
 
     fn open(&mut self, anchor: NSRect, state: &PanelState, more: bool) {
+        log::debug!("panel: open at {anchor:?} (more settings: {more})");
         // Clicked again while going: turn round from where it is.
         let returning = self.closing();
         let still = ax::reduce_motion();
@@ -1258,6 +1259,9 @@ impl Panel {
     }
 
     pub fn close(&mut self) {
+        if self.is_open() {
+            log::debug!("panel: close");
+        }
         self.stop_recording();
         self.more.disarm();
         if let Some(m) = self.monitor.take() {

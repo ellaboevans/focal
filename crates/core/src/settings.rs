@@ -18,7 +18,10 @@ pub const VERSION: i64 = 1;
 pub struct Settings {
     pub version: i64,
     pub general: General,
+    /// The look: in light mode, or always unless `general.dark_look`.
     pub effect: Effect,
+    /// The look in dark mode, when `general.dark_look` is on (ADR-032).
+    pub dark: Effect,
     pub gradient: Gradient,
     pub displays: Displays,
     pub gestures: Gestures,
@@ -34,6 +37,8 @@ pub struct General {
     pub launch_at_login: bool,
     /// What a left click on the menu-bar icon does. Right-click always opens the menu.
     pub menu_bar_click: ClickAction,
+    /// Dark mode has a look of its own, `[dark]`.
+    pub dark_look: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +181,7 @@ impl Default for Settings {
             version: VERSION,
             general: General::default(),
             effect: Effect::default(),
+            dark: Effect::default(),
             gradient: Gradient::default(),
             displays: Displays::default(),
             gestures: Gestures::default(),
@@ -185,9 +191,33 @@ impl Default for Settings {
     }
 }
 
+impl Effect {
+    /// Clamp every value in place, warning under `table`; returns the tint.
+    fn validate(&mut self, table: &str, warnings: &mut Vec<String>) -> TintColor {
+        for (name, value, lo, hi) in [
+            ("blur", &mut self.blur, 0, 100),
+            ("tint_opacity", &mut self.tint_opacity, 0, 100),
+            ("monochrome", &mut self.monochrome, 0, 100),
+            ("opacity", &mut self.opacity, 0, 100),
+            ("fade_ms", &mut self.fade_ms, 0, 1000),
+            ("texture_strength", &mut self.texture_strength, 0, 100),
+        ] {
+            let clamped = (*value).clamp(lo, hi);
+            if clamped != *value {
+                warnings.push(format!("{table}.{name} = {value} is outside {lo}–{hi}; using {clamped}"));
+                *value = clamped;
+            }
+        }
+        parse_tint(&self.tint).unwrap_or_else(|err| {
+            warnings.push(format!("{table}.tint: {err}; using accent"));
+            TintColor::Accent
+        })
+    }
+}
+
 impl Default for General {
     fn default() -> Self {
-        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle }
+        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle, dark_look: false }
     }
 }
 
@@ -240,6 +270,8 @@ impl Default for Hotkeys {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Resolved {
     pub tint: TintColor,
+    /// The dark look's tint.
+    pub dark_tint: TintColor,
     pub hotkeys: ResolvedHotkeys,
 }
 
@@ -258,14 +290,9 @@ impl Settings {
         if self.version > VERSION {
             warnings.push(format!("settings version {} is newer than this build ({VERSION}); unknown keys are ignored", self.version));
         }
-        let e = &mut self.effect;
+        let tint = self.effect.validate("effect", &mut warnings);
+        let dark_tint = self.dark.validate("dark", &mut warnings);
         for (name, value, lo, hi) in [
-            ("effect.blur", &mut e.blur, 0, 100),
-            ("effect.tint_opacity", &mut e.tint_opacity, 0, 100),
-            ("effect.monochrome", &mut e.monochrome, 0, 100),
-            ("effect.opacity", &mut e.opacity, 0, 100),
-            ("effect.fade_ms", &mut e.fade_ms, 0, 1000),
-            ("effect.texture_strength", &mut e.texture_strength, 0, 100),
             ("gradient.reach", &mut self.gradient.reach, 0, 100),
             ("gradient.softness", &mut self.gradient.softness, 0, 100),
             ("gestures.sensitivity", &mut self.gestures.sensitivity, 1, 10),
@@ -276,10 +303,6 @@ impl Settings {
                 *value = clamped;
             }
         }
-        let tint = parse_tint(&e.tint).unwrap_or_else(|err| {
-            warnings.push(format!("effect.tint: {err}; using accent"));
-            TintColor::Accent
-        });
         let mut hotkey = |name: &str, text: &str| {
             parse_hotkey(text).unwrap_or_else(|err| {
                 warnings.push(format!("hotkeys.{name}: {err}; disabled"));
@@ -300,7 +323,42 @@ impl Settings {
             }
         }
         self.rules.ignored_apps.retain(|a| !a.trim().is_empty());
-        (Resolved { tint, hotkeys }, warnings)
+        (Resolved { tint, dark_tint, hotkeys }, warnings)
+    }
+
+    /// Whether the dark look is the one in use, in dark mode or not.
+    pub fn dark_look_in_use(&self, dark_mode: bool) -> bool {
+        self.general.dark_look && dark_mode
+    }
+
+    /// These settings as the panel, URLs and the command line edit them:
+    /// `effect` is the look in use, so in dark mode with a dark look of
+    /// its own, edits change the dark look. Turn the edited view back
+    /// into settings with [`Settings::from_view`].
+    pub fn editing_view(&self, dark_mode: bool) -> Settings {
+        let mut view = self.clone();
+        if self.dark_look_in_use(dark_mode) {
+            view.effect = self.dark.clone();
+        }
+        view
+    }
+
+    /// The settings after `view` (from [`Settings::editing_view`] on
+    /// these settings) was edited.
+    pub fn from_view(&self, mut view: Settings, dark_mode: bool) -> Settings {
+        if self.dark_look_in_use(dark_mode) {
+            view.dark = std::mem::replace(&mut view.effect, self.effect.clone());
+        }
+        view
+    }
+
+    /// Turn the dark look on or off. Turned on, it starts as a copy of the
+    /// look in use, so nothing changes until it is edited.
+    pub fn set_dark_look(&mut self, on: bool) {
+        if on && !self.general.dark_look {
+            self.dark = self.effect.clone();
+        }
+        self.general.dark_look = on;
     }
 
     pub fn is_ignored(&self, app_id: &str) -> bool {
@@ -325,6 +383,7 @@ version = 1
 start_enabled = true        # blur as soon as Focal starts
 launch_at_login = false
 menu_bar_click = "toggle"   # left click on the menu-bar icon: "toggle" or "menu"
+dark_look = false           # true: dark mode uses its own look, [dark] (same keys as [effect])
 
 [effect]
 blur = 55                   # 0–100
@@ -518,6 +577,8 @@ fn mode_name(m: DisplayMode) -> &'static str {
 pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     use toml_edit::Value;
     let mut out = text.to_string();
+    // The dark look is written once it is in use; after that it stays.
+    let dark_table = s.general.dark_look || text.lines().any(|l| l.trim() == "[dark]");
     let mut set = |table: &str, key: &str, v: Value| -> Result<(), String> {
         out = set_value(&out, table, key, v)?;
         Ok(())
@@ -525,16 +586,19 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("general", "start_enabled", s.general.start_enabled.into())?;
     set("general", "launch_at_login", s.general.launch_at_login.into())?;
     set("general", "menu_bar_click", click_name(s.general.menu_bar_click).into())?;
-    let e = &s.effect;
-    set("effect", "blur", e.blur.into())?;
-    set("effect", "blur_free", e.blur_free.into())?;
-    set("effect", "tint", e.tint.as_str().into())?;
-    set("effect", "tint_opacity", e.tint_opacity.into())?;
-    set("effect", "monochrome", e.monochrome.into())?;
-    set("effect", "opacity", e.opacity.into())?;
-    set("effect", "fade_ms", e.fade_ms.into())?;
-    set("effect", "texture", texture_name(e.texture).into())?;
-    set("effect", "texture_strength", e.texture_strength.into())?;
+    set("general", "dark_look", s.general.dark_look.into())?;
+    let looks: &[(&str, &Effect)] = if dark_table { &[("effect", &s.effect), ("dark", &s.dark)] } else { &[("effect", &s.effect)] };
+    for (table, e) in looks {
+        set(table, "blur", e.blur.into())?;
+        set(table, "blur_free", e.blur_free.into())?;
+        set(table, "tint", e.tint.as_str().into())?;
+        set(table, "tint_opacity", e.tint_opacity.into())?;
+        set(table, "monochrome", e.monochrome.into())?;
+        set(table, "opacity", e.opacity.into())?;
+        set(table, "fade_ms", e.fade_ms.into())?;
+        set(table, "texture", texture_name(e.texture).into())?;
+        set(table, "texture_strength", e.texture_strength.into())?;
+    }
     let g = &s.gradient;
     set("gradient", "edge", edge_name(g.edge).into())?;
     set("gradient", "reach", g.reach.into())?;
@@ -622,6 +686,40 @@ mod tests {
     fn syntax_error_rejects_file() {
         assert!(parse("[effect\nblur = 1").is_err());
         assert!(parse("[effect]\nblur = \"high\"").is_err(), "wrong type is a file error");
+    }
+
+    #[test]
+    fn edits_in_dark_mode_change_only_the_dark_look() {
+        let mut s = Settings::default();
+        s.effect.blur = 30;
+        // Turning the dark look on starts it as a copy.
+        s.set_dark_look(true);
+        assert_eq!(s.dark, s.effect);
+        let mut view = s.editing_view(true);
+        view.effect.blur = 80;
+        view.gradient.reach = 10;
+        let after = s.from_view(view, true);
+        assert_eq!((after.effect.blur, after.dark.blur), (30, 80));
+        assert_eq!(after.gradient.reach, 10, "other settings are shared");
+        // In light mode, edits change the light look.
+        let mut view = after.editing_view(false);
+        view.effect.blur = 45;
+        let after = after.from_view(view, false);
+        assert_eq!((after.effect.blur, after.dark.blur), (45, 80));
+    }
+
+    #[test]
+    fn the_dark_look_is_written_once_in_use() {
+        let mut s = Settings::default();
+        let plain = set_all(DEFAULT_FILE, &s).unwrap();
+        assert!(!plain.lines().any(|l| l.trim() == "[dark]"), "no [dark] table until it is in use");
+        s.set_dark_look(true);
+        s.dark.tint = "blue".into();
+        let text = set_all(DEFAULT_FILE, &s).unwrap();
+        let (back, _, warnings) = parse(&text).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(back.general.dark_look);
+        assert_eq!(back.dark.tint, "blue");
     }
 
     #[test]

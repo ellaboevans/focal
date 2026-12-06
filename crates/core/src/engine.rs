@@ -99,7 +99,13 @@ impl Engine {
     }
 
     pub fn plan(&self) -> Plan {
-        let mut p = plan(&self.settings, &self.resolved, &self.snapshot, self.active());
+        let mut p = if self.settings.dark_look_in_use(self.environment.dark) {
+            let view = self.settings.editing_view(true);
+            let resolved = Resolved { tint: self.resolved.dark_tint, ..self.resolved.clone() };
+            plan(&view, &resolved, &self.snapshot, self.active())
+        } else {
+            plan(&self.settings, &self.resolved, &self.snapshot, self.active())
+        };
         p.effect = self.environment.adapt(p.effect);
         p
     }
@@ -212,13 +218,36 @@ mod tests {
     fn reduce_transparency_draws_a_tint_and_says_so() {
         let mut e = engine();
         assert!(!e.plan().effect.blur_free);
-        e.set_environment(Environment { reduce_transparency: true, increase_contrast: false });
+        e.set_environment(Environment { reduce_transparency: true, ..Default::default() });
         assert!(e.plan().effect.blur_free);
         assert!(e.status().blur_unavailable);
         assert!(!e.settings().effect.blur_free, "the file is left alone");
         e.set_environment(Environment::default());
         assert!(!e.plan().effect.blur_free);
         assert!(!e.status().blur_unavailable);
+    }
+
+    #[test]
+    fn dark_mode_draws_the_dark_look_when_there_is_one() {
+        let mut e = engine();
+        let mut s = e.settings().clone();
+        s.effect.blur = 20;
+        s.set_dark_look(true);
+        s.dark.blur = 90;
+        s.dark.tint = "red".into();
+        let (r, _) = s.validate();
+        e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+        let light = e.plan().effect;
+        e.set_environment(Environment { dark: true, ..Default::default() });
+        let dark = e.plan().effect;
+        assert!(dark.blur_radius > light.blur_radius);
+        assert_ne!(dark.tint, light.tint, "the dark look's own tint");
+        // Without a dark look, dark mode looks the same as light.
+        let mut s = e.settings().clone();
+        s.set_dark_look(false);
+        let (r, _) = s.validate();
+        e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+        assert_eq!(e.plan().effect, light);
     }
 
     #[test]

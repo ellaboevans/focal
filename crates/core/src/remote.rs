@@ -48,6 +48,8 @@ pub enum Edit {
     /// App-wide focus: Monocle's "reveal all".
     AppWide(Switch),
     CornerPeek(ScreenCorner),
+    /// Dark mode gets a look of its own.
+    DarkLook(Switch),
 }
 
 /// What the adapter remembers to turn a switch back on: the last gradient
@@ -94,6 +96,7 @@ impl Edit {
             Edit::Gradient(edge) => s.gradient.edge = *edge,
             Edit::AppWide(sw) => s.rules.app_wide = sw.resolve(s.rules.app_wide),
             Edit::CornerPeek(c) => s.gestures.corner_peek = *c,
+            Edit::DarkLook(sw) => s.set_dark_look(sw.resolve(s.general.dark_look)),
         }
     }
 }
@@ -154,6 +157,7 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["peek", s] => Request::Peek(seconds(s)?),
         ["reveal-all" | "app-wide", s] => Request::Edit(Edit::AppWide(switch(s)?)),
         ["corner", c] | ["corner-peek", c] => Request::Edit(Edit::CornerPeek(corner(c)?)),
+        ["dark-look", s] => Request::Edit(Edit::DarkLook(switch(s)?)),
         ["display", ..] | ["check-updates"] => {
             return Err(format!("\"{}\" is a Monocle command Focal does not have", lower.join("/")));
         }
@@ -265,6 +269,8 @@ The same commands work as URLs: open focal://blur/40
   peek <seconds>             see behind the blur for a moment
   corner <corner|off>        Corner Peek: top-left, top-right, bottom-left
                              or bottom-right
+  dark-look on|off|toggle    a separate look for dark mode; the look
+                             commands change the look in use
   settings                   open More settings
   quit                       quit Focal
   help | --version
@@ -310,6 +316,7 @@ mod tests {
         assert_eq!(edit("reveal-all/toggle"), Edit::AppWide(Switch::Toggle));
         assert_eq!(edit("app-wide/on"), Edit::AppWide(Switch::On));
         assert_eq!(edit("corner/bottom-left"), Edit::CornerPeek(ScreenCorner::BottomLeft));
+        assert_eq!(edit("dark-look/toggle"), Edit::DarkLook(Switch::Toggle));
         assert_eq!(parse("peek/2.5"), Ok(Request::Peek(2.5)));
         assert_eq!(parse("ignore/com.Apple.Safari"), Ok(Request::Command(Command::IgnoreApp("com.Apple.Safari".into()))));
     }

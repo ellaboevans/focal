@@ -129,6 +129,8 @@ pub struct Plan {
 /// (ADR-032). The adapter reads them and keeps them current.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Environment {
+    /// The system is in dark mode: the dark look applies, if there is one.
+    pub dark: bool,
     /// macOS Reduce Transparency (Windows: transparency effects off). The
     /// system then draws blur materials as flat grey, so there is no blur.
     pub reduce_transparency: bool,

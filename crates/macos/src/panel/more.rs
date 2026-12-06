@@ -24,6 +24,7 @@ use super::{Content, Palette, Slider, Target, Tile, accent, ax, ease, label, rec
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     BlurFree,
+    DarkLook,
     TintOpacity,
     Mono,
     Opacity,
@@ -65,6 +66,11 @@ const TEXTURES: [Texture; 4] = [Texture::None, Texture::Grain, Texture::Frost, T
 const CORNERS: [ScreenCorner; 5] =
     [ScreenCorner::Off, ScreenCorner::TopLeft, ScreenCorner::TopRight, ScreenCorner::BottomLeft, ScreenCorner::BottomRight];
 
+/// The dark-look switch's caption: which look the panel is editing.
+const DARK_LOOK_SHARED: &str = "Light and dark mode share this look";
+const DARK_LOOK_DARK: &str = "Editing the dark mode look";
+const DARK_LOOK_LIGHT: &str = "Editing the light mode look";
+
 /// Corner Peek's caption, and its warning when macOS has a Hot Corner there.
 const CORNER_HINT: &str = "Push the pointer into the corner to peek";
 const CORNER_TAKEN: &str = "A macOS Hot Corner is set here too";
@@ -91,12 +97,13 @@ fn seconds(v: i64) -> String {
 }
 
 /// Every row, by tag: a control's tag is its index here.
-const ROWS: [Row; 21] = [
+const ROWS: [Row; 22] = [
     Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
     Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Opacity, title: "Opacity", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Fade, title: "Fade", detail: None, kind: Kind::Slider(0, 1000, seconds) },
+    Row { field: Field::DarkLook, title: "A look for dark mode", detail: Some(DARK_LOOK_SHARED), kind: Kind::Switch },
     Row { field: Field::Edge, title: "Deepest at", detail: None, kind: Kind::Segments(&["Off", "Top", "Bottom", "Left", "Right"]) },
     Row { field: Field::Reach, title: "Reach", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Softness, title: "Softness", detail: None, kind: Kind::Slider(0, 100, percent) },
@@ -142,12 +149,12 @@ const ROWS: [Row; 21] = [
 
 /// Sections of `ROWS`, by index range; `None` titles continue a card.
 const SECTIONS: [(&str, std::ops::Range<usize>); 6] = [
-    ("LOOK", 0..5),
-    ("GRADIENT", 5..8),
-    ("TEXTURE", 8..10),
-    ("DISPLAYS", 10..12),
-    ("GESTURES", 12..18),
-    ("GENERAL", 18..21),
+    ("LOOK", 0..6),
+    ("GRADIENT", 6..9),
+    ("TEXTURE", 9..11),
+    ("DISPLAYS", 11..13),
+    ("GESTURES", 13..19),
+    ("GENERAL", 19..22),
 ];
 
 pub fn field(tag: isize) -> Option<Field> {
@@ -159,6 +166,7 @@ pub fn value(s: &Settings, f: Field) -> i64 {
     let b = |v: bool| i64::from(v);
     match f {
         Field::BlurFree => b(s.effect.blur_free),
+        Field::DarkLook => b(s.general.dark_look),
         Field::TintOpacity => s.effect.tint_opacity,
         Field::Mono => s.effect.monochrome,
         Field::Opacity => s.effect.opacity,
@@ -188,6 +196,7 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
     let pick = |n: usize| usize::try_from(v).unwrap_or(0).min(n - 1);
     match f {
         Field::BlurFree => s.effect.blur_free = on,
+        Field::DarkLook => s.set_dark_look(on),
         Field::TintOpacity => s.effect.tint_opacity = v,
         Field::Mono => s.effect.monochrome = v,
         Field::Opacity => s.effect.opacity = v,
@@ -503,6 +512,9 @@ pub struct More {
     corner_detail: Option<Retained<NSTextField>>,
     /// The corner and whether it clashed, when the caption was last set.
     corner_shown: Option<(ScreenCorner, bool)>,
+    /// The dark-look switch's caption, and the text it shows.
+    dark_look_detail: Option<Retained<NSTextField>>,
+    dark_look_shown: Option<&'static str>,
 }
 
 /// The Blur-free caption while macOS draws no blur (ADR-032).
@@ -567,6 +579,7 @@ impl More {
         let mut subs = vec![header_sub.clone()];
         let mut blur_free_detail = None;
         let mut corner_detail = None;
+        let mut dark_look_detail = None;
         let mut icons = vec![];
         let mut chips = vec![back.clone()];
         let mut controls = Vec::new();
@@ -681,6 +694,9 @@ impl More {
                             subs.push(dl.clone());
                             if row.field == Field::BlurFree {
                                 blur_free_detail = Some(dl.clone());
+                            }
+                            if row.field == Field::DarkLook {
+                                dark_look_detail = Some(dl.clone());
                             }
                             items.push((as_view(&dl), rect(0.0, 20.0, ROW_W - 52.0, 17.0)));
                         }
@@ -831,6 +847,8 @@ impl More {
             blur_unavailable: None,
             corner_detail,
             corner_shown: None,
+            dark_look_detail,
+            dark_look_shown: None,
             icons,
             chips,
             swatches,
@@ -1054,6 +1072,22 @@ impl More {
                 }
                 Control::Segments(seg) => seg.choose(v.max(0) as usize, p),
             }
+        }
+        // Which look the Look card edits.
+        let text = match (s.general.dark_look, look.0) {
+            (false, _) => DARK_LOOK_SHARED,
+            (true, true) => DARK_LOOK_DARK,
+            (true, false) => DARK_LOOK_LIGHT,
+        };
+        if self.dark_look_shown != Some(text) {
+            if let Some(l) = &self.dark_look_detail {
+                l.setStringValue(&NSString::from_str(text));
+            }
+            let row = ROWS.iter().position(|r| r.field == Field::DarkLook);
+            if let Some(Control::Switch(sw)) = row.and_then(|i| self.controls.get(i)) {
+                sw.setAccessibilityHelp(Some(&NSString::from_str(text)));
+            }
+            self.dark_look_shown = Some(text);
         }
         // Corner Peek: warn if macOS already uses that corner.
         let corner = s.gestures.corner_peek;
