@@ -30,7 +30,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>focal</string>
-<key>CFBundleIdentifier</key><string>uk.co.degreat.Focal</string>
+<key>CFBundleIdentifier</key><string>io.github.ellaboevans.focal</string>
 <key>CFBundleName</key><string>Focal</string>
 <key>CFBundleDisplayName</key><string>Focal</string>
 $icon_key
@@ -41,7 +41,7 @@ $icon_key
 <key>LSBackgroundOnly</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleURLTypes</key><array><dict>
-<key>CFBundleURLName</key><string>uk.co.degreat.Focal</string>
+<key>CFBundleURLName</key><string>io.github.ellaboevans.focal</string>
 <key>CFBundleURLSchemes</key><array><string>focal</string></array>
 </dict></array>
 </dict></plist>
