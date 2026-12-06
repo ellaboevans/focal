@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
-use focal_core::settings::{ClickAction, DisplayMode, Edge, ScreenCorner, Settings, Texture};
+use focal_core::settings::{ClickAction, DisplayMode, Edge, Reveal, ScreenCorner, Settings, Texture};
 
 use super::{Content, Palette, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
 
@@ -42,6 +42,7 @@ pub enum Field {
     CornerPeek,
     RevealDesktop,
     FileDrag,
+    Reveal,
     StartEnabled,
     LaunchAtLogin,
     ClickMenu,
@@ -97,7 +98,7 @@ fn seconds(v: i64) -> String {
 }
 
 /// Every row, by tag: a control's tag is its index here.
-const ROWS: [Row; 22] = [
+const ROWS: [Row; 23] = [
     Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
     Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
@@ -142,6 +143,12 @@ const ROWS: [Row; 22] = [
         detail: Some("So you can see where to drop it"),
         kind: Kind::Switch,
     },
+    Row {
+        field: Field::Reveal,
+        title: "Turning on and off",
+        detail: None,
+        kind: Kind::Segments(&["Fade", "From the pointer"]),
+    },
     Row { field: Field::StartEnabled, title: "Blur when Focal starts", detail: None, kind: Kind::Switch },
     Row { field: Field::LaunchAtLogin, title: "Launch at login", detail: None, kind: Kind::Switch },
     Row { field: Field::ClickMenu, title: "Clicking the menu-bar icon", detail: None, kind: Kind::Segments(&["Opens this panel", "Opens the menu"]) },
@@ -154,7 +161,7 @@ const SECTIONS: [(&str, std::ops::Range<usize>); 6] = [
     ("TEXTURE", 9..11),
     ("DISPLAYS", 11..13),
     ("GESTURES", 13..19),
-    ("GENERAL", 19..22),
+    ("GENERAL", 19..23),
 ];
 
 pub fn field(tag: isize) -> Option<Field> {
@@ -184,6 +191,7 @@ pub fn value(s: &Settings, f: Field) -> i64 {
         Field::CornerPeek => CORNERS.iter().position(|c| *c == s.gestures.corner_peek).unwrap_or(0) as i64,
         Field::RevealDesktop => b(s.gestures.reveal_desktop),
         Field::FileDrag => b(s.gestures.hide_on_file_drag),
+        Field::Reveal => b(s.general.reveal == Reveal::Cursor),
         Field::StartEnabled => b(s.general.start_enabled),
         Field::LaunchAtLogin => b(s.general.launch_at_login),
         Field::ClickMenu => b(s.general.menu_bar_click == ClickAction::Menu),
@@ -214,6 +222,7 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
         Field::CornerPeek => s.gestures.corner_peek = CORNERS[pick(CORNERS.len())],
         Field::RevealDesktop => s.gestures.reveal_desktop = on,
         Field::FileDrag => s.gestures.hide_on_file_drag = on,
+        Field::Reveal => s.general.reveal = if on { Reveal::Cursor } else { Reveal::Fade },
         Field::StartEnabled => s.general.start_enabled = on,
         Field::LaunchAtLogin => s.general.launch_at_login = on,
         Field::ClickMenu => s.general.menu_bar_click = if on { ClickAction::Menu } else { ClickAction::Toggle },

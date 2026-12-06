@@ -224,5 +224,6 @@ pub fn status_json(status: &Status, description: &str, settings: &focal_core::Se
         "app_wide": settings.rules.app_wide,
         "corner_peek": focal_core::settings::corner_name(settings.gestures.corner_peek),
         "dark_look": settings.general.dark_look,
+        "reveal": focal_core::settings::reveal_name(settings.general.reveal),
     })
 }

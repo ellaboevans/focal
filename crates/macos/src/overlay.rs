@@ -307,6 +307,12 @@ impl EffectView {
 
 pub struct Overlay {
     window: Retained<NSWindow>,
+    /// The content view: its layer's mask draws the reveal from the
+    /// pointer, apart from the holes and the gradient.
+    reveal_view: Retained<NSView>,
+    /// The display's frame in AppKit coordinates, to place the reveal.
+    frame: NSRect,
+    reveal_mask: std::cell::RefCell<Option<Retained<CAGradientLayer>>>,
     /// Holds the effect; its layer's mask cuts the app-wide holes, so the
     /// effect's own mask stays free for the gradient.
     container: Retained<NSView>,
@@ -351,6 +357,23 @@ fn as_object<T: objc2_core_foundation::Type>(cf: &objc2_core_foundation::CFRetai
     // CF types are toll-free bridged objects.
     unsafe { &*(objc2_core_foundation::CFRetained::as_ptr(cf).as_ptr() as *const AnyObject) }
 }
+
+/// A circle of the overlay shown while it turns on or off from the
+/// pointer (F11), in AppKit screen coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RevealCircle {
+    pub origin: (f64, f64),
+    /// Where the edge is; it softens over `REVEAL_FEATHER` inside this.
+    pub radius: f64,
+    /// Every point of every display is within this of `origin`.
+    pub reach: f64,
+    /// The overlay shows inside the circle (it is turning on), or outside
+    /// it (turning off, the clear circle growing).
+    pub inside: bool,
+}
+
+/// How soft the reveal's edge is, in points.
+pub const REVEAL_FEATHER: f64 = 160.0;
 
 /// Corner radius of the holes: about a macOS 26 window's. A little larger
 /// than a window's own corner blurs its corner pixels; smaller would let
@@ -445,9 +468,13 @@ impl Overlay {
                 | NSWindowCollectionBehavior::FullScreenAuxiliary,
         );
         let bounds = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
+        let reveal_view = NSView::initWithFrame(mtm.alloc::<NSView>(), bounds);
+        reveal_view.setWantsLayer(true);
+        reveal_view.setAccessibilityElement(false);
         let container = NSView::initWithFrame(mtm.alloc::<NSView>(), bounds);
         container.setWantsLayer(true);
         container.setAccessibilityElement(false);
+        container.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         let effect = EffectView::new(mtm, bounds);
         effect.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         let tint = NSView::initWithFrame(mtm.alloc::<NSView>(), bounds);
@@ -458,10 +485,14 @@ impl Overlay {
         texture.setWantsLayer(true);
         effect.addSubview(&texture);
         container.addSubview(&effect);
-        window.setContentView(Some(&container));
+        reveal_view.addSubview(&container);
+        window.setContentView(Some(&reveal_view));
         effect.setAccessibilityElement(false);
         Self {
             window,
+            reveal_view,
+            frame,
+            reveal_mask: std::cell::RefCell::new(None),
             container,
             display: screen.cg_frame,
             last_mask: std::cell::RefCell::new(Vec::new()),
@@ -576,6 +607,45 @@ impl Overlay {
         self.effect.ensure();
     }
 
+    /// Show only part of the overlay, a circle about the pointer, while it
+    /// turns on or off (`None`: all of it).
+    pub fn set_reveal(&self, circle: Option<RevealCircle>) {
+        let Some(layer) = self.reveal_view.layer() else { return };
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        match circle {
+            None => {
+                if self.reveal_mask.borrow_mut().take().is_some() {
+                    unsafe { layer.setMask(None) };
+                }
+            }
+            Some(c) => {
+                let mask = self.reveal_mask.borrow_mut().get_or_insert_with(|| {
+                    let g = CAGradientLayer::new();
+                    g.setType(unsafe { objc2_quartz_core::kCAGradientLayerRadial });
+                    g.setStartPoint(CGPoint::new(0.5, 0.5));
+                    g.setEndPoint(CGPoint::new(1.0, 1.0));
+                    unsafe { layer.setMask(Some(&g)) };
+                    g
+                }).clone();
+                // A square big enough that the whole display is inside its
+                // circle, centred on the pointer.
+                let big = c.reach + REVEAL_FEATHER;
+                let (cx, cy) = (c.origin.0 - self.frame.origin.x, c.origin.1 - self.frame.origin.y);
+                mask.setFrame(CGRect::new(CGPoint::new(cx - big, cy - big), CGSize::new(2.0 * big, 2.0 * big)));
+                let inner = ((c.radius - REVEAL_FEATHER).max(0.0) / big).min(1.0);
+                let outer = (c.radius.max(0.0) / big).clamp(inner, 1.0);
+                let (a, b) = if c.inside { (1.0, 0.0) } else { (0.0, 1.0) };
+                let colors: Vec<_> = [a, a, b, b].iter().map(|&alpha| CGColor::new_generic_gray(0.0, alpha)).collect();
+                let objects: Vec<&AnyObject> = colors.iter().map(as_object).collect();
+                let locations: Vec<Retained<NSNumber>> = [0.0, inner, outer, 1.0].iter().map(|&d| NSNumber::new_f64(d)).collect();
+                unsafe { mask.setColors(Some(&NSArray::from_slice(&objects))) };
+                mask.setLocations(Some(&NSArray::from_retained_slice(&locations)));
+            }
+        }
+        CATransaction::commit();
+    }
+
     /// Cut holes for windows under the overlay that stay sharp (app-wide
     /// focus); no steps, no mask.
     pub fn set_mask(&self, steps: &[MaskStep]) {
@@ -668,7 +738,9 @@ impl DisplayOverlays {
     /// `stack` does not show our own latest moves. Returns whether a window
     /// moved.
     /// `mask`: the holes for the slot that follows the plan; a slot fading
-    /// out keeps the holes it had.
+    /// out keeps the holes it had. `reveal`: the pointer's position and
+    /// the reach to every display's corners, if showing and hiding grow
+    /// from the pointer instead of fading.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
@@ -676,6 +748,7 @@ impl DisplayOverlays {
         effect: &EffectParams,
         accent: Rgb,
         mask: &[MaskStep],
+        reveal: Option<((f64, f64), f64)>,
         stack: &[u64],
         ours: &[u64],
         reorder: bool,
@@ -683,6 +756,7 @@ impl DisplayOverlays {
         let mut moved = false;
         for (o, v) in self.slots.iter().zip(self.fader.view(now)) {
             if v.level <= 0.0 {
+                o.set_reveal(None);
                 o.hide();
                 continue;
             }
@@ -690,8 +764,23 @@ impl DisplayOverlays {
             if v.tracks {
                 o.set_mask(mask);
             }
-            // Alpha first: a window coming on screen must start faint.
-            o.set_alpha(v.level * effect.opacity);
+            // A show or hide on its own sweeps from the pointer; a
+            // crossfade between windows always fades.
+            let sweep = reveal.filter(|_| v.alone && v.level < 1.0);
+            // The shape before the alpha: a window coming on screen must
+            // start faint or empty.
+            match sweep {
+                Some((origin, reach)) => {
+                    let span = reach + REVEAL_FEATHER;
+                    let (radius, inside) = if v.rising { (v.level * span, true) } else { ((1.0 - v.level) * span, false) };
+                    o.set_reveal(Some(RevealCircle { origin, radius, reach, inside }));
+                    o.set_alpha(effect.opacity);
+                }
+                None => {
+                    o.set_reveal(None);
+                    o.set_alpha(v.level * effect.opacity);
+                }
+            }
             if !o.is_visible() || (reorder && v.tracks) {
                 moved |= o.place(v.below, stack, ours);
             }

@@ -29,6 +29,12 @@ pub struct SlotView {
     /// current slot does; a slot fading out stays where it is, since the
     /// window it was below may be gone.
     pub tracks: bool,
+    /// A show or hide on its own, not a crossfade between windows: the
+    /// other slot is hidden. Such a fade may be drawn as a reveal from
+    /// the pointer instead.
+    pub alone: bool,
+    /// The level is going up (showing).
+    pub rising: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,6 +136,8 @@ impl Fader {
             level: self.slots[i].ramp.at(now),
             below: self.slots[i].below,
             tracks: tracking && i == self.current,
+            alone: self.slots[1 - i].ramp.at(now) <= 0.0,
+            rising: self.slots[i].ramp.to > self.slots[i].ramp.from,
         })
     }
 
@@ -172,6 +180,20 @@ mod tests {
         f.set(Target::Hidden, 1.0, D);
         assert!(!f.view(1.0)[0].tracks, "a slot fading out stays put");
         assert_eq!(levels(&f, 1.25), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn says_whether_a_fade_is_a_show_or_hide_on_its_own() {
+        let mut f = Fader::new();
+        f.set(Target::Below(Some(1)), 0.0, D);
+        let v = f.view(0.125)[0];
+        assert!(v.alone && v.rising, "turning on");
+        f.set(Target::Below(Some(2)), 1.0, D);
+        let [old, new] = f.view(1.125);
+        assert!(!old.alone && !new.alone, "a crossfade");
+        f.set(Target::Hidden, 2.0, D);
+        let v = f.view(2.125)[1];
+        assert!(v.alone && !v.rising, "turning off");
     }
 
     #[test]

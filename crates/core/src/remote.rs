@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use crate::color::parse_tint;
 use crate::command::Command;
-use crate::settings::{Edge, ScreenCorner, Settings, Texture};
+use crate::settings::{Edge, Reveal, ScreenCorner, Settings, Texture};
 
 /// On, off, or the other one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +50,8 @@ pub enum Edit {
     CornerPeek(ScreenCorner),
     /// Dark mode gets a look of its own.
     DarkLook(Switch),
+    /// How the blur shows and hides: a fade, or a sweep from the pointer.
+    Reveal(Reveal),
 }
 
 /// What the adapter remembers to turn a switch back on: the last gradient
@@ -97,6 +99,7 @@ impl Edit {
             Edit::AppWide(sw) => s.rules.app_wide = sw.resolve(s.rules.app_wide),
             Edit::CornerPeek(c) => s.gestures.corner_peek = *c,
             Edit::DarkLook(sw) => s.set_dark_look(sw.resolve(s.general.dark_look)),
+            Edit::Reveal(r) => s.general.reveal = *r,
         }
     }
 }
@@ -158,6 +161,9 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["reveal-all" | "app-wide", s] => Request::Edit(Edit::AppWide(switch(s)?)),
         ["corner", c] | ["corner-peek", c] => Request::Edit(Edit::CornerPeek(corner(c)?)),
         ["dark-look", s] => Request::Edit(Edit::DarkLook(switch(s)?)),
+        ["reveal", "fade"] => Request::Edit(Edit::Reveal(Reveal::Fade)),
+        ["reveal", "cursor" | "pointer"] => Request::Edit(Edit::Reveal(Reveal::Cursor)),
+        ["reveal", r] => return Err(format!("\"{r}\" is not a reveal: use fade or cursor")),
         ["display", ..] | ["check-updates"] => {
             return Err(format!("\"{}\" is a Monocle command Focal does not have", lower.join("/")));
         }
@@ -271,6 +277,8 @@ The same commands work as URLs: open focal://blur/40
                              or bottom-right
   dark-look on|off|toggle    a separate look for dark mode; the look
                              commands change the look in use
+  reveal fade|cursor         turn on and off with a fade, or sweep from
+                             the pointer
   settings                   open More settings
   quit                       quit Focal
   help | --version
@@ -317,13 +325,15 @@ mod tests {
         assert_eq!(edit("app-wide/on"), Edit::AppWide(Switch::On));
         assert_eq!(edit("corner/bottom-left"), Edit::CornerPeek(ScreenCorner::BottomLeft));
         assert_eq!(edit("dark-look/toggle"), Edit::DarkLook(Switch::Toggle));
+        assert_eq!(edit("reveal/cursor"), Edit::Reveal(Reveal::Cursor));
+        assert_eq!(edit("reveal/fade"), Edit::Reveal(Reveal::Fade));
         assert_eq!(parse("peek/2.5"), Ok(Request::Peek(2.5)));
         assert_eq!(parse("ignore/com.Apple.Safari"), Ok(Request::Command(Command::IgnoreApp("com.Apple.Safari".into()))));
     }
 
     #[test]
     fn rejects_bad_input() {
-        for bad in ["", "blur/101", "blur/-1", "blur/lots", "tint/color/teal", "tint/color/12345", "peek/0", "peek/600", "texture/sand", "fly"] {
+        for bad in ["", "blur/101", "blur/-1", "blur/lots", "tint/color/teal", "tint/color/12345", "peek/0", "peek/600", "texture/sand", "fly", "reveal/wipe"] {
             assert!(parse(bad).is_err(), "{bad:?} should be rejected");
         }
         assert!(parse("display/global").unwrap_err().contains("Monocle command"));

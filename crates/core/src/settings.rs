@@ -39,6 +39,18 @@ pub struct General {
     pub menu_bar_click: ClickAction,
     /// Dark mode has a look of its own, `[dark]`.
     pub dark_look: bool,
+    /// How the blur comes and goes when it turns on or off (F11).
+    pub reveal: Reveal,
+}
+
+/// How the blur appears and disappears.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Reveal {
+    /// Fade in and out.
+    Fade,
+    /// Grow out from the pointer, and draw back into it.
+    Cursor,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,7 +229,7 @@ impl Effect {
 
 impl Default for General {
     fn default() -> Self {
-        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle, dark_look: false }
+        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle, dark_look: false, reveal: Reveal::Fade }
     }
 }
 
@@ -384,6 +396,7 @@ start_enabled = true        # blur as soon as Focal starts
 launch_at_login = false
 menu_bar_click = "toggle"   # left click on the menu-bar icon: "toggle" or "menu"
 dark_look = false           # true: dark mode uses its own look, [dark] (same keys as [effect])
+reveal = "fade"             # how the blur comes and goes: "fade", or "cursor" (grows from the pointer)
 
 [effect]
 blur = 55                   # 0–100
@@ -556,6 +569,13 @@ pub fn edge_name(e: Edge) -> &'static str {
     }
 }
 
+pub fn reveal_name(r: Reveal) -> &'static str {
+    match r {
+        Reveal::Fade => "fade",
+        Reveal::Cursor => "cursor",
+    }
+}
+
 pub fn corner_name(c: ScreenCorner) -> &'static str {
     match c {
         ScreenCorner::Off => "off",
@@ -587,6 +607,7 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("general", "launch_at_login", s.general.launch_at_login.into())?;
     set("general", "menu_bar_click", click_name(s.general.menu_bar_click).into())?;
     set("general", "dark_look", s.general.dark_look.into())?;
+    set("general", "reveal", reveal_name(s.general.reveal).into())?;
     let looks: &[(&str, &Effect)] = if dark_table { &[("effect", &s.effect), ("dark", &s.dark)] } else { &[("effect", &s.effect)] };
     for (table, e) in looks {
         set(table, "blur", e.blur.into())?;

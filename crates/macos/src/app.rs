@@ -31,7 +31,7 @@ use focal_core::corner::{self, CornerPeek};
 use focal_core::desktop::DesktopFocus;
 use focal_core::plan::Environment;
 use focal_core::remote::{Last, Request};
-use focal_core::settings::{self, Edge, ScreenCorner, SettingsFile, Texture};
+use focal_core::settings::{self, Edge, Reveal, ScreenCorner, SettingsFile, Texture};
 use focal_core::shake::{Gestures, Sample};
 use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
 
@@ -57,6 +57,14 @@ const FRAME: f64 = 1.0 / 120.0;
 /// for a moment (it is launching, or still ordering its window in). Wait
 /// this long before treating "no window" as real, or every launch flickers.
 const NO_WINDOW_GRACE: f64 = 0.3;
+/// The cursor reveal takes at least this long (s), so the sweep shows.
+const REVEAL_TIME: f64 = 0.55;
+
+/// Whether the blur shows and hides by sweeping from the pointer: chosen,
+/// and the user has not asked for less motion (then it fades, ADR-023).
+fn sweeps(settings: &focal_core::Settings) -> bool {
+    settings.general.reveal == Reveal::Cursor && !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
 /// Pointer sampling for shake gestures (S8): fast while the pointer moves,
 /// slow while it is still. NSEvent's pointer position needs no permission.
 const SAMPLE_FAST: f64 = 1.0 / 120.0;
@@ -116,6 +124,9 @@ struct Controller {
     peek_timer: Option<Retained<NSTimer>>,
     /// The desktop was clicked and may still have focus (F24).
     desktop_focus: Option<DesktopFocus>,
+    /// Where the blur last started to show or hide from, and how far it
+    /// has to go to reach every display's corners (the cursor reveal).
+    reveal_from: Option<((f64, f64), f64)>,
     /// Corner Peek's state (ADR-022).
     corner: CornerPeek,
     /// Each display's app-wide holes, from the last plan.
@@ -373,10 +384,22 @@ impl Controller {
         } else {
             self.no_window_since = None;
         }
+        let cursor = sweeps(self.engine.settings());
+        let mut sweep_started = false;
         for op in &plan.overlays {
             let Some(d) = self.overlays.iter_mut().find(|d| d.display == op.display) else { continue };
             let d = d.current_mut();
             let target = if op.visible { Target::Below(op.below) } else { Target::Hidden };
+            // Showing or hiding (not moving between windows): with the
+            // cursor reveal, it sweeps from the pointer, and takes a moment
+            // longer than a fade so the sweep can be seen.
+            let shows_or_hides = (d.fader.target() == Target::Hidden) != (target == Target::Hidden);
+            let duration = if cursor && shows_or_hides {
+                sweep_started = true;
+                duration.max(REVEAL_TIME)
+            } else {
+                duration
+            };
             if d.fader.target() != target {
                 let window = op.below.and_then(|id| self.engine.snapshot().windows.iter().find(|w| w.id == id).cloned());
                 log::debug!(
@@ -386,6 +409,19 @@ impl Controller {
                 );
             }
             d.fader.set(target, now, duration);
+        }
+        if sweep_started {
+            let p = NSEvent::mouseLocation();
+            let reach = self
+                .screens
+                .iter()
+                .flat_map(|s| {
+                    let f = s.frame;
+                    [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+                        .map(|(u, v)| (f.origin.x + u * f.size.width - p.x).hypot(f.origin.y + v * f.size.height - p.y))
+                })
+                .fold(0.0, f64::max);
+            self.reveal_from = Some(((p.x, p.y), reach));
         }
         let accent = accent();
         let active = self.engine.active();
@@ -410,7 +446,8 @@ impl Controller {
         let mut moved = false;
         for d in &self.overlays {
             let mask = self.masks.iter().find(|(id, _)| *id == d.display).map_or(&[][..], |(_, m)| m.as_slice());
-            moved |= d.current().draw(now, &effect, accent, mask, &self.stack, &ours, reorder);
+            let reveal = self.reveal_from.filter(|_| sweeps(self.engine.settings()));
+            moved |= d.current().draw(now, &effect, accent, mask, reveal, &self.stack, &ours, reorder);
         }
         let animating = self.overlays.iter().any(|d| d.current().fader.animating(now));
         match (&self.frame_timer, animating) {
@@ -1008,6 +1045,7 @@ pub fn run() {
         desktop_focus: None,
         masks: Vec::new(),
         corner: CornerPeek::default(),
+        reveal_from: None,
         drag_watch: None,
     };
     controller.update_sampler();
