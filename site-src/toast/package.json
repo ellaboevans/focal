@@ -1,0 +1,17 @@
+{
+  "name": "focal-site-toast",
+  "private": true,
+  "description": "Builds site/js/toast.js and toast.css: Sileo toasts (React) for the static landing page.",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild toast.js --bundle --format=esm --minify --target=es2020 --define:process.env.NODE_ENV='\"production\"' --legal-comments=none --banner:js='/*! Sileo (MIT, github.com/hiaaryan/sileo), React (MIT), Motion (MIT). Built from site-src/toast. */' --outfile=../../site/js/toast.js"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "sileo": "0.1.6"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

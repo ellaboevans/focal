@@ -19,3 +19,10 @@ It is hosted on Vercel at https://tryfocal.elabo.me. The Vercel project's
 Root Directory is `site`, with the "Other" preset and no build command, so
 `main` goes to production and every other branch gets a preview link.
 `vercel.json` keeps fonts and images cached and the page itself fresh.
+
+The download buttons show a [Sileo](https://github.com/hiaaryan/sileo) toast
+(MIT) explaining that a signed download isn't ready yet. Sileo needs React,
+so `site-src/toast/` bundles both into `js/toast.js` and `js/toast.css`,
+which the page loads only when a download button is about to be used. To
+rebuild after changing `site-src/toast/toast.js`, run `npm ci && npm run build`
+in that folder and commit the files in `site/js/`.
