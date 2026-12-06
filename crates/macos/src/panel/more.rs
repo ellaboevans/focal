@@ -718,7 +718,9 @@ impl More {
 
     /// Stack the cards top to bottom, the ignored apps last.
     fn layout(&self) {
-        let mut y = 4.0;
+        // Room above the first heading for its Reset chip, which stands a
+        // little taller than the heading.
+        let mut y = 10.0;
         for c in self.cards.iter().take(6).chain(std::iter::once(&self.ignored_card)).chain(self.cards.iter().skip(6)) {
             c.title.setFrame(rect(PAD + 14.0, y, CARD_W - 28.0, 15.0));
             if let Some((t, _)) = self.cards.iter().position(|k| std::ptr::eq(k, c)).and_then(|i| self.resets.get(i)) {
