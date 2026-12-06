@@ -34,8 +34,9 @@ contact GitHub themselves. Change `SHOW_FROM` in `index.html` to show the
 count sooner or later. Setting `GITHUB_TOKEN` in the Vercel project lifts
 GitHub's rate limit, though the cache keeps well under it.
 
-The Community section lists everyone with a merged pull request. Each card
-shows their avatar and their latest pull request's title. `api/contributors.js`
+The Community section lists everyone with a merged pull request. Cards are in
+the order people first contributed: the first says "First contributor", the
+rest "Contributor". `api/contributors.js`
 builds the list from merged pull requests and GitHub's contributor list, cached
 for an hour like the stars. It uses pull requests because a commit whose email
 isn't linked to a GitHub account doesn't count in GitHub's own list. The

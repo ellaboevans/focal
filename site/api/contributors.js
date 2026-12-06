@@ -1,6 +1,7 @@
 // GET /api/contributors: the people who have helped build Focal, as
-// { "contributors": [{ "login", "id", "url", "prs", "title" }] }, those with
-// the most merged pull requests first; "title" is their latest one.
+// { "contributors": [{ "login", "id", "url", "prs", "since" }] }, in the order
+// they first contributed ("since" is their first merged pull request; people
+// found only through commits have none and come last).
 // People are found from merged pull requests as well as GitHub's contributor
 // list. A commit counts in that list only when its email is linked to a GitHub
 // account, so it can miss someone whose pull request was merged. The maintainer
@@ -8,12 +9,6 @@
 // GitHub is asked about once an hour per region (GITHUB_TOKEN lifts the limit).
 const REPO = "ellaboevans/focal";
 const MAINTAINER = "ellaboevans";
-
-// "feat(site): ask visitors to star" -> "Ask visitors to star"
-const tidy = (title) => {
-  const t = String(title || "").replace(/^\w+(\([^)]*\))?!?:\s*/, "").trim();
-  return t.charAt(0).toUpperCase() + t.slice(1);
-};
 
 module.exports = async (req, res) => {
   const headers = { Accept: "application/vnd.github+json", "User-Agent": "focal-site" };
@@ -33,7 +28,7 @@ module.exports = async (req, res) => {
     const person = (user) => {
       if (!user || user.type !== "User" || user.login.toLowerCase() === MAINTAINER) return null;
       if (!people.has(user.login)) {
-        people.set(user.login, { login: user.login, id: user.id, url: user.html_url, prs: 0, title: "", merged: "" });
+        people.set(user.login, { login: user.login, id: user.id, url: user.html_url, prs: 0, since: null });
       }
       return people.get(user.login);
     };
@@ -41,12 +36,11 @@ module.exports = async (req, res) => {
       const p = pr.merged_at && person(pr.user);
       if (!p) continue;
       p.prs += 1;
-      if (pr.merged_at > p.merged) { p.merged = pr.merged_at; p.title = tidy(pr.title); }
+      if (!p.since || pr.merged_at < p.since) p.since = pr.merged_at;
     }
     for (const c of committers) person(c);
-    const contributors = [...people.values()]
-      .sort((a, b) => b.prs - a.prs || b.merged.localeCompare(a.merged))
-      .map(({ merged, ...p }) => p);
+    const contributors = [...people.values()].sort((a, b) =>
+      a.since && b.since ? a.since.localeCompare(b.since) : a.since ? -1 : b.since ? 1 : b.prs - a.prs);
     res.setHeader("Cache-Control", "public, s-maxage=3600, stale-while-revalidate=86400");
     res.status(200).json({ contributors });
   } catch (err) {
