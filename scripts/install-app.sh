@@ -94,18 +94,25 @@ if [ ! -d "$install_dir" ]; then
   fi
 fi
 
-# Quit the installed copy before replacing it. A Settings window left open
-# keeps running the old build, and opening Settings brings that one forward,
-# so new pages would not show up. Settings save as they change: nothing is lost.
+# Quit the installed copy before replacing it. Settings save as they
+# change: nothing is lost.
 focal_exe="$destination/Contents/MacOS/focal"
-settings_exe="$destination/Contents/Helpers/Focal Settings.app/Contents/MacOS/focal-settings"
+# Builds before 0.1 shipped a separate Settings app inside Focal.app.
+old_settings="$destination/Contents/Helpers/Focal Settings.app"
 was_running=false
 if pgrep -fx "$focal_exe" >/dev/null 2>&1; then
   was_running=true
 fi
-pkill -fx "$settings_exe" 2>/dev/null || true
+pkill -fx "$old_settings/Contents/MacOS/focal-settings" 2>/dev/null || true
 pkill -fx "$focal_exe" 2>/dev/null || true
 
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+# ditto merges into the old copy, so remove the retired Settings app first.
+if [ -d "$old_settings" ]; then
+  [ -x "$lsregister" ] && "$lsregister" -u "$old_settings" 2>/dev/null || true
+  rm -rf "$old_settings" 2>/dev/null || sudo rm -rf "$old_settings"
+  rmdir "$destination/Contents/Helpers" 2>/dev/null || true
+fi
 if [ -w "$install_dir" ] && { [ ! -e "$destination" ] || [ -w "$destination" ]; }; then
   ditto "$source_app" "$destination"
 else
@@ -116,17 +123,11 @@ fi
 codesign --verify --deep --strict "$destination"
 # Tell Launch Services about the new copy, so Finder, the Dock and the app
 # launcher show its current icon instead of one cached from an older build.
-lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-for bundle in "$destination" "$destination/Contents/Helpers/Focal Settings.app"; do
-  # One bundle per call: given two, it registers only the first.
-  [ -x "$lsregister" ] && "$lsregister" -f "$bundle" 2>/dev/null || true
-  touch "$bundle"
-done
+[ -x "$lsregister" ] && "$lsregister" -f "$destination" 2>/dev/null || true
+touch "$destination"
 # Forget the build copy: two apps with one bundle ID can leave the app
 # launcher showing a stale icon.
-for bundle in "$source_app" "$source_app/Contents/Helpers/Focal Settings.app"; do
-  [ -x "$lsregister" ] && "$lsregister" -u "$bundle" 2>/dev/null || true
-done
+[ -x "$lsregister" ] && "$lsregister" -u "$source_app" 2>/dev/null || true
 printf 'Installed %s\n' "$destination"
 if $was_running; then
   open "$destination"

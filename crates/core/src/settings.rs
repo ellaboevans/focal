@@ -357,7 +357,7 @@ pub fn default_path() -> PathBuf {
 }
 
 /// How often the watcher checks the file. Short enough for live preview
-/// from the Settings window; a stat of one file costs nothing noticeable.
+/// from the panel; a stat of one file costs nothing noticeable.
 const WATCH_INTERVAL: Duration = Duration::from_millis(200);
 
 /// The settings file on disk.

@@ -31,7 +31,7 @@ You need macOS 14 or later and Rust 1.89 or later (`rustup`), plus the Xcode Com
     ./scripts/install-app.sh      # build, sign and copy Focal.app to /Applications (restarts it if running)
     open /Applications/Focal.app
 
-Or, without installing: `./scripts/build-app.sh && open build/Focal.app`. For a build in the terminal, run `cargo build --release --workspace && ./target/release/focal` (`FOCAL_LOG=debug` for detail). Build the whole workspace, not just `cargo run`, so the Settings window (`focal-settings`) sits next to `focal`.
+Or, without installing: `./scripts/build-app.sh && open build/Focal.app`. For a build in the terminal, run `cargo run --release` (`FOCAL_LOG=debug` for detail).
 
 Focal never takes focus and needs no permissions. It has no Dock icon; use the **iris in the menu bar**. Click it for the quick panel: glass tiles to turn the blur on or off, ignore the app in front, set the blur, tint and texture, and switch shake, monochrome and the gradient. Changes apply as you make them; Escape or a click elsewhere closes it, and your app keeps focus throughout. Right-click (or Control-click) for the menu.
 
@@ -53,4 +53,4 @@ Focal for Windows 11 (22H2 or later) is planned but not built yet. Its design is
 - Research, architecture and the plan: [docs/](docs/README.md)
 - Decisions: [docs/adr/](docs/adr/README.md)
 - Phase 0 prototypes: [spikes/](spikes/README.md)
-- Code: `crates/core` (platform-neutral: settings, engine, planner), `crates/macos` (the macOS adapter), `crates/settings` (the Settings window, Slint), `src/` (the `focal` binary)
+- Code: `crates/core` (platform-neutral: settings, engine, planner), `crates/macos` (the macOS adapter, including the glass panel), `src/` (the `focal` binary)

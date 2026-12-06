@@ -1,6 +1,6 @@
 # ADR-019: Settings window in a cross-platform Rust UI toolkit (Slint), separate from the overlay layer
 
-- **Status**: Accepted (S9 on macOS; Windows Fluent look to be checked with S5–S7)
+- **Status**: Superseded by ADR-034 (2026-12-06): settings moved to a native glass panel, and the Slint crate was removed
 - **Date**: 2026-12-05
 
 ## Context

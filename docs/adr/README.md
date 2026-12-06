@@ -27,7 +27,7 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 | 016 | Command bus, URL scheme, CLI over local IPC | Automation | — | Accepted |
 | 017 | Settings in a versioned, hot-reloaded TOML file | Data | — | Accepted |
 | 018 | Menu-bar/tray UX and state icons | UI | — | Accepted |
-| 019 | Settings window in Slint (fallback egui) | UI technology | S9 (done on macOS) | Accepted |
+| 019 | Settings window in Slint (fallback egui) | UI technology | S9 (done on macOS) | Superseded by 034 |
 | 020 | Optional Dock/menu-bar/taskbar auto-hide, always restored | Environment | — | Accepted |
 | 021 | Environment changes: suspend → rebuild → resume | Reliability | — | Accepted |
 | 022 | Peek mechanisms sharing one state | Behaviour | S8 | Accepted |
@@ -41,7 +41,8 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 | 030 | Feature flags for experimental and fragile features | Process | — | Accepted |
 | 031 | Local-only logging and diagnostics | Operations | — | Accepted |
 | 032 | Respect accessibility and appearance settings | Accessibility | S9 | Proposed |
-| 033 | The overlay process never activates (Prohibited activation policy) | macOS | S2 (done), S9 (done: separate Settings process) | Accepted |
+| 033 | The overlay process never activates (Prohibited activation policy) | macOS | S2 (done), S9 (done: separate Settings process) | Accepted (Settings part superseded by 034) |
+| 034 | Settings live in a native glass panel in the overlay process | macOS UI | — | Accepted |
 
 ## Decision map (how the ADRs relate)
 - **Foundation**: 001 → 002 → 019.

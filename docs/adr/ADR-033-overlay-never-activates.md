@@ -1,6 +1,6 @@
 # ADR-033: The overlay process never activates (Prohibited activation policy)
 
-- **Status**: Accepted (S2, S9): Prohibited overlay process, status item in it, Settings as a separate helper app
+- **Status**: Accepted (S2, S9): Prohibited overlay process, status item in it. Settings as a separate helper app is superseded by ADR-034 (a non-activating panel in this process)
 - **Date**: 2026-12-05
 
 ## Context

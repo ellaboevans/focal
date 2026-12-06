@@ -12,8 +12,6 @@ rust-version = "1.89"
 [workspace.dependencies]
 focal-core = { path = "crates/core" }
 focal-macos = { path = "crates/macos" }
-slint = "1.19"
-slint-build = "1.19"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 log = "0.4"
@@ -33,7 +31,7 @@ log.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 focal-macos.workspace = true
 
-# Dependencies (Slint especially) without debug info: much smaller target/
+# Dependencies without debug info: a much smaller target/
 # folder and faster links, while our own crates keep line tables.
 [profile.dev]
 debug = "line-tables-only"

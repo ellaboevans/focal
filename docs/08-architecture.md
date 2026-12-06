@@ -129,6 +129,6 @@ OS delivers the URL (or the CLI connects to the socket or pipe) → parse → co
 - `platform-macos/`: AppKit shell, observers, overlay renderer, advanced-effects module (flagged)
 - `platform-windows/`: Win32 shell, hooks, DWM renderer, Tier B renderer (flagged)
 - `cli/`: thin client for the IPC protocol
-- `settings-ui/`: settings window (ADR-019)
+- settings UI: on macOS, the glass panel in `crates/macos/src/panel/` (ADR-034); Windows to be decided
 - `tools/`: pointer-trace recorder and replayer for gesture tuning; overlay test harness (doc 11)
 - `docs/`: these research files and ADRs

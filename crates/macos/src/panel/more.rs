@@ -18,7 +18,7 @@ use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
 use focal_core::settings::{ClickAction, DisplayMode, Edge, Settings, Texture};
 
-use super::{Content, Palette, Slider, Target, Tile, amber, ax, ease, label, rect, rgba, symbol, ticker, tile};
+use super::{Content, Palette, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
 
 /// A setting with a switch, slider or segmented control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -625,7 +625,7 @@ impl More {
                         s.setMaxValue(max as f64);
                         s.setContinuous(true);
                         s.setTag(i as isize);
-                        s.setTrackFillColor(Some(&amber()));
+                        s.setTrackFillColor(Some(&accent()));
                         s.setTintProminence(objc2_app_kit::NSTintProminence::Primary);
                         unsafe {
                             s.setTarget(Some(target));

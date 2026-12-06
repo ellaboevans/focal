@@ -463,8 +463,10 @@ fn is_dark(mtm: MainThreadMarker) -> bool {
     appearance.bestMatchFromAppearancesWithNames(&names).is_some_and(|n| &*n == unsafe { NSAppearanceNameDarkAqua })
 }
 
-fn amber() -> Retained<NSColor> {
-    ns(1.0, 0.773, 0.239, 1.0)
+/// A slider's fill: the system accent colour, like the native switches,
+/// and it follows a change of accent in System Settings.
+fn accent() -> Retained<NSColor> {
+    NSColor::controlAccentColor()
 }
 
 fn rect(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat) -> NSRect {
@@ -879,7 +881,7 @@ impl Panel {
                 slider.setMaxValue(100.0);
                 slider.setContinuous(true);
                 slider.setTag(i as isize);
-                slider.setTrackFillColor(Some(&amber()));
+                slider.setTrackFillColor(Some(&accent()));
                 slider.setTintProminence(objc2_app_kit::NSTintProminence::Primary);
                 slider.setAccessibilityLabel(Some(&NSString::from_str(name)));
                 unsafe {

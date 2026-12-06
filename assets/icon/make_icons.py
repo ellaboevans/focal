@@ -12,8 +12,8 @@ shadow) and assets/icon/variants/sheet.png (all of them, large and small).
 
     .venv/bin/python assets/icon/make_icons.py --export 1-iris
 
-turns the chosen variant into what the app uses: assets/AppIcon.icns, the
-Settings window's logo, and the menu-bar glyphs (drawn to match it).
+turns the chosen variant into what the app uses: assets/AppIcon.icns and
+the menu-bar glyphs (drawn to match it).
 Needs `magick` (ImageMagick 7) on PATH, and `iconutil` for --export.
 """
 
@@ -482,7 +482,6 @@ def sheet(icons):
 
 REPO = ROOT.parent.parent
 MENUBAR = REPO / "crates" / "macos" / "assets"
-SETTINGS_LOGO = REPO / "crates" / "settings" / "ui" / "logo.png"
 
 
 def menubar_glyph(state):
@@ -541,8 +540,6 @@ def export(name):
             art.resize((size, size), Image.LANCZOS).save(iconset / f"icon_{size}x{size}.png")
             art.resize((size * 2, size * 2), Image.LANCZOS).save(iconset / f"icon_{size}x{size}@2x.png")
         subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(REPO / "assets" / "AppIcon.icns")], check=True)
-    # The Settings window's logo: the icon's body, no margin or shadow.
-    icon.crop((100, 100, 924, 924)).resize((128, 128), Image.LANCZOS).save(SETTINGS_LOGO)
     MENUBAR.mkdir(parents=True, exist_ok=True)
     for state in ("on", "off", "paused"):
         menubar_glyph(state).save(MENUBAR / f"menubar-{state}.png")
@@ -555,7 +552,7 @@ def export(name):
             tile.paste(Image.new("RGB", (36, 36), fg), (0, 0), g)
             prev.paste(tile.resize((144, 144), Image.NEAREST), (10 + col * 154, 10 + row * 154))
     prev.save(OUT / "menubar-preview.png")
-    print(f"exported {name}: assets/AppIcon.icns, {SETTINGS_LOGO.relative_to(REPO)}, {MENUBAR.relative_to(REPO)}/menubar-*.png")
+    print(f"exported {name}: assets/AppIcon.icns, {MENUBAR.relative_to(REPO)}/menubar-*.png")
 
 
 def main():
