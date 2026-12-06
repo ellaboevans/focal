@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Focal: blur everything but the window you're using</title>
+<meta name="description" content="Focal is a free, open-source Mac app that blurs everything on screen except the window you're using. No permissions, never takes focus.">
+<meta property="og:title" content="Focal: everything else can wait">
+<meta property="og:description" content="A free, open-source Mac app that blurs everything on screen except the window you're using.">
+<meta property="og:image" content="https://ellaboevans.github.io/focal/img/screenshot.jpg">
+<meta property="og:url" content="https://ellaboevans.github.io/focal/">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#1c1530">
+<link rel="icon" type="image/png" href="img/favicon-64.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="preload" href="fonts/bodoni-moda-normal.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+/* Bodoni Moda, SIL Open Font License 1.1 (fonts/OFL.txt). */
+@font-face {
+  font-family: "Bodoni Moda";
+  src: url(fonts/bodoni-moda-normal.woff2) format("woff2");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Bodoni Moda";
+  src: url(fonts/bodoni-moda-italic.woff2) format("woff2");
+  font-weight: 400 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+:root {
+  /* Dusk, from the wallpaper Focal is usually seen over. */
+  --dusk: #1c1530;
+  --dusk-2: #2b2145;
+  --ink: #f4f0ff;
+  --muted: #b8acd6;
+  --line: rgb(244 240 255 / 0.14);
+  /* The iris's rings: only in the bokeh and the button's ring. */
+  --teal: #22b8d6;
+  --green: #38d9a0;
+  --ember: #f2552c;
+  --gold: #ffc94a;
+  --display: "Bodoni Moda", "Didot", "Bodoni 72", serif;
+  --body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --wrap: min(1120px, 100% - 2 * clamp(20px, 5vw, 48px));
+}
+
+* { box-sizing: border-box; }
+html { color-scheme: dark; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--dusk);
+  color: var(--ink);
+  font: 17px/1.55 var(--body);
+  -webkit-font-smoothing: antialiased;
+}
+/* The out-of-focus world behind everything: soft discs of the iris's
+   colours, like the icon's background. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: -10vmax;
+  z-index: -1;
+  background:
+    radial-gradient(28vmax 28vmax at 12% 8%, rgb(255 201 74 / 0.22), transparent 70%),
+    radial-gradient(34vmax 34vmax at 92% 18%, rgb(34 184 214 / 0.20), transparent 70%),
+    radial-gradient(30vmax 30vmax at 78% 78%, rgb(56 217 160 / 0.14), transparent 70%),
+    radial-gradient(26vmax 26vmax at 8% 72%, rgb(242 85 44 / 0.16), transparent 70%),
+    linear-gradient(180deg, var(--dusk) 0%, var(--dusk-2) 55%, var(--dusk) 100%);
+}
+
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 6px; }
+.wrap { width: var(--wrap); margin-inline: auto; }
+code, pre { font-family: var(--mono); }
+
+/* Navigation */
+.nav { display: flex; align-items: center; justify-content: space-between; padding-block: 22px; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 600; letter-spacing: 0.01em; }
+.brand img { width: 30px; height: 30px; }
+.nav-links { display: flex; gap: 22px; font-size: 15px; }
+.nav-links a { color: var(--muted); text-decoration: none; }
+.nav-links a:hover { color: var(--ink); }
+
+/* Hero */
+.hero { padding-block: clamp(36px, 8vw, 88px) 28px; }
+h1, h2 {
+  font-family: var(--display);
+  font-weight: 500;
+  font-optical-sizing: auto;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+h1 { font-size: clamp(3rem, 9.5vw, 7.6rem); line-height: 0.94; max-width: 11ch; }
+h1 em, h2 em { font-style: italic; font-weight: 400; }
+.lede { max-width: 34rem; margin: 26px 0 0; font-size: clamp(1.05rem, 1.6vw, 1.25rem); color: var(--muted); }
+.lede strong { color: var(--ink); font-weight: 600; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; margin-top: 34px; }
+.button {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 12px 23px;
+  border-radius: 999px;
+  /* A thin ring of the iris's colours around a plain light pill. */
+  border: 2px solid transparent;
+  background:
+    linear-gradient(var(--ink), var(--ink)) padding-box,
+    conic-gradient(from 200deg, var(--teal), var(--green), var(--gold), var(--ember), var(--teal)) border-box;
+  color: var(--dusk);
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 0.15s;
+}
+.button:hover { transform: translateY(-1px); }
+.quiet { color: var(--muted); font-size: 15px; }
+.quiet a { color: var(--ink); text-underline-offset: 3px; }
+
+/* The demo: a small desktop running a small Focal. */
+.demo { margin-top: clamp(40px, 7vw, 72px); }
+.desk {
+  container-type: inline-size;
+  position: relative;
+  aspect-ratio: 16 / 10;
+  border-radius: clamp(10px, 1.6vw, 18px);
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--line), 0 40px 90px -30px rgb(0 0 0 / 0.7);
+  background:
+    radial-gradient(40% 50% at 18% 30%, #f0a35a 0%, transparent 70%),
+    radial-gradient(45% 55% at 82% 22%, #6e7fd8 0%, transparent 70%),
+    radial-gradient(60% 50% at 60% 100%, #8b4f9e 0%, transparent 75%),
+    linear-gradient(170deg, #3d2f63 0%, #6a4a86 45%, #c0705f 100%);
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+.menubar {
+  position: absolute; inset: 0 0 auto 0;
+  height: 4.2cqw;
+  z-index: 50;
+  display: flex; align-items: center; gap: 2.2cqw;
+  padding-inline: 2cqw;
+  font-size: 1.45cqw;
+  color: rgb(255 255 255 / 0.92);
+  background: rgb(30 20 50 / 0.28);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+}
+.menubar b { font-weight: 600; }
+.menubar .spacer { flex: 1; }
+.iris {
+  width: 2.8cqw; height: 2.8cqw;
+  padding: 0; border: 0; border-radius: 50%;
+  background: url(img/favicon-64.png) center / cover;
+  cursor: pointer;
+  transition: opacity 0.2s, filter 0.2s;
+}
+.desk[data-on="false"] .iris { opacity: 0.45; filter: grayscale(1); }
+
+.win {
+  position: absolute;
+  border-radius: 1.1cqw;
+  overflow: hidden;
+  background: #fbfaff;
+  color: #2a2338;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 2.4cqw 5cqw -1.4cqw rgb(20 10 40 / 0.55);
+  cursor: pointer;
+  font-size: 1.35cqw;
+}
+.win:focus-visible { outline: 0.3cqw solid var(--gold); outline-offset: 0.2cqw; }
+.titlebar {
+  height: 3.4cqw;
+  display: flex; align-items: center; gap: 0.7cqw;
+  padding-inline: 1.2cqw;
+  background: #efecf6;
+  border-bottom: 1px solid #e0dbea;
+  font-size: 1.2cqw; color: #6b6480;
+}
+.titlebar i { width: 1cqw; height: 1cqw; border-radius: 50%; background: #d9d4e4; }
+.titlebar i:nth-child(1) { background: #ff5f57; }
+.titlebar i:nth-child(2) { background: #febc2e; }
+.titlebar i:nth-child(3) { background: #28c840; }
+.titlebar span { margin-left: 1cqw; }
+
+#w-notes { left: 5%; top: 12%; width: 45%; height: 64%; }
+#w-web { left: 41%; top: 19%; width: 52%; height: 60%; }
+#w-term { left: 17%; top: 55%; width: 44%; height: 37%; background: #191424; color: #e6e0f5; }
+#w-term .titlebar { background: #241d33; border-color: #2f2742; color: #9d93b8; }
+
+.notes-body { padding: 2.4cqw 3cqw; }
+.notes-body h3 { font-family: var(--display); font-weight: 600; font-size: 2.5cqw; margin: 0 0 1.2cqw; letter-spacing: -0.01em; }
+.notes-body p { margin: 0 0 1cqw; line-height: 1.55; }
+.caret { display: inline-block; width: 0.15cqw; height: 1.6cqw; background: #6a4fd8; vertical-align: -0.3cqw; animation: blink 1.1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+.web-body { padding: 1.6cqw; display: grid; grid-template-columns: 1.5fr 1fr; gap: 1.4cqw; }
+.web-bar { grid-column: 1 / -1; height: 2.4cqw; border-radius: 1.2cqw; background: #efecf6; display: flex; align-items: center; padding-inline: 1.2cqw; font-size: 1.15cqw; color: #8a83a0; }
+.web-hero { height: 15cqw; border-radius: 0.8cqw; background: linear-gradient(135deg, #ff8a5c, #e0457b 55%, #6a4fd8); }
+.web-side { display: grid; gap: 1cqw; align-content: start; }
+.badge { justify-self: start; padding: 0.3cqw 0.9cqw; border-radius: 1cqw; background: #e0457b; color: white; font-weight: 700; font-size: 1.1cqw; }
+.web-body h4 { margin: 0; font-size: 1.7cqw; line-height: 1.2; }
+.bar { height: 1cqw; border-radius: 0.5cqw; background: #e7e3f0; }
+.bar.short { width: 60%; }
+.thumbs { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 1cqw; }
+.thumbs div { height: 5.5cqw; border-radius: 0.6cqw; }
+.thumbs div:nth-child(1) { background: #ffc94a; }
+.thumbs div:nth-child(2) { background: #38d9a0; }
+.thumbs div:nth-child(3) { background: #22b8d6; }
+.thumbs div:nth-child(4) { background: #f2552c; }
+
+.term-body { margin: 0; padding: 1.6cqw 2cqw; font-family: var(--mono); font-size: 1.25cqw; line-height: 1.6; white-space: pre; }
+.term-body .p { color: #38d9a0; }
+.term-body .k { color: #9d93b8; }
+.term-body .s { color: #ffc94a; }
+
+/* Focal's overlay: it sits just below the window in front and blurs
+   what is behind it, with a touch of tint and grain, as the app does. */
+.overlay {
+  position: absolute;
+  inset: 4.2cqw 0 0 0;
+  -webkit-backdrop-filter: blur(1.5cqw) saturate(1.05);
+  backdrop-filter: blur(1.5cqw) saturate(1.05);
+  background-color: rgb(43 33 69 / 0.16);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  pointer-events: none;
+}
+.overlay[hidden] { display: none; }
+.overlay.fading { transition: opacity 0.3s ease; }
+
+.demo-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-top: 18px; }
+.hint { margin: 0; color: var(--muted); font-size: 15px; }
+.status { color: var(--ink); }
+.toggle {
+  font: inherit; font-size: 15px; font-weight: 600;
+  color: var(--ink);
+  background: rgb(244 240 255 / 0.08);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 8px 18px;
+  cursor: pointer;
+}
+.toggle:hover { background: rgb(244 240 255 / 0.14); }
+
+/* Sections */
+section { padding-block: clamp(64px, 11vw, 128px) 0; }
+h2 { font-size: clamp(2.2rem, 5.2vw, 4rem); line-height: 1; max-width: 16ch; }
+.section-lede { max-width: 36rem; color: var(--muted); margin: 18px 0 0; font-size: 1.1rem; }
+
+.shot { margin: 40px 0 0; }
+.shot img { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: 0 0 0 1px var(--line), 0 30px 80px -30px rgb(0 0 0 / 0.7); }
+.shot figcaption { margin-top: 14px; color: var(--muted); font-size: 15px; }
+
+.groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 0 56px; margin-top: 48px; }
+.group { border-top: 1px solid var(--line); padding: 22px 0 30px; }
+.group h3 { margin: 0 0 14px; font-size: 13px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.group li strong { display: block; font-weight: 600; }
+.group li span { color: var(--muted); font-size: 15.5px; }
+
+.cli { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 40px 56px; align-items: start; }
+.terminal {
+  margin: 0;
+  padding: 22px 24px;
+  border-radius: 14px;
+  background: rgb(14 10 24 / 0.72);
+  box-shadow: 0 0 0 1px var(--line);
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-x: auto;
+  white-space: pre;
+}
+.terminal .c { color: #7f749c; }
+.terminal .p { color: var(--green); user-select: none; }
+
+.get { padding-bottom: clamp(64px, 10vw, 112px); }
+.get .terminal { margin-top: 28px; max-width: 46rem; }
+.get .actions { margin-top: 28px; }
+
+footer { border-top: 1px solid var(--line); padding-block: 28px 40px; color: var(--muted); font-size: 15px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: center; justify-content: space-between; }
+footer p { margin: 0; }
+footer a { color: var(--ink); text-underline-offset: 3px; }
+
+@media (max-width: 640px) {
+  .nav-links a:not(:last-child) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .caret { animation: none; }
+}
+</style>
+</head>
+<body>
+
+<header class="wrap nav">
+  <a class="brand" href="./"><img src="img/icon-256.png" alt="">Focal</a>
+  <nav class="nav-links" aria-label="Sections">
+    <a href="#features">Features</a>
+    <a href="#automation">Automation</a>
+    <a href="https://github.com/ellaboevans/focal">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <h1>Everything else can <em>wait.</em></h1>
+    <p class="lede">Focal blurs everything on your Mac <strong>except the window you're using</strong>. Switch windows and the focus follows. It's free and open source.</p>
+    <div class="actions">
+      <a class="button" href="#get">Get Focal</a>
+      <span class="quiet">For macOS 14 or later. Windows is coming soon.</span>
+    </div>
+
+    <div class="demo">
+      <div class="desk" id="desk" data-on="true" aria-describedby="hint">
+        <div class="menubar">
+          <b>Notes</b><span>File</span><span>Edit</span><span>View</span>
+          <span class="spacer"></span>
+          <button class="iris" id="iris" type="button" aria-label="Turn Focal off" aria-pressed="true"></button>
+          <span>9:41</span>
+        </div>
+
+        <div class="win" id="w-notes" tabindex="0" role="button" aria-label="Notes window">
+          <div class="titlebar"><i></i><i></i><i></i><span>Chapter three</span></div>
+          <div class="notes-body">
+            <h3>The quiet hour</h3>
+            <p>She closed the inbox, then the news, then the other tab she kept open just in case.</p>
+            <p>What was left was one page and the sentence she had been avoiding all week<span class="caret"></span></p>
+          </div>
+        </div>
+
+        <div class="win" id="w-web" tabindex="0" role="button" aria-label="Browser window">
+          <div class="titlebar"><i></i><i></i><i></i><span>Today's feed</span></div>
+          <div class="web-body">
+            <div class="web-bar">feed.example</div>
+            <div class="web-hero"></div>
+            <div class="web-side">
+              <span class="badge">12 new</span>
+              <h4>You won't believe what happened next</h4>
+              <div class="bar"></div><div class="bar"></div><div class="bar short"></div>
+            </div>
+            <div class="thumbs"><div></div><div></div><div></div><div></div></div>
+          </div>
+        </div>
+
+        <div class="win" id="w-term" tabindex="0" role="button" aria-label="Terminal window">
+          <div class="titlebar"><i></i><i></i><i></i><span>Terminal</span></div>
+<pre class="term-body"><span class="p">$</span> focal status
+{
+  <span class="k">"state"</span>: <span class="s">"on"</span>,
+  <span class="k">"description"</span>: <span class="s">"Blur is on"</span>,
+  <span class="k">"reveal"</span>: <span class="s">"cursor"</span>
+}</pre>
+        </div>
+
+        <div class="overlay" id="overlay" aria-hidden="true"></div>
+      </div>
+
+      <div class="demo-foot">
+        <p class="hint" id="hint">Click a window to focus it, or click the iris in the menu bar to turn Focal off and on. <span class="status" id="status" aria-live="polite"></span></p>
+        <button class="toggle" id="toggle" type="button">Turn Focal off</button>
+      </div>
+    </div>
+  </div>
+
+  <section class="wrap" aria-labelledby="real">
+    <h2 id="real">The real thing</h2>
+    <p class="section-lede">Focal lives in the menu bar. Click its iris for the quick panel, where you can change the blur, tint and texture as you watch.</p>
+    <figure class="shot">
+      <img src="img/screenshot.jpg" width="1919" height="1050" loading="lazy"
+        alt="The Focal quick panel open under the iris in the menu bar. System Settings stays sharp in front, and everything behind it is under a blur with film grain that deepens towards the bottom.">
+      <figcaption>System Settings stays sharp. Behind it, a graduated blur with film grain, deepest at the bottom.</figcaption>
+    </figure>
+  </section>
+
+  <section class="wrap" id="features" aria-labelledby="features-title">
+    <h2 id="features-title">Made to be <em>left on</em></h2>
+    <p class="section-lede">Focal stays out of your way. It never takes focus, needs no permissions and has no Dock icon.</p>
+    <div class="groups">
+      <div class="group">
+        <h3>The look</h3>
+        <ul>
+          <li><strong>Graduated blur</strong><span>Deepest at one edge and fading out as far as you choose. The blur itself thins across the screen, with no double image.</span></li>
+          <li><strong>Grain, frost or mist</strong><span>Film grain, frosted glass, or fogged glass with droplets of condensation.</span></li>
+          <li><strong>Tint and monochrome</strong><span>Add a colour, drain the colour, or turn the blur off and keep just those.</span></li>
+          <li><strong>A look for dark mode</strong><span>Dark mode can have its own blur, tint and texture. Focal switches when your Mac does.</span></li>
+        </ul>
+      </div>
+      <div class="group">
+        <h3>Moving between windows</h3>
+        <ul>
+          <li><strong>Sweeps from the pointer</strong><span>The blur can grow on and off from the pointer, as above, or fade. It crossfades when you switch windows.</span></li>
+          <li><strong>Every window of an app</strong><span>Keep all of the app you're in sharp, not just its front window.</span></li>
+          <li><strong>Click the desktop to see it</strong><span>The blur clears until you pick a window again.</span></li>
+          <li><strong>One sharp window per display</strong><span>Each display keeps its own front window sharp, or only the focused one stays clear.</span></li>
+        </ul>
+      </div>
+      <div class="group">
+        <h3>Gestures</h3>
+        <ul>
+          <li><strong>Shake to toggle</strong><span>Shake the pointer to turn the blur on or off. Hold Shift and shake to peek behind it.</span></li>
+          <li><strong>Corner Peek</strong><span>Push the pointer into a corner you choose to see behind the blur. It comes back when you move away.</span></li>
+          <li><strong>Steps aside for a drag</strong><span>Start dragging a file and the blur fades, so you can see where to drop it.</span></li>
+        </ul>
+      </div>
+      <div class="group">
+        <h3>For everyone</h3>
+        <ul>
+          <li><strong>VoiceOver reads every control</strong><span>Focal's own tiles and switches say what they are and what they do.</span></li>
+          <li><strong>Follows your settings</strong><span>With Reduce Motion on, it fades instead of sweeping. With Reduce Transparency on, it tints instead of blurring.</span></li>
+          <li><strong>Keyboard shortcuts</strong><span>⌃⌥⌘F turns it on or off, and ⌃⌥⌘E ignores the app in front. Set your own in Settings.</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="automation" aria-labelledby="automation-title">
+    <div class="cli">
+      <div>
+        <h2 id="automation-title">Scriptable from <em>anywhere</em></h2>
+        <p class="section-lede">A <code>focal</code> command and <code>focal://</code> links let Raycast, Shortcuts, Keyboard Maestro or your shell drive Focal. The command reports the state as JSON.</p>
+        <p class="section-lede">The links follow Monocle's paths, so launcher commands made for it work once you change the scheme.</p>
+      </div>
+<pre class="terminal" aria-label="Example commands"><span class="p">$ </span>focal toggle
+<span class="p">$ </span>focal blur 40
+<span class="p">$ </span>focal tint color red
+<span class="p">$ </span>focal texture frost 60
+<span class="p">$ </span>focal peek 3          <span class="c"># see behind it for 3 s</span>
+<span class="p">$ </span>focal reveal cursor   <span class="c"># sweep from the pointer</span>
+<span class="p">$ </span>open focal://mode/deep</pre>
+    </div>
+  </section>
+
+  <section class="wrap get" id="get" aria-labelledby="get-title">
+    <h2 id="get-title">Get Focal</h2>
+    <p class="section-lede">A signed download is on its way. Until then, you can build Focal from source. You need macOS 14 or later, Rust 1.89 or later and the Xcode Command Line Tools.</p>
+<pre class="terminal" aria-label="Commands to build and install Focal"><span class="p">$ </span>git clone https://github.com/ellaboevans/focal.git &amp;&amp; cd focal
+<span class="p">$ </span>./scripts/install-app.sh
+<span class="p">$ </span>open /Applications/Focal.app</pre>
+    <div class="actions">
+      <a class="button" href="https://github.com/ellaboevans/focal">Open on GitHub</a>
+      <span class="quiet">Focal for Windows 11 is coming soon.</span>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Focal 1.0 · Made by Evans Elabo · <a href="https://www.linkedin.com/in/evanselabo">Follow on LinkedIn</a> for updates</p>
+    <p><a href="https://github.com/ellaboevans/focal">GitHub</a> · <a href="https://github.com/ellaboevans/focal/blob/main/LICENSE">MIT licence</a></p>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const desk = document.getElementById("desk");
+  const overlay = document.getElementById("overlay");
+  const iris = document.getElementById("iris");
+  const toggle = document.getElementById("toggle");
+  const status = document.getElementById("status");
+  const wins = [...desk.querySelectorAll(".win")];
+  const names = { "w-notes": "Notes", "w-web": "The browser", "w-term": "Terminal" };
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
+  let on = true;          // Focal is switched on
+  let desktop = false;    // the desktop was clicked: the blur steps aside
+  let order = ["w-term", "w-web", "w-notes"];   // back to front
+  let sweep = 0;          // the running animation, if any
+
+  // Stack the windows; the overlay sits just below the front one.
+  function stack() {
+    order.forEach((id, i) => {
+      const w = document.getElementById(id);
+      w.style.zIndex = i === order.length - 1 ? 20 : 1 + i;
+    });
+    overlay.style.zIndex = 10;
+  }
+
+  function say(text) { status.textContent = text; }
+
+  function label() {
+    const text = on ? "Turn Focal off" : "Turn Focal on";
+    toggle.textContent = text;
+    iris.setAttribute("aria-label", text);
+    iris.setAttribute("aria-pressed", String(on));
+    desk.dataset.on = String(on);
+  }
+
+  // Show or hide the overlay. With motion allowed, a soft circle grows
+  // from (x, y): the blur fills in from the pointer, or clears from it.
+  function reveal(show, x, y) {
+    // Already there, and not mid-sweep: nothing to do.
+    if (!sweep && overlay.hidden === !show) return;
+    cancelAnimationFrame(sweep);
+    sweep = 0;
+    overlay.classList.remove("fading");
+    const box = overlay.getBoundingClientRect();
+    if (calm.matches) {
+      overlay.style.webkitMaskImage = overlay.style.maskImage = "";
+      overlay.hidden = false;
+      overlay.classList.add("fading");
+      overlay.style.opacity = show ? "0" : "1";
+      requestAnimationFrame(() => { overlay.style.opacity = show ? "1" : "0"; });
+      overlay.ontransitionend = () => { if (!show) overlay.hidden = true; };
+      return;
+    }
+    overlay.style.opacity = "1";
+    overlay.hidden = false;
+    const cx = x - box.left, cy = y - box.top;
+    const reach = Math.max(
+      Math.hypot(cx, cy), Math.hypot(box.width - cx, cy),
+      Math.hypot(cx, box.height - cy), Math.hypot(box.width - cx, box.height - cy));
+    const feather = box.width * 0.14;
+    const span = reach + feather;
+    const start = performance.now();
+    const time = 650;
+    const ease = (t) => t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+    const frame = (now) => {
+      const t = Math.min(1, (now - start) / time);
+      const r = ease(t) * span;
+      const inner = Math.max(0, r - feather);
+      const mask = show
+        ? `radial-gradient(circle at ${cx}px ${cy}px, #000 ${inner}px, transparent ${r}px)`
+        : `radial-gradient(circle at ${cx}px ${cy}px, transparent ${inner}px, #000 ${r}px)`;
+      overlay.style.webkitMaskImage = overlay.style.maskImage = mask;
+      if (t < 1) {
+        sweep = requestAnimationFrame(frame);
+      } else {
+        overlay.style.webkitMaskImage = overlay.style.maskImage = "";
+        overlay.hidden = !show;
+        sweep = 0;
+      }
+    };
+    sweep = requestAnimationFrame(frame);
+  }
+
+  function center() {
+    const b = desk.getBoundingClientRect();
+    return [b.left + b.width / 2, b.top + b.height / 2];
+  }
+
+  function setOn(next, x, y) {
+    on = next;
+    label();
+    const blurred = on && !desktop;
+    reveal(blurred, x, y);
+    say(on ? "Focal is on." : "Focal is off.");
+  }
+
+  function focusWindow(w, x, y) {
+    order = order.filter((id) => id !== w.id).concat(w.id);
+    stack();
+    if (desktop) {
+      desktop = false;
+      if (on) reveal(true, x, y);
+    }
+    say(`${names[w.id]} is in focus.`);
+  }
+
+  wins.forEach((w) => {
+    w.addEventListener("pointerdown", (e) => focusWindow(w, e.clientX, e.clientY));
+    w.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        const b = w.getBoundingClientRect();
+        focusWindow(w, b.left + b.width / 2, b.top + b.height / 2);
+      }
+    });
+  });
+
+  // A click on bare desktop: the blur clears until a window is picked.
+  desk.addEventListener("pointerdown", (e) => {
+    if (e.target !== desk && e.target !== overlay) return;
+    if (!on || desktop) return;
+    desktop = true;
+    reveal(false, e.clientX, e.clientY);
+    say("You clicked the desktop, so the blur clears until you pick a window.");
+  });
+
+  iris.addEventListener("click", (e) => {
+    const [x, y] = e.detail ? [e.clientX, e.clientY] : center();
+    setOn(!on, x, y);
+  });
+  toggle.addEventListener("click", () => setOn(!on, ...center()));
+
+  stack();
+  label();
+})();
+</script>
+</body>
+</html>
