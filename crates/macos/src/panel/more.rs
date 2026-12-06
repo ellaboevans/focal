@@ -7,11 +7,12 @@ use objc2::rc::Retained;
 use objc2::{MainThreadMarker, Message, msg_send, sel};
 use objc2_app_kit::{
     NSControlStateValueOff, NSControlStateValueOn, NSFontWeightRegular, NSFontWeightSemibold, NSImageView, NSPopUpButton,
-    NSFont, NSFontWeightMedium, NSScrollView, NSScrollerStyle, NSSwitch, NSTextAlignment, NSTextField, NSView, NSWorkspace,
+    NSAccessibility, NSFont, NSFontWeightMedium, NSScrollView, NSScrollerStyle, NSSwitch, NSTextAlignment, NSTextField, NSView, NSWorkspace,
 };
 use objc2_core_foundation::{CGFloat, CGSize};
 use objc2_foundation::{NSBundle, NSRect, NSString, NSTimer, ns_string};
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
@@ -154,6 +155,34 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
         Field::StartEnabled => s.general.start_enabled = on,
         Field::LaunchAtLogin => s.general.launch_at_login = on,
         Field::ClickMenu => s.general.menu_bar_click = if on { ClickAction::Menu } else { ClickAction::Toggle },
+    }
+}
+
+/// The cards with a Reset chip, by index: LOOK, GRADIENT and TEXTURE.
+const RESETTABLE: usize = 3;
+/// How long a Reset chip waits for its second press, in seconds.
+const RESET_WAIT: f64 = 3.0;
+
+/// Put card `card`'s settings back to the defaults, and only that card's:
+/// the blur level (on the quick panel) and the texture stay put for LOOK.
+pub fn reset(s: &mut Settings, card: usize) {
+    let d = Settings::default();
+    match card {
+        0 => {
+            let e = &mut s.effect;
+            e.blur_free = d.effect.blur_free;
+            e.tint = d.effect.tint;
+            e.tint_opacity = d.effect.tint_opacity;
+            e.monochrome = d.effect.monochrome;
+            e.opacity = d.effect.opacity;
+            e.fade_ms = d.effect.fade_ms;
+        }
+        1 => s.gradient = d.gradient,
+        2 => {
+            s.effect.texture = d.effect.texture;
+            s.effect.texture_strength = d.effect.texture_strength;
+        }
+        _ => {}
     }
 }
 
@@ -362,6 +391,14 @@ pub struct More {
     keys: Vec<(Retained<Tile>, Retained<NSTextField>)>,
     edit_file: (Retained<Tile>, Retained<NSTextField>),
     show_log: (Retained<Tile>, Retained<NSTextField>),
+    /// The Reset chips beside the first cards' titles.
+    resets: Vec<(Retained<Tile>, Retained<NSTextField>)>,
+    /// The card whose Reset is asking to be pressed again, and the timer
+    /// that stops it asking.
+    armed: Rc<Cell<Option<usize>>>,
+    disarm_timer: RefCell<Option<Retained<NSTimer>>>,
+    /// The chips' resting text colour, for the palette in use.
+    reset_ink: Rc<RefCell<Option<Retained<objc2_app_kit::NSColor>>>>,
     /// The ignored-apps card is rebuilt when the list changes.
     ignored_card: Card,
     ignored_shown: Option<Vec<String>>,
@@ -448,8 +485,16 @@ impl More {
 
         let mut swatches = Vec::new();
         let hex = NSTextField::initWithFrame(mtm.alloc(), rect(0.0, 0.0, 96.0, 24.0));
-        for (title, range) in SECTIONS {
+        let mut resets = Vec::new();
+        for (ci, (title, range)) in SECTIONS.into_iter().enumerate() {
             let card = new_card(title);
+            if ci < RESETTABLE {
+                let (t, l) = small_button(mtm, rect(0.0, 0.0, 64.0, 22.0), "Reset", target, sel!(reset:));
+                t.setTag(ci as isize);
+                t.setAccessibilityLabel(Some(&NSString::from_str(&format!("Reset {}", title.to_lowercase()))));
+                l.setFont(Some(&NSFont::systemFontOfSize_weight(11.0, unsafe { NSFontWeightSemibold })));
+                resets.push((t, l));
+            }
             // Rows are placed top-down; the card is not flipped, so they
             // are placed once its height is known.
             let mut placed: Vec<(CGFloat, Placed)> = Vec::new();
@@ -626,6 +671,9 @@ impl More {
             doc.addSubview(&c.title);
             doc.addSubview(&c.view);
         }
+        for (t, _) in &resets {
+            doc.addSubview(t);
+        }
         doc.addSubview(&ignored_card.title);
         doc.addSubview(&ignored_card.view);
         let _ = &icons;
@@ -650,6 +698,10 @@ impl More {
             hex,
             keys,
             edit_file,
+            resets,
+            armed: Rc::new(Cell::new(None)),
+            disarm_timer: RefCell::new(None),
+            reset_ink: Rc::new(RefCell::new(None)),
             show_log,
             ignored_card,
             ignored_shown: None,
@@ -669,12 +721,52 @@ impl More {
         let mut y = 4.0;
         for c in self.cards.iter().take(6).chain(std::iter::once(&self.ignored_card)).chain(self.cards.iter().skip(6)) {
             c.title.setFrame(rect(PAD + 14.0, y, CARD_W - 28.0, 15.0));
+            if let Some((t, _)) = self.cards.iter().position(|k| std::ptr::eq(k, c)).and_then(|i| self.resets.get(i)) {
+                t.setFrame(rect(PAD + CARD_W - 6.0 - 64.0, y - 5.0, 64.0, 22.0));
+            }
             y += 21.0;
             let h = c.view.frame().size.height;
             c.view.setFrameOrigin(objc2_foundation::NSPoint::new(PAD, y));
             y += h + 18.0;
         }
         self.doc.setFrameSize(objc2_foundation::NSSize::new(W, y));
+    }
+
+    /// A press of card `i`'s Reset. The first asks ("Reset?") for a few
+    /// seconds; true when this press is the second, so reset now.
+    pub fn press_reset(&self, i: usize) -> bool {
+        if self.armed.get() == Some(i) {
+            self.disarm();
+            return true;
+        }
+        self.disarm();
+        let Some((_, l)) = self.resets.get(i) else { return false };
+        l.setStringValue(ns_string!("Reset?"));
+        l.setTextColor(Some(&super::ns(0.95, 0.45, 0.2, 1.0)));
+        self.armed.set(Some(i));
+        let (armed, label, ink) = (self.armed.clone(), l.clone(), self.reset_ink.clone());
+        let block = block2::RcBlock::new(move |_t: std::ptr::NonNull<NSTimer>| {
+            if armed.get() == Some(i) {
+                armed.set(None);
+                label.setStringValue(ns_string!("Reset"));
+                label.setTextColor(ink.borrow().as_deref());
+            }
+        });
+        *self.disarm_timer.borrow_mut() = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(RESET_WAIT, false, &block) });
+        false
+    }
+
+    /// Stop any Reset asking for its second press.
+    pub fn disarm(&self) {
+        if let Some(t) = self.disarm_timer.borrow_mut().take() {
+            t.invalidate();
+        }
+        if let Some(i) = self.armed.take()
+            && let Some((_, l)) = self.resets.get(i)
+        {
+            l.setStringValue(ns_string!("Reset"));
+            l.setTextColor(self.reset_ink.borrow().as_deref());
+        }
     }
 
     pub fn scroll_to_top(&self) {
@@ -778,6 +870,13 @@ impl More {
                     seg.paint(p);
                 }
             }
+            for (t, l) in &self.resets {
+                super::paint(t, &p.tile, &p.tile_edge);
+                if self.armed.get().is_none_or(|i| !std::ptr::eq(&self.resets[i].1, l)) {
+                    l.setTextColor(Some(&p.ink));
+                }
+            }
+            *self.reset_ink.borrow_mut() = Some(p.ink.clone());
             for (_, l) in self.keys.iter().chain([&self.edit_file, &self.show_log]) {
                 l.setTextColor(Some(&p.ink));
             }
@@ -850,6 +949,37 @@ mod tests {
             }
         }
         assert_eq!(field(ROWS.len() as isize), None);
+    }
+
+    #[test]
+    fn reset_touches_only_its_card() {
+        let d = Settings::default();
+        let mut changed = d.clone();
+        changed.effect.blur = d.effect.blur + 7;
+        changed.effect.tint = "#123456".into();
+        changed.effect.monochrome = d.effect.monochrome + 20;
+        changed.effect.fade_ms = d.effect.fade_ms + 100;
+        changed.effect.texture_strength = d.effect.texture_strength + 9;
+        changed.gradient.reach = d.gradient.reach + 11;
+        changed.rules.ignored_apps = vec!["com.example.app".into()];
+
+        let mut s = changed.clone();
+        reset(&mut s, 0);
+        assert_eq!((s.effect.tint.as_str(), s.effect.monochrome, s.effect.fade_ms), (d.effect.tint.as_str(), d.effect.monochrome, d.effect.fade_ms));
+        // The blur level and the texture are not on the LOOK card.
+        assert_eq!((s.effect.blur, s.effect.texture_strength), (changed.effect.blur, changed.effect.texture_strength));
+        assert_eq!(s.gradient, changed.gradient);
+
+        let mut s = changed.clone();
+        reset(&mut s, 1);
+        assert_eq!(s.gradient, d.gradient);
+        assert_eq!(s.effect, changed.effect);
+
+        let mut s = changed.clone();
+        reset(&mut s, 2);
+        assert_eq!(s.effect.texture_strength, d.effect.texture_strength);
+        assert_eq!((s.effect.tint.as_str(), s.gradient), (changed.effect.tint.as_str(), changed.gradient));
+        assert_eq!(s.rules.ignored_apps, changed.rules.ignored_apps);
     }
 
     #[test]

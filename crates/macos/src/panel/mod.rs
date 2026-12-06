@@ -34,7 +34,7 @@ use focal_core::settings::{Edge, Settings, Texture};
 use crate::{app, keycodes};
 
 mod more;
-pub use more::{Field, apply as apply_field, set_shortcut, swatch_name};
+pub use more::{Field, apply as apply_field, reset as reset_card, set_shortcut, swatch_name};
 
 /// What the user did in the panel.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +52,9 @@ pub enum PanelAction {
     Recorded(usize, Option<String>),
     EditFile,
     ShowLog,
+    /// "Reset" on a card of the More page (see `more::reset`): the first
+    /// press asks, a second within a few seconds resets.
+    Reset(usize),
     Power,
     IgnoreFront,
     Shake,
@@ -317,6 +320,10 @@ define_class!(
         #[unsafe(method(record:))]
         fn record(&self, sender: Option<&NSButton>) {
             app::panel_action(PanelAction::Record(sender.map_or(0, |b| b.tag()) as usize));
+        }
+        #[unsafe(method(reset:))]
+        fn reset(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::Reset(sender.map_or(0, |b| b.tag()) as usize));
         }
         #[unsafe(method(editFile:))]
         fn edit_file(&self, _s: Option<&AnyObject>) {
@@ -1035,6 +1042,7 @@ impl Panel {
 
     pub fn show_quick(&mut self, state: &PanelState) {
         self.stop_recording();
+        self.more.disarm();
         self.set_page(false, true);
         self.shown = None;
         self.update(state);
@@ -1128,8 +1136,15 @@ impl Panel {
 
     /// Fade out. The page is reset to the quick one as it next opens,
     /// while it is still transparent.
+    /// A press of card `i`'s Reset: true when it was already asking, so
+    /// the card should be reset now.
+    pub fn confirm_reset(&self, i: usize) -> bool {
+        self.more.press_reset(i)
+    }
+
     pub fn close(&mut self) {
         self.stop_recording();
+        self.more.disarm();
         if let Some(m) = self.monitor.take() {
             unsafe { NSEvent::removeMonitor(&m) };
         }

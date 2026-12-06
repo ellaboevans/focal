@@ -469,6 +469,12 @@ impl Controller {
                 let mut s = self.engine.settings().clone();
                 match change.clone() {
                     PanelAction::Edit(field, v) => panel::apply_field(&mut s, field, v),
+                    PanelAction::Reset(i) => {
+                        if !self.panel.confirm_reset(i) {
+                            return;
+                        }
+                        panel::reset_card(&mut s, i);
+                    }
                     PanelAction::TintPreset(i) => {
                         if let Some(name) = panel::swatch_name(i) {
                             s.effect.tint = name;
