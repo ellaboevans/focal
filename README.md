@@ -4,7 +4,7 @@
 
 # Focal
 
-Blur everything but the window in use, on macOS and Windows. ("Focal" is a working name.)
+Blur everything but the window in use, on your Mac. Windows is coming soon. ("Focal" is a working name.)
 
 To install on your Mac, run `./scripts/install-app.sh`, then `open /Applications/Focal.app`.
 
@@ -23,10 +23,11 @@ To install on your Mac, run `./scripts/install-app.sh`, then `open /Applications
 
 Every concept is "something sharp in a blurred world", drawn by `assets/icon/make_icons.py` (procedural, no source images). The iris is the app icon. Its simplified form is the menu-bar glyph (on, off, paused) and the Settings logo. The other concepts are kept in `assets/icon/variants/` (see `sheet.png`).
 
-## Run it (macOS)
+## Run it on your Mac
 
 You need macOS 14 or later and Rust 1.89 or later (`rustup`), plus the Xcode Command Line Tools (`xcode-select --install`).
 
+    git clone https://github.com/ellaboevans/focal.git && cd focal
     ./scripts/install-app.sh      # build, sign and copy Focal.app to /Applications (restarts it if running)
     open /Applications/Focal.app
 
@@ -43,26 +44,9 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
 - **Settings:** the Settings window (menu-bar icon → Settings…, or ⌃⌥⌘,) changes everything live. It is a separate app, `Focal Settings`, inside `Focal.app/Contents/Helpers`, because Focal itself never takes focus. Both read and write `~/Library/Application Support/Focal/settings.toml`, which you can still edit by hand (comments are kept); saved changes apply within a second.
 - **Log:** `~/Library/Logs/Focal/focal.log`.
 
-## Run it (Windows)
+## Windows: coming soon
 
-The Windows blur isn't built yet: it is Phase 2 of the [roadmap](docs/09-roadmap.md), with its design in [docs/07-windows-feasibility.md](docs/07-windows-feasibility.md) and [ADR-007](docs/adr/ADR-007-windows-blur-and-min-os.md). Until then, `focal.exe` starts, logs "the Windows adapter is not built yet" and exits. What you can already build and run on Windows is the platform-neutral core (settings, engine, planner, with its tests) and the Settings window. None of this has been tested on Windows yet.
-
-You need:
-
-- **Windows 11 22H2 or later**, the minimum for the planned blur (Windows 10 won't be supported).
-- **Visual Studio Build Tools** with the "Desktop development with C++" workload, for the MSVC linker: `winget install Microsoft.VisualStudio.2022.BuildTools`, then add the workload in the Visual Studio Installer.
-- **Rust 1.89 or later** through rustup, with the default `x86_64-pc-windows-msvc` toolchain (or `aarch64-pc-windows-msvc` on Arm): `winget install Rustlang.Rustup`.
-- **Git**: `winget install Git.Git`.
-
-Then, in PowerShell:
-
-    git clone https://github.com/ellaboevans/focal.git
-    cd focal
-    cargo test --release -p focal-core              # the core's tests
-    cargo build --release --workspace               # focal.exe and focal-settings.exe
-    .\target\release\focal-settings.exe             # the Settings window
-
-The Settings window reads and writes `%APPDATA%\Focal\settings.toml`, and every page works on that file. Three controls need the Windows adapter and do nothing yet: choosing an app to ignore, the list of running apps, and recording a shortcut. The log is `%LOCALAPPDATA%\Focal\focal.log`.
+Focal for Windows 11 (22H2 or later) is planned but not built yet. Its design is in [docs/07-windows-feasibility.md](docs/07-windows-feasibility.md) and [ADR-007](docs/adr/ADR-007-windows-blur-and-min-os.md), and it is Phase 2 of the [roadmap](docs/09-roadmap.md).
 
 ## Project
 
