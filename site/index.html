@@ -159,9 +159,11 @@ h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.07; }
 .hero .buttons { margin-top: 30px; }
 
 /* On load the hero comes into focus, piece by piece: a focus pull. */
+/* Fill "backwards" only: once a piece is in focus the animation lets go, so no
+   blur(0) filter is left behind to keep the text on its own soft layer. */
 @keyframes focus-in { from { opacity: 0; filter: blur(14px); translate: 0 14px; } }
 .hero > .app-icon, .hero h1 .l1, .hero h1 .l2, .hero > .lede, .hero > .buttons, .hero > .fine {
-  animation: focus-in 1.1s var(--ease) both;
+  animation: focus-in 1.1s var(--ease) backwards;
 }
 .hero h1 .l1, .hero h1 .l2 { display: inline-block; }
 .hero > .app-icon { animation-delay: 0.05s; }
@@ -199,9 +201,9 @@ h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.07; }
   filter: blur(110px);
   opacity: 0.28;
   z-index: -1;
-  animation: turn 40s linear infinite;
+  /* It stays still: turning it made the colours behind the headline and the
+     frosted nav shimmer all the time, and kept the page repainting. */
 }
-@keyframes turn { to { rotate: 1turn; } }
 
 /* ---------- A scene: a small desktop running a small Focal. ---------- */
 /* Focal's settings as typed properties, so changing one eases. */
@@ -561,7 +563,7 @@ footer .made img { width: 22px; height: 22px; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .rise { opacity: 1; translate: none; transition: none; }
-  .stage::before, .caret, .corner-hint, .terminal .cur, .art-term .cur { animation: none; }
+  .caret, .corner-hint, .terminal .cur, .art-term .cur { animation: none; }
   .art, .art:hover { transition: none; scale: none; }
   .hero > .app-icon, .hero h1 .l1, .hero h1 .l2, .hero > .lede, .hero > .buttons, .hero > .fine { animation: none; }
   .btn:hover { transform: none; }
