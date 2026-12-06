@@ -41,7 +41,7 @@ After this the .p8 file isn't needed on disk; keep it somewhere safe or delete i
 
    The download link then always points at the newest release:
    https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg
-5. Add the release to the site's changelog, `site/changelog.html`: a new `<article class="release">` at the top of the list (copy the one below it), a line in the side card's Releases list, and the new version in the page's fallback text. Its "Current" badge moves to the newest release by itself once GitHub has it.
+5. Only after publishing, add the release to the site's changelog, `site/changelog.html`: a new `<article class="release is-current">` at the top of the list (copy the one below it, then take `is-current` off that one and hide its "Current" badge), a line in the side card's Releases list, and the new version in the intro, the side card, the footer and the home page's download button. The page treats its newest entry as the latest release, so adding it before the release is out would tell people on the previous version that an update they can't download yet is available. (`/api/release`, which the page also checks, is cached for an hour and can lag just after a release.)
 
 Which number to raise is set out on that page, under "How releases work": patch for fixes, minor for new features, major only for breaking changes.
 
