@@ -39,7 +39,10 @@ shows their avatar and their latest pull request's title. `api/contributors.js`
 builds the list from merged pull requests and GitHub's contributor list, cached
 for an hour like the stars. It uses pull requests because a commit whose email
 isn't linked to a GitHub account doesn't count in GitHub's own list. The
-maintainer's card and the "You, next?" card are fixed in `index.html`.
+maintainer's card and the "You, next?" card are fixed in `index.html`. The
+contributor cards written there are the list as of the last edit: the function's
+list replaces them. Add new contributors there now and then, so the page still
+shows them if the function fails or isn't running (as on a plain file server).
 Avatars load from `/avatars/<id>`, which `vercel.json` rewrites to GitHub's
 avatar server, so visitors don't contact GitHub for those either. The thanks
 to stargazers gives the count from `SHOW_FROM` stars up, and says "everyone"
