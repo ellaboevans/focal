@@ -11,7 +11,10 @@ the macOS system font, since they show macOS.
 The demos are plain HTML: each `.scene` is a small desktop whose `.fx`
 overlay sits just below the front window with `backdrop-filter`, as Focal's
 overlay does, and the script applies Focal's rules to it (toggle, peek,
-desktop click, file drag, the sweep from the pointer).
+desktop click, file drag, the sweep from the pointer). A scene's `keeps`
+option names windows kept sharp besides the front one, which is how the Side
+by side cards show pinning and app groups: those windows sit above the
+overlay too.
 
 Preview it with `python3 -m http.server -d site` and open http://localhost:8000.
 

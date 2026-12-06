@@ -295,6 +295,15 @@ h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.07; }
 .web .row div { height: 5cqw; border-radius: 0.7cqw; }
 .web .row div:nth-child(1) { background: var(--gold); } .web .row div:nth-child(2) { background: var(--green); }
 .web .row div:nth-child(3) { background: var(--teal); } .web .row div:nth-child(4) { background: var(--ember); }
+.pdf { height: 100%; padding: 1.6cqw; background: #ebe8f1; }
+.pdf .page { display: grid; gap: 0.9cqw; padding: 2cqw 2.2cqw; border-radius: 0.5cqw; background: #fff; box-shadow: 0 0.3cqw 1cqw rgb(20 10 40 / 0.12); }
+.pdf h6 { margin: 0 0 0.4cqw; font-size: 1.6cqw; letter-spacing: -0.01em; }
+.pdf .bar { height: 0.9cqw; border-radius: 0.45cqw; background: #e7e3f0; }
+.pdf .bar.s { width: 64%; }
+.pdf .q { margin: 0.4cqw 0; padding-left: 1cqw; border-left: 0.3cqw solid var(--gold); color: #5d5670; font-style: italic; line-height: 1.45; }
+/* Side by side: a pinned or grouped window says so in its title bar. */
+.tb[data-tag]::after { content: attr(data-tag); margin-left: auto; padding: 0.2cqw 0.9cqw; border-radius: 1cqw; font-size: 1cqw; font-weight: 600; color: #fff; background: var(--teal); }
+.tb[data-tag="Pinned"]::after { background: var(--violet); }
 .win.term { background: #17131f; color: #e6e0f5; }
 .win.term .tb { background: #221c30; border-color: #2e2640; color: #9d93b8; }
 .win.term pre { margin: 0; padding: 1.6cqw 2cqw; font-size: 1.3cqw; line-height: 1.6; white-space: pre; }
@@ -675,6 +684,26 @@ footer .made img { width: 22px; height: 22px; }
     </div>
   </section>
 
+  <section class="wrap" id="side-by-side" aria-labelledby="side-title">
+    <div class="head rise">
+      <div class="eyebrow">Side by side</div>
+      <h2 class="two-tone" id="side-title">Two windows, both sharp. <span>For the source beside your draft.</span></h2>
+      <p class="lede">Some work needs a second window in view. Pin it, or put its app in a group with yours. Everything else still softens.</p>
+    </div>
+    <div class="cards">
+      <article class="card rise" data-card="pin">
+        <div class="card-top"><div><h3>Pin a window</h3><p>Pin the terminal, then click the chapter. Both stay sharp and the feed behind them stays soft.</p></div><span class="chip" data-state="off"><span class="chip-words"><span data-for="on">1 pinned</span><span data-for="off">Nothing pinned</span></span></span></div>
+        <div class="scene small"></div>
+        <div class="card-foot"><span>⌃⌥⌘P pins the window in front. It stays sharp until you unpin it or quit Focal.</span><button class="linkish" type="button">Pin this window</button></div>
+      </article>
+      <article class="card rise" data-card="group">
+        <div class="card-top"><div><h3>Group apps you use together</h3><p>Notes and Preview are a group. While either one is in front, the other stays sharp too.</p></div><span class="chip" data-state="on"><span class="chip-words"><span data-for="on">Grouped</span><span data-for="off">Not grouped</span></span></span></div>
+        <div class="scene small"></div>
+        <div class="card-foot"><span>Click the feed and both blur. Make groups in More settings › App groups.</span><button class="linkish" type="button">Ungroup</button></div>
+      </article>
+    </div>
+  </section>
+
   <section class="wrap" id="features" aria-labelledby="features-title">
     <div class="head rise">
       <div class="eyebrow">And the rest</div>
@@ -862,8 +891,11 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
     downloads: `<div class="tb"><i></i><i></i><i></i><span>Downloads</span></div>
       <div class="files"><div class="file" data-file><div class="doc"></div><span>Brief.pdf</span></div>
       <div class="file" style="opacity:.5;pointer-events:none"><div class="doc"></div><span>Notes.pdf</span></div></div>`,
+    pdf: `<div class="tb"><i></i><i></i><i></i><span>Sources.pdf</span></div>
+      <div class="pdf"><div class="page"><h6>Interview notes</h6><div class="bar"></div><div class="bar"></div><div class="bar s"></div>
+      <p class="q">"I turned everything off except the page I was on."</p><div class="bar"></div><div class="bar s"></div></div></div>`,
   };
-  const NAMES = { notes: "Chapter three", web: "Today's feed", term: "Terminal", downloads: "Downloads" };
+  const NAMES = { notes: "Chapter three", web: "Today's feed", term: "Terminal", downloads: "Downloads", pdf: "Sources.pdf" };
 
   // Water droplets for Mist, scattered once.
   {
@@ -897,8 +929,11 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
   })();
 
   class Scene {
-    constructor(el, { app, windows, layout, menu = false }) {
+    constructor(el, { app, windows, layout, menu = false, keeps = () => false }) {
       this.el = el;
+      // Windows kept sharp besides the one in front, as pinning and app
+      // groups do: keeps(name, front) says whether one is, for a given front.
+      this.keeps = keeps;
       this.state = { on: true, blur: 40, tint: 20, color: "#8b6cff", texture: "grain", mono: false, gradient: false, reveal: "cursor" };
       this.bypass = new Set();     // reasons the blur steps aside: desktop, peek, drag
       this.shown = true;
@@ -949,11 +984,14 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
     get fx() { return this.slots[this.cur]; }
     get front() { return this.order[this.order.length - 1]; }
     win(name) { return this.wins.find((w) => w.dataset.win === name); }
-    // At rest: the front window above the overlay in use, the rest below.
+    sharp(name, front = this.front) { return name === front || this.keeps(name, front); }
+    sharpSet() { return new Set(this.order.filter((n) => this.sharp(n))); }
+    // At rest: the front window above the overlay in use, with any others
+    // kept sharp just under it, and the rest below the overlay.
     stack() {
       this.order.forEach((name, i) => {
         const w = this.win(name), front = i === this.order.length - 1;
-        w.style.zIndex = front ? 20 : 1 + i;
+        w.style.zIndex = front ? 20 : this.sharp(name) ? 11 + i : 1 + i;
         w.classList.toggle("front", front);
       });
       this.fx.style.zIndex = 10;
@@ -962,11 +1000,11 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
     settle() { if (this.xfade) this.xfade(); }
     focus(name, x, y) {
       this.settle();
-      const old = this.front;
+      const old = this.front, was = this.sharpSet();
       const fromDesktop = this.bypass.delete("desktop");
       if (name !== old) this.order = this.order.filter((n) => n !== name).concat(name);
       if (name !== old && this.shown && this.wanted) {
-        this.crossfade(old, name);
+        this.restage(was);
       } else {
         // Nothing to hand over: restack, and bring the blur back if a
         // desktop click had cleared it.
@@ -975,39 +1013,51 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
       }
       this.emit();
     }
-    crossfade(oldName, newName) {
+    // Change which windows are sharp with a crossfade to the spare overlay.
+    // `was` holds the windows that were sharp. Those still sharp ride above
+    // both overlays; those losing focus sit between the old overlay, fading
+    // out, and the new one, fading in; those gaining it were under the blur,
+    // so they start blurred and sharpen. The window in front tops them all.
+    restage(was) {
       const from = this.fx, to = this.slots[1 - this.cur];
-      const O = this.win(oldName), N = this.win(newName);
-      // The rest stay under the old overlay; the old window keeps its place
-      // above it; the new overlay rises over that; the new window tops all.
-      this.order.forEach((name, i) => { if (name !== oldName && name !== newName) this.win(name).style.zIndex = 1 + i; });
-      from.style.zIndex = 10; O.style.zIndex = 20; to.style.zIndex = 30; N.style.zIndex = 40;
-      O.classList.remove("front");
-      N.classList.add("front");
-      // The new window was under the blur, so it starts blurred and sharpens.
+      const sharpening = [];
+      this.order.forEach((name, i) => {
+        const w = this.win(name), now = this.sharp(name);
+        w.classList.toggle("front", name === this.front);
+        w.style.zIndex = now ? 31 + i : was.has(name) ? 11 + i : 1 + i;
+        if (now && !was.has(name)) sharpening.push(w);
+      });
+      from.style.zIndex = 10; to.style.zIndex = 30;
       const px = (this.state.blur * 0.04 * this.el.clientWidth) / 100;
-      for (const e of [to, N]) e.style.transition = "none";
+      for (const e of [to, ...sharpening]) e.style.transition = "none";
       to.style.opacity = "0";
-      N.style.filter = `blur(${px.toFixed(2)}px) grayscale(${this.state.mono ? 1 : 0})`;
-      void N.offsetWidth;
+      for (const w of sharpening) w.style.filter = `blur(${px.toFixed(2)}px) grayscale(${this.state.mono ? 1 : 0})`;
+      void to.offsetWidth;
       const t = `${XFADE}ms cubic-bezier(0.4, 0, 0.2, 1)`;
       to.style.transition = from.style.transition = `opacity ${t}`;
-      N.style.transition = `filter ${t}`;
+      for (const w of sharpening) { w.style.transition = `filter ${t}`; w.style.filter = "blur(0px) grayscale(0)"; }
       to.style.opacity = "1";
       from.style.opacity = "0";
-      N.style.filter = "blur(0px) grayscale(0)";
       const done = () => {
         clearTimeout(timer);
         this.xfade = null;
-        for (const e of [from, to, N]) e.style.transition = "none";
+        for (const e of [from, to, ...sharpening]) e.style.transition = "none";
         from.style.opacity = "0";
         to.style.opacity = "1";
-        N.style.filter = "";
+        for (const w of sharpening) w.style.filter = "";
         this.cur = 1 - this.cur;
         this.stack();
       };
       const timer = setTimeout(done, XFADE + 40);
       this.xfade = done;
+    }
+    // Pin, unpin, group or ungroup: `change` alters what keeps() answers.
+    rekeep(change) {
+      this.settle();
+      const was = this.sharpSet();
+      change();
+      if (this.shown) this.restage(was); else this.stack();
+      this.emit();
     }
     set(changes) { Object.assign(this.state, changes); this.apply(); this.emit(); }
     // Values go to custom properties registered with @property, so the
@@ -1242,6 +1292,64 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
     };
     file.addEventListener("pointerup", drop);
     file.addEventListener("pointercancel", drop);
+  }
+
+  // ---------- Side by side: pinning and app groups ----------
+  // The menu bar names the app in front, as on a Mac.
+  const APPS = { notes: "Notes", web: "Safari", term: "Terminal", pdf: "Preview" };
+  const sideCard = (name, windows, layout, keeps) => {
+    const c = document.querySelector(`[data-card="${name}"]`);
+    const s = new Scene(c.querySelector(".scene"), { app: APPS[windows.at(-1)], windows, layout, keeps });
+    const app = s.el.querySelector(".mb b");
+    s.on(() => (app.textContent = APPS[s.front]));
+    return [c, s, c.querySelector(".chip"), c.querySelector(".linkish")];
+  };
+  const tag = (s, name, text) => {
+    const tb = s.win(name).querySelector(".tb");
+    if (text) tb.dataset.tag = text; else delete tb.dataset.tag;
+  };
+
+  // Pin: the button, or ⌃⌥⌘P with the pointer over the card, pins the
+  // window in front or unpins it.
+  {
+    const pinned = new Set();
+    const [c, s, chip, btn] = sideCard("pin", ["web", "notes", "term"], [
+      { left: "16%", top: "10%", width: "50%", height: "52%" },
+      { left: "50%", top: "16%", width: "46%", height: "76%" },
+      { left: "4%", top: "32%", width: "42%", height: "60%" },
+    ], (name) => pinned.has(name));
+    const pin = () => s.rekeep(() => { const f = s.front; if (!pinned.delete(f)) pinned.add(f); });
+    s.on(() => {
+      for (const w of s.wins) tag(s, w.dataset.win, pinned.has(w.dataset.win) && "Pinned");
+      chip.dataset.state = pinned.size ? "on" : "off";
+      chip.querySelector('[data-for="on"]').textContent = `${pinned.size} pinned`;
+      btn.textContent = pinned.has(s.front) ? "Unpin this window" : "Pin this window";
+    });
+    btn.addEventListener("click", pin);
+    addEventListener("keydown", (e) => {
+      if (e.code !== "KeyP" || !e.ctrlKey || !e.altKey || !e.metaKey) return;
+      if (!c.matches(":hover") && !c.contains(document.activeElement)) return;
+      e.preventDefault();
+      pin();
+    });
+  }
+
+  // App groups: while one app of the group is in front, the others' front
+  // windows stay sharp too.
+  {
+    const group = ["pdf", "notes"];
+    let grouped = true;
+    const [, s, chip, btn] = sideCard("group", ["web", "pdf", "notes"], [
+      { left: "24%", top: "9%", width: "52%", height: "50%" },
+      { left: "4%", top: "24%", width: "42%", height: "70%" },
+      { left: "50%", top: "20%", width: "46%", height: "74%" },
+    ], (name, front) => grouped && group.includes(name) && group.includes(front));
+    s.on(() => {
+      for (const name of group) tag(s, name, grouped && "Writing");
+      chip.dataset.state = grouped ? "on" : "off";
+      btn.textContent = grouped ? "Ungroup" : "Group them";
+    });
+    btn.addEventListener("click", () => s.rekeep(() => (grouped = !grouped)));
   }
 
   // ---------- Automation: commands typed into a terminal ----------
