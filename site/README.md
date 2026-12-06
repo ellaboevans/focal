@@ -33,3 +33,14 @@ GitHub, and Vercel's CDN keeps each answer for an hour, so visitors never
 contact GitHub themselves. Change `SHOW_FROM` in `index.html` to show the
 count sooner or later. Setting `GITHUB_TOKEN` in the Vercel project lifts
 GitHub's rate limit, though the cache keeps well under it.
+
+The Community section lists everyone with a merged pull request. Each card
+shows their avatar and their latest pull request's title. `api/contributors.js`
+builds the list from merged pull requests and GitHub's contributor list, cached
+for an hour like the stars. It uses pull requests because a commit whose email
+isn't linked to a GitHub account doesn't count in GitHub's own list. The
+maintainer's card and the "You, next?" card are fixed in `index.html`.
+Avatars load from `/avatars/<id>`, which `vercel.json` rewrites to GitHub's
+avatar server, so visitors don't contact GitHub for those either. The thanks
+to stargazers gives the count from `SHOW_FROM` stars up, and says "everyone"
+below that.
