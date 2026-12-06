@@ -135,11 +135,17 @@ if ! $dry_run; then
 fi
 
 step "Making the disk image"
-stage=$(mktemp -d "${TMPDIR:-/tmp}/focal-dmg.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
-ditto "$app" "$stage/Focal.app"
-ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname "Focal" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+# dmgbuild (MIT, https://github.com/dmgbuild/dmgbuild) lays out the window:
+# the background in assets/dmg, Focal and Applications side by side, no
+# toolbar. It writes Finder's layout file itself, so no Finder window opens.
+# It's installed once into build/dmgbuild-venv, at pinned versions.
+venv="build/dmgbuild-venv"
+if [ ! -x "$venv/bin/dmgbuild" ]; then
+  python3 -m venv "$venv"
+  "$venv/bin/pip" install --quiet --disable-pip-version-check dmgbuild==2.0.0 ds_store==1.3.4 mac_alias==2.2.4 ||
+    fail "Installing dmgbuild failed (it needs the network the first time)."
+fi
+"$venv/bin/dmgbuild" -s assets/dmg/dmg-settings.py -D app="$app" -D assets=assets "Focal" "$dmg"
 printf 'Made %s\n' "$dmg"
 
 if ! $dry_run; then
