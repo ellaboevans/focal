@@ -26,3 +26,10 @@ so `site-src/toast/` bundles both into `js/toast.js` and `js/toast.css`,
 which the page loads only when a download button is about to be used. To
 rebuild after changing `site-src/toast/toast.js`, run `npm ci && npm run build`
 in that folder and commit the files in `site/js/`.
+
+The GitHub star buttons (navbar and the Get section) show the star count
+from 25 stars up. `api/stars.js` is a Vercel function that fetches it from
+GitHub, and Vercel's CDN keeps each answer for an hour, so visitors never
+contact GitHub themselves. Change `SHOW_FROM` in `index.html` to show the
+count sooner or later. Setting `GITHUB_TOKEN` in the Vercel project lifts
+GitHub's rate limit, though the cache keeps well under it.
