@@ -80,7 +80,7 @@ footer .made img { width: 22px; height: 22px; }
    moved the heading as the page loaded. */
 .intro h1 { text-wrap: wrap; max-width: 15em; }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: clamp(40px, 6vw, 88px); align-items: start; padding-bottom: clamp(80px, 10vw, 130px); }
-@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } .aside { order: -1; position: static; } }
+@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } .aside { order: -1; } }
 
 /* A timeline: one rail down the left, a dot per release. The current
    release's dot is the iris and its version is set in the iris colours;
@@ -113,6 +113,10 @@ time { color: var(--dimmer); font-size: 14px; }
 
 /* The side card: the current version, and a way around the page. */
 .aside { position: sticky; top: 88px; display: grid; gap: 14px; }
+/* One column on narrow screens: the aside sits above the releases and scrolls
+   away with them. This must come after the rule above, or sticky wins and the
+   aside slides over the release notes. */
+@media (max-width: 900px) { .aside { position: static; } }
 .card { padding: 20px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); }
 .card-label { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dimmer); }
 .now { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
