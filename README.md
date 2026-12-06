@@ -41,7 +41,7 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
 | ⌃⌥⌘E | Ignore the app in front (or stop ignoring it) |
 | ⌃⌥⌘, | Open Settings |
 
-- **Settings:** the Settings window (More settings… in the panel, or ⌃⌥⌘,) changes everything live. It is a separate app, `Focal Settings`, inside `Focal.app/Contents/Helpers`, because Focal itself never takes focus. Both read and write `~/Library/Application Support/Focal/settings.toml`, which you can still edit by hand (comments are kept); saved changes apply within a second.
+- **Settings:** More settings… in the panel (or ⌃⌥⌘,, or Settings… in the menu) shows every option in the same glass: look and tint colour, gradient, texture, displays, gestures, general, ignored apps (add any running app), shortcuts (click one and type the new keys; Delete clears, Escape cancels), and the settings file and log. Everything is saved to `~/Library/Application Support/Focal/settings.toml`, which you can still edit by hand (comments are kept); saved changes apply within a second.
 - **Log:** `~/Library/Logs/Focal/focal.log`.
 
 ## Windows: coming soon

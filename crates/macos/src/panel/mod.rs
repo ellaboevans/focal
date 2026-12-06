@@ -26,13 +26,30 @@ use objc2_core_graphics::{CGColor, CGMutablePath};
 use objc2_foundation::{NSArray, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::{CAGradientLayer, CALayer, CAShapeLayer, CATransaction, kCAGradientLayerConic};
 
-use focal_core::settings::{Edge, Texture};
+use focal_core::hotkey::{Hotkey, Key, parse_hotkey};
+use focal_core::settings::{Edge, Settings, Texture};
 
-use crate::app;
+use crate::{app, keycodes};
+
+mod more;
+pub use more::{Field, apply as apply_field, set_shortcut, swatch_name};
 
 /// What the user did in the panel.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PanelAction {
+    Back,
+    Edit(Field, i64),
+    TintPreset(usize),
+    TintHex(String),
+    Unignore(usize),
+    /// An item of "Add a running app" (1 is the first app).
+    AddIgnored(usize),
+    Record(usize),
+    /// A shortcut was typed (`Some("")` clears it), or recording was
+    /// cancelled (`None`).
+    Recorded(usize, Option<String>),
+    EditFile,
+    ShowLog,
     Power,
     IgnoreFront,
     Shake,
@@ -61,6 +78,7 @@ pub struct PanelState {
     pub mono: bool,
     pub gradient: Option<Edge>,
     pub toggle_hint: Option<String>,
+    pub settings: Settings,
 }
 
 const WIDTH: CGFloat = 344.0;
@@ -72,6 +90,8 @@ const RADIUS: CGFloat = 30.0;
 /// Clear space round the glass inside the window, so the glass's own soft
 /// shadow fades out instead of being cut off by the window's edges.
 const MARGIN: CGFloat = 40.0;
+/// The glass's height on the "More settings" page.
+const MORE_HEIGHT: CGFloat = 620.0;
 const TEXTURES: [(Texture, &str, &str); 4] = [
     (Texture::None, "None", "circle.slash"),
     (Texture::Grain, "Grain", "circle.dotted"),
@@ -242,6 +262,56 @@ define_class!(
                 app::panel_action(PanelAction::Texture(*t));
             }
         }
+        #[unsafe(method(back:))]
+        fn back(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::Back);
+        }
+        #[unsafe(method(edit:))]
+        fn edit(&self, sender: Option<&objc2_app_kit::NSControl>) {
+            let Some(c) = sender else { return };
+            let Some(field) = more::field(c.tag()) else { return };
+            let v = if let Some(sw) = c.downcast_ref::<objc2_app_kit::NSSwitch>() {
+                i64::from(sw.state() == objc2_app_kit::NSControlStateValueOn)
+            } else if let Some(seg) = c.downcast_ref::<objc2_app_kit::NSSegmentedControl>() {
+                seg.selectedSegment() as i64
+            } else {
+                c.doubleValue().round() as i64
+            };
+            app::panel_action(PanelAction::Edit(field, v));
+        }
+        #[unsafe(method(tint:))]
+        fn tint(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::TintPreset(sender.map_or(0, |b| b.tag()) as usize));
+        }
+        #[unsafe(method(hex:))]
+        fn hex(&self, sender: Option<&NSTextField>) {
+            if let Some(f) = sender {
+                app::panel_action(PanelAction::TintHex(f.stringValue().to_string()));
+            }
+        }
+        #[unsafe(method(unignore:))]
+        fn unignore(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::Unignore(sender.map_or(0, |b| b.tag()) as usize));
+        }
+        #[unsafe(method(addIgnored:))]
+        fn add_ignored(&self, sender: Option<&objc2_app_kit::NSPopUpButton>) {
+            let i = sender.map_or(0, |p| p.indexOfSelectedItem());
+            if i > 0 {
+                app::panel_action(PanelAction::AddIgnored(i as usize));
+            }
+        }
+        #[unsafe(method(record:))]
+        fn record(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::Record(sender.map_or(0, |b| b.tag()) as usize));
+        }
+        #[unsafe(method(editFile:))]
+        fn edit_file(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::EditFile);
+        }
+        #[unsafe(method(showLog:))]
+        fn show_log(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::ShowLog);
+        }
         #[unsafe(method(slider:))]
         fn slider(&self, sender: Option<&NSSlider>) {
             let Some(s) = sender else { return };
@@ -411,10 +481,16 @@ pub struct Panel {
     textures: Vec<(Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>)>,
     mono: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>),
     gradient: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
-    more: Retained<NSButton>,
+    more_button: Retained<NSButton>,
     hint: Retained<NSTextField>,
     monitor: Option<Retained<AnyObject>>,
+    key_monitor: Option<Retained<AnyObject>>,
     anchor: NSRect,
+    /// The glass, whose content is the quick tiles or `more`.
+    glass: Retained<NSView>,
+    quick: Retained<NSView>,
+    more: more::More,
+    on_more: bool,
     shown: Option<PanelState>,
     dark: Option<bool>,
 }
@@ -457,11 +533,12 @@ impl Panel {
         window.setContentView(Some(&margin));
         let glass_frame = rect(MARGIN, MARGIN, WIDTH, height);
         let content: Retained<Content> = unsafe { msg_send![super(mtm.alloc::<Content>().set_ivars(())), initWithFrame: frame] };
-        if AnyClass::get(c"NSGlassEffectView").is_some() {
+        let glass: Retained<NSView> = if AnyClass::get(c"NSGlassEffectView").is_some() {
             let glass = NSGlassEffectView::initWithFrame(mtm.alloc(), glass_frame);
             glass.setCornerRadius(RADIUS);
             glass.setContentView(Some(&content));
             margin.addSubview(&glass);
+            Retained::into_super(glass)
         } else {
             let fx = NSVisualEffectView::initWithFrame(mtm.alloc(), glass_frame);
             fx.setMaterial(NSVisualEffectMaterial::Popover);
@@ -475,7 +552,9 @@ impl Panel {
             content.setFrame(frame);
             fx.addSubview(&content);
             margin.addSubview(&fx);
-        }
+            Retained::into_super(fx)
+        };
+        let more = more::More::new(mtm, MORE_HEIGHT, &target);
 
         // Row 1: ignore the app in front, and the iris power button.
         let mut y = PAD;
@@ -606,14 +685,14 @@ impl Panel {
 
         // Footer.
         y += 64.0 + GAP;
-        let more = unsafe {
+        let more_btn = unsafe {
             NSButton::buttonWithTitle_target_action(&NSString::from_str("More settings…"), Some(&target), Some(sel!(more:)), mtm)
         };
-        more.setBordered(false);
-        more.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold })));
-        more.setFrame(rect(PAD + 4.0, y, 130.0, 22.0));
-        more.setAlignment(NSTextAlignment::Left);
-        content.addSubview(&more);
+        more_btn.setBordered(false);
+        more_btn.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold })));
+        more_btn.setFrame(rect(PAD + 4.0, y, 130.0, 22.0));
+        more_btn.setAlignment(NSTextAlignment::Left);
+        content.addSubview(&more_btn);
         let hint = label(mtm, "", 13.0, unsafe { NSFontWeightRegular });
         hint.setAlignment(NSTextAlignment::Right);
         hint.setFrame(rect(WIDTH - PAD - 4.0 - 140.0, y + 2.0, 140.0, 18.0));
@@ -622,7 +701,7 @@ impl Panel {
         Self {
             mtm,
             window,
-            _content: content,
+            _content: content.clone(),
             target,
             iris,
             ignore,
@@ -638,10 +717,15 @@ impl Panel {
             textures,
             mono: (mono_tile, mono_icon, mono_label),
             gradient: (grad_tile, grad_icon, grad_title, grad_sub),
-            more,
+            more_button: more_btn,
             hint,
             monitor: None,
+            key_monitor: None,
             anchor: NSRect::ZERO,
+            glass,
+            quick: Retained::into_super(content.clone()),
+            more,
+            on_more: false,
             shown: None,
             dark: None,
         }
@@ -658,6 +742,20 @@ impl Panel {
             self.close();
             return;
         }
+        self.open(anchor, state, false);
+    }
+
+    /// Open on the "More settings" page (or switch to it).
+    pub fn open_more(&mut self, anchor: NSRect, state: &PanelState) {
+        if self.is_open() {
+            self.show_more(state);
+        } else {
+            self.open(anchor, state, true);
+        }
+    }
+
+    fn open(&mut self, anchor: NSRect, state: &PanelState, more: bool) {
+        self.set_page(more, false);
         self.update(state);
         self.anchor = anchor;
         let size = self.window.frame().size;
@@ -691,7 +789,100 @@ impl Panel {
         point.x >= a.origin.x && point.x <= a.origin.x + a.size.width && point.y >= a.origin.y && point.y <= a.origin.y + a.size.height
     }
 
+    pub fn show_more(&mut self, state: &PanelState) {
+        self.set_page(true, true);
+        self.shown = None;
+        self.update(state);
+        self.more.scroll_to_top();
+    }
+
+    /// Redraw everything, e.g. after recording a shortcut stops.
+    pub fn refresh(&mut self, state: &PanelState) {
+        self.shown = None;
+        self.update(state);
+    }
+
+    pub fn show_quick(&mut self, state: &PanelState) {
+        self.stop_recording();
+        self.set_page(false, true);
+        self.shown = None;
+        self.update(state);
+    }
+
+    /// Swap the glass's content and resize, keeping the top edge.
+    fn set_page(&mut self, more: bool, animate: bool) {
+        self.on_more = more;
+        let height = if more { MORE_HEIGHT } else { self.quick.frame().size.height };
+        let view: &NSView = if more { &self.more.view } else { &self.quick };
+        if let Some(glass) = self.glass.downcast_ref::<NSGlassEffectView>() {
+            glass.setContentView(Some(view));
+        } else {
+            for v in self.glass.subviews().iter() {
+                v.removeFromSuperview();
+            }
+            view.setFrameOrigin(NSPoint::new(0.0, 0.0));
+            self.glass.addSubview(view);
+        }
+        let old = self.window.frame();
+        let top = old.origin.y + old.size.height;
+        let size = NSSize::new(WIDTH + 2.0 * MARGIN, height + 2.0 * MARGIN);
+        let frame = NSRect::new(NSPoint::new(old.origin.x, top - size.height), size);
+        self.glass.setFrame(rect(MARGIN, MARGIN, WIDTH, height));
+        self.window.setFrame_display_animate(frame, true, animate && self.is_open());
+    }
+
+    /// Wait for a shortcut for row `i`: the next key press with modifiers
+    /// (or an F-key). Escape cancels; Delete clears.
+    pub fn start_recording(&mut self, i: usize, state: &PanelState) {
+        self.stop_recording();
+        self.more.set_recording(Some(i));
+        let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            let e = unsafe { event.as_ref() };
+            let code = e.keyCode() as u32;
+            let flags = e.modifierFlags();
+            let ctrl = flags.contains(objc2_app_kit::NSEventModifierFlags::Control);
+            let alt = flags.contains(objc2_app_kit::NSEventModifierFlags::Option);
+            let shift = flags.contains(objc2_app_kit::NSEventModifierFlags::Shift);
+            let cmd = flags.contains(objc2_app_kit::NSEventModifierFlags::Command);
+            let plain = !(ctrl || alt || cmd);
+            let result = match keycodes::key_for_code(code) {
+                Some(Key::Escape) if plain => Some(None),
+                Some(Key::Delete) if plain => Some(Some(String::new())),
+                Some(key) => {
+                    let hk = Hotkey { ctrl, alt, shift, cmd, key };
+                    // The settings file's rules: a real modifier, or an F-key.
+                    parse_hotkey(&hk.spec()).ok().flatten().map(|_| Some(hk.spec()))
+                }
+                None => None,
+            };
+            match result {
+                // Handled after this handler returns: it removes the monitor.
+                Some(spec) => {
+                    dispatch2::DispatchQueue::main().exec_async(move || app::panel_action(PanelAction::Recorded(i, spec)))
+                }
+                None => objc2_app_kit::NSBeep(),
+            }
+            std::ptr::null_mut()
+        });
+        self.key_monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block) };
+        self.shown = None;
+        self.update(state);
+    }
+
+    pub fn stop_recording(&mut self) {
+        self.more.set_recording(None);
+        if let Some(m) = self.key_monitor.take() {
+            unsafe { NSEvent::removeMonitor(&m) };
+        }
+    }
+
+    /// The bundle ID behind item `i` of "Add a running app".
+    pub fn running_app(&self, i: usize) -> Option<String> {
+        self.more.running.get(i.checked_sub(1)?).cloned()
+    }
+
     pub fn close(&mut self) {
+        self.stop_recording();
         self.window.orderOut(None);
         if let Some(m) = self.monitor.take() {
             unsafe { NSEvent::removeMonitor(&m) };
@@ -707,6 +898,9 @@ impl Panel {
         let p = Palette::new(dark);
         CATransaction::begin();
         CATransaction::setDisableActions(true);
+        if self.on_more {
+            self.more.update(&state.settings, dark, &p);
+        }
 
         self.iris.show(state.enabled, state.blur, &p);
 
@@ -801,7 +995,7 @@ impl Panel {
             Some(Edge::Right) => "Deepest at the right",
         }));
 
-        self.more.setContentTintColor(Some(&p.ink));
+        self.more_button.setContentTintColor(Some(&p.ink));
         self.hint.setStringValue(&NSString::from_str(state.toggle_hint.as_deref().unwrap_or("")));
         self.hint.setTextColor(Some(&p.sub));
 

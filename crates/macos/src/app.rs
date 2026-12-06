@@ -31,7 +31,7 @@ use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, S
 use crate::displays::{self, Screen};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::overlay::DisplaySpaces;
-use crate::panel::{Panel, PanelAction, PanelState};
+use crate::panel::{self, Panel, PanelAction, PanelState};
 use crate::statusbar::{self, StatusBar};
 use crate::{login, windowlist};
 
@@ -169,8 +169,9 @@ pub fn status_item_clicked(secondary: bool) {
 
 /// Something was clicked or dragged in the panel.
 pub fn panel_action(action: PanelAction) {
-    if with(|c| c.panel_action(action)).is_none() {
-        DispatchQueue::main().exec_async(move || panel_action(action));
+    let again = action.clone();
+    if with(move |c| c.panel_action(action)).is_none() {
+        DispatchQueue::main().exec_async(move || panel_action(again));
     }
 }
 
@@ -298,7 +299,13 @@ impl Controller {
                 ]);
             }
             Action::SetLaunchAtLogin(on) => login::set(on),
-            Action::OpenSettings => self.open_settings(),
+            Action::OpenSettings => {
+                let state = self.panel_state();
+                match self.status.anchor(self.mtm) {
+                    Some(anchor) => self.panel.open_more(anchor, &state),
+                    None => self.open_settings(),
+                }
+            }
             Action::Quit => {
                 for d in &self.overlays {
                     d.close();
@@ -407,6 +414,14 @@ impl Controller {
             mono: s.effect.monochrome > 0,
             gradient: (s.gradient.edge != Edge::None).then_some(s.gradient.edge),
             toggle_hint: self.engine.resolved().hotkeys.toggle.map(|h| h.to_string()),
+            settings: s.clone(),
+        }
+    }
+
+    fn reveal(&self, path: &std::path::Path, edit: bool) {
+        let flag = if edit { "-t" } else { "-R" };
+        if let Err(e) = Process::new("/usr/bin/open").arg(flag).arg(path).spawn() {
+            log::error!("could not open {}: {e}", path.display());
         }
     }
 
@@ -415,12 +430,71 @@ impl Controller {
             PanelAction::Power => self.handle(Command::Toggle, Source::Menu),
             PanelAction::IgnoreFront => self.handle(Command::ToggleIgnoreFrontmost, Source::Menu),
             PanelAction::More => {
+                let state = self.panel_state();
+                self.panel.show_more(&state);
+                return;
+            }
+            PanelAction::Back => {
+                let state = self.panel_state();
+                self.panel.show_quick(&state);
+                return;
+            }
+            PanelAction::Unignore(i) => {
+                if let Some(id) = self.engine.settings().rules.ignored_apps.get(i).cloned() {
+                    self.handle(Command::UnignoreApp(id), Source::Menu);
+                }
+            }
+            PanelAction::AddIgnored(i) => {
+                if let Some(id) = self.panel.running_app(i) {
+                    self.handle(Command::IgnoreApp(id), Source::Menu);
+                }
+            }
+            PanelAction::Record(i) => {
+                let state = self.panel_state();
+                self.panel.start_recording(i, &state);
+                return;
+            }
+            PanelAction::EditFile => {
                 self.panel.close();
-                self.open_settings();
+                self.reveal(&self.file.path.clone(), true);
+                return;
+            }
+            PanelAction::ShowLog => {
+                self.panel.close();
+                let log = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Library/Logs/Focal/focal.log");
+                self.reveal(&log, false);
                 return;
             }
             change => {
                 let mut s = self.engine.settings().clone();
+                match change.clone() {
+                    PanelAction::Edit(field, v) => panel::apply_field(&mut s, field, v),
+                    PanelAction::TintPreset(i) => {
+                        if let Some(name) = panel::swatch_name(i) {
+                            s.effect.tint = name;
+                        }
+                    }
+                    PanelAction::TintHex(text) => {
+                        let text = text.trim().to_lowercase();
+                        if focal_core::color::parse_tint(&text).is_err() {
+                            objc2_app_kit::NSBeep();
+                            return;
+                        }
+                        s.effect.tint = text;
+                    }
+                    PanelAction::Recorded(i, spec) => {
+                        self.panel.stop_recording();
+                        match spec {
+                            Some(spec) => panel::set_shortcut(&mut s, i, spec),
+                            None => {
+                                let state = self.panel_state();
+                                self.panel.refresh(&state);
+                                return;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
                 let e = &mut s.effect;
                 match change {
                     PanelAction::Shake => s.gestures.shake_toggle = !s.gestures.shake_toggle,
@@ -453,7 +527,7 @@ impl Controller {
                             }
                         }
                     }
-                    PanelAction::Power | PanelAction::IgnoreFront | PanelAction::More => unreachable!(),
+                    _ => {}
                 }
                 self.change_settings(s);
             }

@@ -1,0 +1,755 @@
+//! "More settings": every option, in the panel's glass, scrolling under a
+//! header with a back arrow. Controls are built once and updated in place,
+//! so a redraw never interrupts a drag. Only the ignored-apps card is
+//! rebuilt, when its list changes.
+
+use objc2::rc::Retained;
+use objc2::{MainThreadMarker, Message, msg_send, sel};
+use objc2_app_kit::{
+    NSControlStateValueOff, NSControlStateValueOn, NSFontWeightRegular, NSFontWeightSemibold, NSImageView, NSPopUpButton,
+    NSScrollView, NSScrollerStyle, NSSegmentStyle, NSSegmentSwitchTracking, NSSegmentedControl, NSSwitch, NSTextAlignment,
+    NSTextField, NSView, NSWorkspace,
+};
+use objc2_core_foundation::CGFloat;
+use objc2_foundation::{NSBundle, NSString, ns_string};
+
+use focal_core::color::{PRESETS, parse_tint};
+use focal_core::hotkey::parse_hotkey;
+use focal_core::settings::{ClickAction, DisplayMode, Edge, Settings, Texture};
+
+use super::{Content, Palette, Slider, Target, Tile, amber, label, rect, rgba, symbol, tile};
+
+/// A setting with a switch, slider or segmented control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    BlurFree,
+    TintOpacity,
+    Mono,
+    Opacity,
+    Fade,
+    Edge,
+    Reach,
+    Softness,
+    Texture,
+    TextureStrength,
+    FocusedOnly,
+    Shake,
+    Peek,
+    Sensitivity,
+    StartEnabled,
+    LaunchAtLogin,
+    ClickMenu,
+}
+
+enum Kind {
+    Switch,
+    /// Range and how the value reads.
+    Slider(i64, i64, fn(i64) -> String),
+    Segments(&'static [&'static str]),
+}
+
+struct Row {
+    field: Field,
+    title: &'static str,
+    detail: Option<&'static str>,
+    kind: Kind,
+}
+
+const EDGES: [Edge; 5] = [Edge::None, Edge::Top, Edge::Bottom, Edge::Left, Edge::Right];
+const TEXTURES: [Texture; 4] = [Texture::None, Texture::Grain, Texture::Frost, Texture::Mist];
+
+fn percent(v: i64) -> String {
+    format!("{v}%")
+}
+fn plain(v: i64) -> String {
+    v.to_string()
+}
+fn seconds(v: i64) -> String {
+    format!("{:.2} s", v as f64 / 1000.0)
+}
+
+/// Every row, by tag: a control's tag is its index here.
+const ROWS: [Row; 17] = [
+    Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
+    Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
+    Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
+    Row { field: Field::Opacity, title: "Opacity", detail: None, kind: Kind::Slider(0, 100, percent) },
+    Row { field: Field::Fade, title: "Fade", detail: None, kind: Kind::Slider(0, 1000, seconds) },
+    Row { field: Field::Edge, title: "Deepest at", detail: None, kind: Kind::Segments(&["Off", "Top", "Bottom", "Left", "Right"]) },
+    Row { field: Field::Reach, title: "Reach", detail: None, kind: Kind::Slider(0, 100, percent) },
+    Row { field: Field::Softness, title: "Softness", detail: None, kind: Kind::Slider(0, 100, percent) },
+    Row { field: Field::Texture, title: "Surface", detail: None, kind: Kind::Segments(&["None", "Grain", "Frost", "Mist"]) },
+    Row { field: Field::TextureStrength, title: "Strength", detail: None, kind: Kind::Slider(0, 100, percent) },
+    Row {
+        field: Field::FocusedOnly,
+        title: "What stays sharp",
+        detail: None,
+        kind: Kind::Segments(&["Each display's window", "Focused window"]),
+    },
+    Row { field: Field::Shake, title: "Shake to toggle", detail: Some("Shake the pointer to turn it on or off"), kind: Kind::Switch },
+    Row { field: Field::Peek, title: "Hold ⇧ and shake to peek", detail: Some("See behind the blur while Shift is down"), kind: Kind::Switch },
+    Row { field: Field::Sensitivity, title: "Sensitivity", detail: None, kind: Kind::Slider(1, 10, plain) },
+    Row { field: Field::StartEnabled, title: "Blur when Focal starts", detail: None, kind: Kind::Switch },
+    Row { field: Field::LaunchAtLogin, title: "Launch at login", detail: None, kind: Kind::Switch },
+    Row { field: Field::ClickMenu, title: "Clicking the menu-bar icon", detail: None, kind: Kind::Segments(&["Opens this panel", "Opens the menu"]) },
+];
+
+/// Sections of `ROWS`, by index range; `None` titles continue a card.
+const SECTIONS: [(&str, std::ops::Range<usize>); 6] = [
+    ("LOOK", 0..5),
+    ("GRADIENT", 5..8),
+    ("TEXTURE", 8..10),
+    ("DISPLAYS", 10..11),
+    ("GESTURES", 11..14),
+    ("GENERAL", 14..17),
+];
+
+pub fn field(tag: isize) -> Option<Field> {
+    ROWS.get(usize::try_from(tag).ok()?).map(|r| r.field)
+}
+
+/// The value a control shows for `f`.
+pub fn value(s: &Settings, f: Field) -> i64 {
+    let b = |v: bool| i64::from(v);
+    match f {
+        Field::BlurFree => b(s.effect.blur_free),
+        Field::TintOpacity => s.effect.tint_opacity,
+        Field::Mono => s.effect.monochrome,
+        Field::Opacity => s.effect.opacity,
+        Field::Fade => s.effect.fade_ms,
+        Field::Edge => EDGES.iter().position(|e| *e == s.gradient.edge).unwrap_or(0) as i64,
+        Field::Reach => s.gradient.reach,
+        Field::Softness => s.gradient.softness,
+        Field::Texture => TEXTURES.iter().position(|t| *t == s.effect.texture).unwrap_or(0) as i64,
+        Field::TextureStrength => s.effect.texture_strength,
+        Field::FocusedOnly => b(s.displays.mode == DisplayMode::Global),
+        Field::Shake => b(s.gestures.shake_toggle),
+        Field::Peek => b(s.gestures.shake_peek),
+        Field::Sensitivity => s.gestures.sensitivity,
+        Field::StartEnabled => b(s.general.start_enabled),
+        Field::LaunchAtLogin => b(s.general.launch_at_login),
+        Field::ClickMenu => b(s.general.menu_bar_click == ClickAction::Menu),
+    }
+}
+
+/// Set `f` to `v` (as `value` gives it).
+pub fn apply(s: &mut Settings, f: Field, v: i64) {
+    let on = v != 0;
+    let pick = |n: usize| usize::try_from(v).unwrap_or(0).min(n - 1);
+    match f {
+        Field::BlurFree => s.effect.blur_free = on,
+        Field::TintOpacity => s.effect.tint_opacity = v,
+        Field::Mono => s.effect.monochrome = v,
+        Field::Opacity => s.effect.opacity = v,
+        Field::Fade => s.effect.fade_ms = v,
+        Field::Edge => s.gradient.edge = EDGES[pick(EDGES.len())],
+        Field::Reach => s.gradient.reach = v,
+        Field::Softness => s.gradient.softness = v,
+        Field::Texture => s.effect.texture = TEXTURES[pick(TEXTURES.len())],
+        Field::TextureStrength => s.effect.texture_strength = v,
+        Field::FocusedOnly => s.displays.mode = if on { DisplayMode::Global } else { DisplayMode::PerScreen },
+        Field::Shake => s.gestures.shake_toggle = on,
+        Field::Peek => s.gestures.shake_peek = on,
+        Field::Sensitivity => s.gestures.sensitivity = v,
+        Field::StartEnabled => s.general.start_enabled = on,
+        Field::LaunchAtLogin => s.general.launch_at_login = on,
+        Field::ClickMenu => s.general.menu_bar_click = if on { ClickAction::Menu } else { ClickAction::Toggle },
+    }
+}
+
+/// Tint swatches: the accent, then the presets.
+pub fn swatch_name(i: usize) -> Option<String> {
+    if i == 0 {
+        return Some("accent".into());
+    }
+    PRESETS.get(i - 1).map(|(name, _)| (*name).to_string())
+}
+
+pub const SHORTCUTS: [&str; 3] = ["Turn the blur on or off", "Ignore the app in front", "Open settings"];
+
+pub fn shortcut_spec(s: &Settings, i: usize) -> &str {
+    [&s.hotkeys.toggle, &s.hotkeys.ignore_app, &s.hotkeys.settings][i]
+}
+
+pub fn set_shortcut(s: &mut Settings, i: usize, spec: String) {
+    *[&mut s.hotkeys.toggle, &mut s.hotkeys.ignore_app, &mut s.hotkeys.settings][i] = spec;
+}
+
+fn shortcut_text(spec: &str) -> String {
+    match parse_hotkey(spec) {
+        Ok(Some(hk)) => hk.to_string(),
+        Ok(None) => "None".into(),
+        Err(_) => "Invalid".into(),
+    }
+}
+
+/// The display name of an installed app, from its bundle ID.
+pub fn app_name(id: &str) -> String {
+    let named = || {
+        let url = NSWorkspace::sharedWorkspace().URLForApplicationWithBundleIdentifier(&NSString::from_str(id))?;
+        let bundle = NSBundle::bundleWithURL(&url)?;
+        for key in [ns_string!("CFBundleDisplayName"), ns_string!("CFBundleName")] {
+            if let Some(v) = bundle.objectForInfoDictionaryKey(key).and_then(|v| v.downcast::<NSString>().ok()) {
+                return Some(v.to_string());
+            }
+        }
+        url.URLByDeletingPathExtension()?.lastPathComponent().map(|s| s.to_string())
+    };
+    named().unwrap_or_else(|| id.rsplit('.').next().unwrap_or(id).to_string())
+}
+
+fn app_icon(id: &str) -> Option<Retained<objc2_app_kit::NSImage>> {
+    let ws = NSWorkspace::sharedWorkspace();
+    let url = ws.URLForApplicationWithBundleIdentifier(&NSString::from_str(id))?;
+    let path = url.path()?;
+    Some(ws.iconForFile(&path))
+}
+
+const W: CGFloat = super::WIDTH;
+const PAD: CGFloat = super::PAD;
+/// Inside a card.
+const CARD_PAD: CGFloat = 14.0;
+const CARD_W: CGFloat = W - 2.0 * PAD;
+const ROW_W: CGFloat = CARD_W - 2.0 * CARD_PAD;
+pub const HEADER: CGFloat = 54.0;
+
+enum Control {
+    Switch(Retained<NSSwitch>),
+    Slider(Retained<Slider>, Retained<NSTextField>, fn(i64) -> String),
+    Segments(Retained<NSSegmentedControl>),
+}
+
+/// A card: its view and how tall it is.
+struct Card {
+    view: Retained<NSView>,
+    title: Retained<NSTextField>,
+}
+
+pub struct More {
+    mtm: MainThreadMarker,
+    pub view: Retained<NSView>,
+    scroll: Retained<NSScrollView>,
+    doc: Retained<Content>,
+    header_title: Retained<NSTextField>,
+    header_sub: Retained<NSTextField>,
+    back: Retained<Tile>,
+    back_icon: Retained<NSImageView>,
+    controls: Vec<Control>,
+    cards: Vec<Card>,
+    inks: Vec<Retained<NSTextField>>,
+    subs: Vec<Retained<NSTextField>>,
+    icons: Vec<Retained<NSImageView>>,
+    chips: Vec<Retained<Tile>>,
+    swatches: Vec<Retained<Tile>>,
+    hex: Retained<NSTextField>,
+    keys: Vec<(Retained<Tile>, Retained<NSTextField>)>,
+    edit_file: (Retained<Tile>, Retained<NSTextField>),
+    show_log: (Retained<Tile>, Retained<NSTextField>),
+    /// The ignored-apps card is rebuilt when the list changes.
+    ignored_card: Card,
+    ignored_shown: Option<Vec<String>>,
+    ignored_rows: Vec<Retained<NSView>>,
+    add_app: Retained<NSPopUpButton>,
+    /// Bundle IDs behind the "Add a running app" items, after the title.
+    pub running: Vec<String>,
+    recording: Option<usize>,
+    target: Retained<Target>,
+    palette_dark: Option<bool>,
+}
+
+/// Views and their frames within a row.
+type Placed = Vec<(Retained<NSView>, objc2_foundation::NSRect)>;
+
+fn as_view(v: &impl AsRef<NSView>) -> Retained<NSView> {
+    v.as_ref().retain()
+}
+
+fn add(parent: &NSView, views: &[&NSView]) {
+    for v in views {
+        parent.addSubview(v);
+    }
+}
+
+fn small_button(mtm: MainThreadMarker, frame: objc2_foundation::NSRect, text: &str, target: &Target, action: objc2::runtime::Sel) -> (Retained<Tile>, Retained<NSTextField>) {
+    let t = tile(mtm, frame, target, action, text);
+    let l = label(mtm, text, 12.0, unsafe { NSFontWeightSemibold });
+    l.setAlignment(NSTextAlignment::Center);
+    l.setFrame(rect(0.0, (frame.size.height - 16.0) / 2.0, frame.size.width, 16.0));
+    t.addSubview(&l);
+    (t, l)
+}
+
+impl More {
+    pub fn new(mtm: MainThreadMarker, height: CGFloat, target: &Target) -> Self {
+        let view = NSView::initWithFrame(mtm.alloc(), rect(0.0, 0.0, W, height));
+        let flipped: Retained<Content> =
+            unsafe { msg_send![super(mtm.alloc::<Content>().set_ivars(())), initWithFrame: rect(0.0, 0.0, W, HEADER)] };
+
+        // Header: back arrow and title, fixed above the scrolling cards.
+        let back = tile(mtm, rect(PAD, 12.0, 32.0, 32.0), target, sel!(back:), "Back to the quick panel");
+        let back_icon = symbol(mtm, "chevron.left", 13.0);
+        back_icon.setFrame(rect(8.0, 8.0, 16.0, 16.0));
+        back.addSubview(&back_icon);
+        let header_title = label(mtm, "Settings", 17.0, unsafe { NSFontWeightSemibold });
+        header_title.setFrame(rect(PAD + 44.0, 18.0, 120.0, 22.0));
+        let header_sub = label(mtm, "Changes apply at once", 12.0, unsafe { NSFontWeightRegular });
+        header_sub.setAlignment(NSTextAlignment::Right);
+        header_sub.setFrame(rect(W - PAD - 160.0, 21.0, 156.0, 17.0));
+        add(&flipped, &[&back, &header_title, &header_sub]);
+
+        // `view` is not flipped: the header sits at its top.
+        flipped.setFrame(rect(0.0, height - HEADER, W, HEADER));
+        view.addSubview(&flipped);
+
+        let scroll = NSScrollView::initWithFrame(mtm.alloc(), rect(0.0, 0.0, W, height - HEADER));
+        scroll.setDrawsBackground(false);
+        scroll.setHasVerticalScroller(true);
+        scroll.setAutohidesScrollers(true);
+        scroll.setScrollerStyle(NSScrollerStyle::Overlay);
+        let doc: Retained<Content> =
+            unsafe { msg_send![super(mtm.alloc::<Content>().set_ivars(())), initWithFrame: rect(0.0, 0.0, W, 100.0)] };
+        scroll.setDocumentView(Some(&doc));
+        view.addSubview(&scroll);
+
+        let mut inks = vec![header_title.clone()];
+        let mut subs = vec![header_sub.clone()];
+        let mut icons = vec![];
+        let mut chips = vec![back.clone()];
+        let mut controls = Vec::new();
+        let mut cards = Vec::new();
+
+        let new_card = |title: &str| {
+            let v = NSView::initWithFrame(mtm.alloc(), rect(PAD, 0.0, CARD_W, 10.0));
+            v.setWantsLayer(true);
+            if let Some(layer) = v.layer() {
+                layer.setCornerRadius(22.0);
+                layer.setBorderWidth(1.0);
+            }
+            let t = label(mtm, title, 11.0, unsafe { NSFontWeightSemibold });
+            Card { view: v, title: t }
+        };
+
+        let mut swatches = Vec::new();
+        let hex = NSTextField::initWithFrame(mtm.alloc(), rect(0.0, 0.0, 96.0, 24.0));
+        for (title, range) in SECTIONS {
+            let card = new_card(title);
+            // Rows are placed top-down; the card is not flipped, so they
+            // are placed once its height is known.
+            let mut placed: Vec<(CGFloat, Placed)> = Vec::new();
+            let mut y = CARD_PAD;
+            let mut put = |h: CGFloat, items: Placed, y: &mut CGFloat| {
+                placed.push((*y, items));
+                *y += h + 10.0;
+            };
+            if title == "LOOK" {
+                // Tint colour: swatches and a custom value.
+                let l = label(mtm, "Tint colour", 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+                inks.push(l.clone());
+                let mut items: Placed = vec![(as_view(&l), rect(0.0, 0.0, ROW_W, 19.0))];
+                let n = PRESETS.len() + 1;
+                let size = 22.0;
+                let gap = (ROW_W - size * n as CGFloat) / (n as CGFloat - 1.0);
+                for i in 0..n {
+                    let name = swatch_name(i).unwrap_or_default();
+                    let t = tile(mtm, rect(0.0, 0.0, size, size), target, sel!(tint:), &name);
+                    t.setTag(i as isize);
+                    if let Some(layer) = t.layer() {
+                        layer.setCornerRadius(size / 2.0);
+                        let fill = PRESETS.get(i.wrapping_sub(1)).map(|(_, hex)| *hex);
+                        let c = match fill {
+                            Some(h) => rgba(((h >> 16) & 255) as f64 / 255.0, ((h >> 8) & 255) as f64 / 255.0, (h & 255) as f64 / 255.0, 1.0),
+                            None => objc2_app_kit::NSColor::controlAccentColor().CGColor().into(),
+                        };
+                        layer.setBackgroundColor(Some(&c));
+                    }
+                    items.push((as_view(&t.clone()), rect(i as CGFloat * (size + gap), 28.0, size, size)));
+                    swatches.push(t);
+                }
+                put(50.0, items, &mut y);
+                let l = label(mtm, "Custom colour", 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+                inks.push(l.clone());
+                hex.setPlaceholderString(Some(ns_string!("#rrggbb")));
+                hex.setBezeled(true);
+                hex.setFont(Some(&objc2_app_kit::NSFont::monospacedSystemFontOfSize_weight(12.0, unsafe { NSFontWeightRegular })));
+                unsafe {
+                    hex.setTarget(Some(target));
+                    hex.setAction(Some(sel!(hex:)));
+                }
+                put(
+                    24.0,
+                    vec![
+                        (as_view(&l), rect(0.0, 3.0, 150.0, 19.0)),
+                        (as_view(&hex.clone()), rect(ROW_W - 96.0, 0.0, 96.0, 24.0)),
+                    ],
+                    &mut y,
+                );
+            }
+            for i in range.clone() {
+                let row = &ROWS[i];
+                let l = label(mtm, row.title, 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+                inks.push(l.clone());
+                let l: Retained<NSView> = as_view(&l);
+                match row.kind {
+                    Kind::Switch => {
+                        let sw = NSSwitch::initWithFrame(mtm.alloc(), rect(0.0, 0.0, 40.0, 24.0));
+                        // The native switch's own size, so it ends at the card's padding.
+                        let fit = sw.fittingSize();
+                        let (sw_w, sw_h) = (fit.width.max(30.0), fit.height.max(18.0));
+                        sw.setTag(i as isize);
+                        unsafe {
+                            sw.setTarget(Some(target));
+                            sw.setAction(Some(sel!(edit:)));
+                        }
+                        let h = if row.detail.is_some() { 38.0 } else { 24.0 };
+                        let mut items = vec![(l, rect(0.0, if row.detail.is_some() { 0.0 } else { 3.0 }, ROW_W - 52.0, 19.0))];
+                        if let Some(d) = row.detail {
+                            let dl = label(mtm, d, 12.0, unsafe { NSFontWeightRegular });
+                            subs.push(dl.clone());
+                            items.push((as_view(&dl), rect(0.0, 20.0, ROW_W - 52.0, 17.0)));
+                        }
+                        items.push((as_view(&sw), rect(ROW_W - sw_w, (h - sw_h) / 2.0, sw_w, sw_h)));
+                        put(h, items, &mut y);
+                        controls.push(Control::Switch(sw));
+                    }
+                    Kind::Slider(min, max, fmt) => {
+                        let s: Retained<Slider> =
+                            unsafe { msg_send![super(mtm.alloc::<Slider>().set_ivars(())), initWithFrame: rect(0.0, 0.0, 150.0, 24.0)] };
+                        s.setMinValue(min as f64);
+                        s.setMaxValue(max as f64);
+                        s.setContinuous(true);
+                        s.setTag(i as isize);
+                        s.setTrackFillColor(Some(&amber()));
+                        s.setTintProminence(objc2_app_kit::NSTintProminence::Primary);
+                        unsafe {
+                            s.setTarget(Some(target));
+                            s.setAction(Some(sel!(edit:)));
+                        }
+                        let v = label(mtm, "", 12.0, unsafe { NSFontWeightRegular });
+                        v.setAlignment(NSTextAlignment::Right);
+                        subs.push(v.clone());
+                        put(
+                            24.0,
+                            vec![
+                                (l, rect(0.0, 3.0, 100.0, 19.0)),
+                                (as_view(&s.clone()), rect(100.0, 0.0, ROW_W - 100.0 - 50.0, 24.0)),
+                                (as_view(&v.clone()), rect(ROW_W - 46.0, 4.0, 46.0, 17.0)),
+                            ],
+                            &mut y,
+                        );
+                        controls.push(Control::Slider(s, v, fmt));
+                    }
+                    Kind::Segments(labels) => {
+                        let seg = NSSegmentedControl::new(mtm);
+                        seg.setSegmentCount(labels.len() as isize);
+                        for (j, t) in labels.iter().enumerate() {
+                            seg.setLabel_forSegment(&NSString::from_str(t), j as isize);
+                            seg.setWidth_forSegment((ROW_W - 4.0) / labels.len() as CGFloat, j as isize);
+                        }
+                        seg.setTrackingMode(NSSegmentSwitchTracking::SelectOne);
+                        seg.setSegmentStyle(NSSegmentStyle::Automatic);
+                        seg.setTag(i as isize);
+                        unsafe {
+                            seg.setTarget(Some(target));
+                            seg.setAction(Some(sel!(edit:)));
+                        }
+                        put(
+                            50.0,
+                            vec![(l, rect(0.0, 0.0, ROW_W, 19.0)), (as_view(&seg.clone()), rect(0.0, 25.0, ROW_W, 24.0))],
+                            &mut y,
+                        );
+                        controls.push(Control::Segments(seg));
+                    }
+                }
+            }
+            let height = y - 10.0 + CARD_PAD;
+            card.view.setFrameSize(objc2_foundation::NSSize::new(CARD_W, height));
+            for (top, items) in placed {
+                for (v, f) in items {
+                    v.setFrame(rect(CARD_PAD + f.origin.x, height - top - f.origin.y - f.size.height, f.size.width, f.size.height));
+                    card.view.addSubview(&v);
+                }
+            }
+            subs.push(card.title.clone());
+            cards.push(card);
+        }
+
+        // Shortcuts: click to record.
+        let card = new_card("SHORTCUTS");
+        let mut keys = Vec::new();
+        let h = CARD_PAD * 2.0 + 3.0 * 28.0 + 2.0 * 10.0;
+        card.view.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
+        for (i, name) in SHORTCUTS.iter().enumerate() {
+            let top = CARD_PAD + i as CGFloat * 38.0;
+            let l = label(mtm, name, 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+            l.setFrame(rect(CARD_PAD, h - top - 23.0, ROW_W - 120.0, 19.0));
+            inks.push(l.clone());
+            let (t, kl) = small_button(mtm, rect(CARD_PAD + ROW_W - 112.0, h - top - 28.0, 112.0, 28.0), "", target, sel!(record:));
+            t.setTag(i as isize);
+            chips.push(t.clone());
+            card.view.addSubview(&l);
+            card.view.addSubview(&t);
+            keys.push((t, kl));
+        }
+        subs.push(card.title.clone());
+        cards.push(card);
+
+        // About: the settings file and the log.
+        let card = new_card("ABOUT");
+        let h = CARD_PAD * 2.0 + 30.0;
+        card.view.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
+        let name = label(mtm, &format!("Focal {}", env!("CARGO_PKG_VERSION")), 14.0, unsafe { NSFontWeightSemibold });
+        name.setFrame(rect(CARD_PAD, h - CARD_PAD - 24.0, 110.0, 19.0));
+        inks.push(name.clone());
+        let edit_file = small_button(mtm, rect(CARD_W - CARD_PAD - 200.0, h - CARD_PAD - 28.0, 104.0, 28.0), "Edit as Text", target, sel!(editFile:));
+        let show_log = small_button(mtm, rect(CARD_W - CARD_PAD - 88.0, h - CARD_PAD - 28.0, 88.0, 28.0), "Show Log", target, sel!(showLog:));
+        chips.push(edit_file.0.clone());
+        chips.push(show_log.0.clone());
+        add(&card.view, &[&name, &edit_file.0, &show_log.0]);
+        subs.push(card.title.clone());
+        cards.push(card);
+
+        // Ignored apps: rows built in `show_ignored`, then a pop-up to add one.
+        let ignored_card = new_card("IGNORED APPS");
+        subs.push(ignored_card.title.clone());
+        let add_app = NSPopUpButton::initWithFrame_pullsDown(mtm.alloc(), rect(0.0, 0.0, 180.0, 26.0), true);
+        unsafe {
+            add_app.setTarget(Some(target));
+            add_app.setAction(Some(sel!(addIgnored:)));
+        }
+
+        for c in &cards {
+            doc.addSubview(&c.title);
+            doc.addSubview(&c.view);
+        }
+        doc.addSubview(&ignored_card.title);
+        doc.addSubview(&ignored_card.view);
+        let _ = &icons;
+        icons.push(back_icon.clone());
+
+        let more = Self {
+            mtm,
+            view,
+            scroll,
+            doc,
+            header_title,
+            header_sub,
+            back,
+            back_icon,
+            controls,
+            cards,
+            inks,
+            subs,
+            icons,
+            chips,
+            swatches,
+            hex,
+            keys,
+            edit_file,
+            show_log,
+            ignored_card,
+            ignored_shown: None,
+            ignored_rows: Vec::new(),
+            add_app,
+            running: Vec::new(),
+            recording: None,
+            target: target.retain(),
+            palette_dark: None,
+        };
+        more.layout();
+        more
+    }
+
+    /// Stack the cards top to bottom, the ignored apps last.
+    fn layout(&self) {
+        let mut y = 4.0;
+        for c in self.cards.iter().take(6).chain(std::iter::once(&self.ignored_card)).chain(self.cards.iter().skip(6)) {
+            c.title.setFrame(rect(PAD + 14.0, y, CARD_W - 28.0, 15.0));
+            y += 21.0;
+            let h = c.view.frame().size.height;
+            c.view.setFrameOrigin(objc2_foundation::NSPoint::new(PAD, y));
+            y += h + 18.0;
+        }
+        self.doc.setFrameSize(objc2_foundation::NSSize::new(W, y));
+    }
+
+    pub fn scroll_to_top(&self) {
+        self.doc.scrollPoint(objc2_foundation::NSPoint::new(0.0, 0.0));
+    }
+
+    /// Rebuild the ignored-apps card for `ids`.
+    fn show_ignored(&mut self, ids: &[String], p: &Palette) {
+        for v in self.ignored_rows.drain(..) {
+            v.removeFromSuperview();
+        }
+        let mtm = self.mtm;
+        let card = &self.ignored_card.view;
+        let rows = ids.len().max(1);
+        let h = CARD_PAD * 2.0 + rows as CGFloat * 36.0 + 34.0;
+        card.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
+        if ids.is_empty() {
+            let l = label(mtm, "No ignored apps", 14.0, unsafe { NSFontWeightRegular });
+            l.setFrame(rect(CARD_PAD, h - CARD_PAD - 26.0, ROW_W, 19.0));
+            l.setTextColor(Some(&p.sub));
+            card.addSubview(&l);
+            self.ignored_rows.push(as_view(&l));
+        }
+        for (i, id) in ids.iter().enumerate() {
+            let top = CARD_PAD + i as CGFloat * 36.0;
+            let icon = NSImageView::initWithFrame(mtm.alloc(), rect(CARD_PAD, h - top - 30.0, 28.0, 28.0));
+            icon.setImage(app_icon(id).as_deref());
+            let l = label(mtm, &app_name(id), 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+            l.setFrame(rect(CARD_PAD + 38.0, h - top - 24.0, ROW_W - 38.0 - 90.0, 19.0));
+            l.setTextColor(Some(&p.ink));
+            let (t, tl) = small_button(mtm, rect(CARD_PAD + ROW_W - 80.0, h - top - 28.0, 80.0, 26.0), "Remove", &self.target, sel!(unignore:));
+            t.setTag(i as isize);
+            super::paint(&t, &p.tile, &p.tile_edge);
+            tl.setTextColor(Some(&p.ink));
+            add(card, &[&icon, &l, &t]);
+            self.ignored_rows.push(as_view(&icon));
+            self.ignored_rows.push(as_view(&l));
+            self.ignored_rows.push(as_view(&t));
+        }
+        self.add_app.setFrame(rect(CARD_PAD + 1.0, CARD_PAD - 2.0, 200.0, 26.0));
+        if unsafe { self.add_app.superview() }.is_none() {
+            card.addSubview(&self.add_app);
+        }
+        self.layout();
+    }
+
+    /// Refill "Add a running app" with regular apps not yet ignored.
+    fn refresh_running(&mut self, s: &Settings) {
+        let own = std::process::id() as i32;
+        let mut apps: Vec<(String, String)> = NSWorkspace::sharedWorkspace()
+            .runningApplications()
+            .iter()
+            .filter(|a| a.activationPolicy() == objc2_app_kit::NSApplicationActivationPolicy::Regular && a.processIdentifier() != own)
+            .filter_map(|a| {
+                let id = a.bundleIdentifier()?.to_string();
+                let name = a.localizedName().map(|n| n.to_string()).unwrap_or_else(|| id.clone());
+                Some((id, name))
+            })
+            .filter(|(id, _)| !s.is_ignored(id))
+            .collect();
+        apps.sort_by_key(|(_, name)| name.to_lowercase());
+        apps.dedup_by(|a, b| a.0 == b.0);
+        let ids: Vec<String> = apps.iter().map(|(id, _)| id.clone()).collect();
+        if ids == self.running && self.add_app.numberOfItems() > 0 {
+            return;
+        }
+        self.add_app.removeAllItems();
+        // A pull-down shows its first item as the title.
+        self.add_app.addItemWithTitle(ns_string!("Add a running app…"));
+        for (_, name) in &apps {
+            self.add_app.addItemWithTitle(&NSString::from_str(name));
+        }
+        self.running = ids;
+    }
+
+    pub fn set_recording(&mut self, i: Option<usize>) {
+        self.recording = i;
+    }
+
+    /// Show `s`. Controls being dragged are left alone by AppKit.
+    pub fn update(&mut self, s: &Settings, dark: bool, p: &Palette) {
+        let recolour = self.palette_dark != Some(dark);
+        if recolour {
+            for l in &self.inks {
+                l.setTextColor(Some(&p.ink));
+            }
+            for l in &self.subs {
+                l.setTextColor(Some(&p.sub));
+            }
+            for i in &self.icons {
+                i.setContentTintColor(Some(&p.ink));
+            }
+            for c in self.cards.iter().chain(std::iter::once(&self.ignored_card)) {
+                super::paint(&c.view, &p.tile, &p.tile_edge);
+            }
+            for c in &self.chips {
+                super::paint(c, &p.tile, &p.tile_edge);
+            }
+            for (_, l) in self.keys.iter().chain([&self.edit_file, &self.show_log]) {
+                l.setTextColor(Some(&p.ink));
+            }
+            self.ignored_shown = None;
+            self.palette_dark = Some(dark);
+        }
+        for (row, control) in ROWS.iter().zip(&self.controls) {
+            let v = value(s, row.field);
+            match control {
+                Control::Switch(sw) => sw.setState(if v != 0 { NSControlStateValueOn } else { NSControlStateValueOff }),
+                Control::Slider(sl, l, fmt) => {
+                    sl.setDoubleValue(v as f64);
+                    l.setStringValue(&NSString::from_str(&fmt(v)));
+                }
+                Control::Segments(seg) => seg.setSelectedSegment(v as isize),
+            }
+        }
+        // The sensitivity warning (S8).
+        if let Some(Control::Slider(_, l, _)) = self.controls.get(13) {
+            let warn = s.gestures.sensitivity >= 8;
+            let orange = super::ns(0.95, 0.45, 0.2, 1.0);
+            l.setTextColor(Some(if warn { &orange } else { &p.sub }));
+            if warn {
+                l.setStringValue(&NSString::from_str(&format!("{} !", s.gestures.sensitivity)));
+            }
+        }
+        let tint = s.effect.tint.to_lowercase();
+        for (i, t) in self.swatches.iter().enumerate() {
+            let on = swatch_name(i).is_some_and(|n| n == tint);
+            if let Some(layer) = t.layer() {
+                layer.setBorderWidth(if on { 2.5 } else { 1.0 });
+                layer.setBorderColor(Some(if on { &p.selected } else { &p.tile_edge }));
+            }
+        }
+        let custom = tint.starts_with('#') && parse_tint(&tint).is_ok();
+        if custom && self.hex.currentEditor().is_none() {
+            self.hex.setStringValue(&NSString::from_str(&tint));
+        }
+        for (i, (_, l)) in self.keys.iter().enumerate() {
+            let text = if self.recording == Some(i) { "Type a shortcut…".to_string() } else { shortcut_text(shortcut_spec(s, i)) };
+            l.setStringValue(&NSString::from_str(&text));
+        }
+        if self.ignored_shown.as_deref() != Some(s.rules.ignored_apps.as_slice()) {
+            self.show_ignored(&s.rules.ignored_apps.clone(), p);
+            self.ignored_shown = Some(s.rules.ignored_apps.clone());
+        }
+        self.refresh_running(s);
+        let _ = (&self.header_title, &self.header_sub, &self.back, &self.back_icon, &self.scroll);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every row's control writes what it reads, at both ends of its range.
+    #[test]
+    fn fields_round_trip() {
+        for (tag, row) in ROWS.iter().enumerate() {
+            assert_eq!(field(tag as isize), Some(row.field));
+            let ends = match row.kind {
+                Kind::Switch => (0, 1),
+                Kind::Slider(min, max, _) => (min, max),
+                Kind::Segments(labels) => (0, labels.len() as i64 - 1),
+            };
+            for v in [ends.0, ends.1] {
+                let mut s = Settings::default();
+                apply(&mut s, row.field, v);
+                assert_eq!(value(&s, row.field), v, "{:?}", row.field);
+            }
+        }
+        assert_eq!(field(ROWS.len() as isize), None);
+    }
+
+    #[test]
+    fn swatches_and_shortcuts() {
+        assert_eq!(swatch_name(0).as_deref(), Some("accent"));
+        assert!(swatch_name(PRESETS.len()).is_some());
+        assert_eq!(swatch_name(PRESETS.len() + 1), None);
+        let mut s = Settings::default();
+        set_shortcut(&mut s, 1, "ctrl+alt+cmd+j".into());
+        assert_eq!(shortcut_spec(&s, 1), "ctrl+alt+cmd+j");
+        assert_eq!(shortcut_text(""), "None");
+    }
+}
