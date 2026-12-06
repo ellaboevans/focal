@@ -74,6 +74,9 @@ Focal for Windows 11 (22H2 or later) is planned but not built yet. Its design is
 
 ## Project
 
+- Contributions are welcome: see the [contributing guide](CONTRIBUTING.md) for
+  setup, the fork and pull request flow, and project conventions.
+- License: [MIT](LICENSE).
 - Research, architecture and the plan: [docs/](docs/README.md)
 - Decisions: [docs/adr/](docs/adr/README.md)
 - Phase 0 prototypes: [spikes/](spikes/README.md)
