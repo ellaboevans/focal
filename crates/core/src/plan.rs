@@ -15,6 +15,8 @@ pub enum Bypass {
     NoFocusedWindow,
     /// No frontmost app is known yet.
     NoFrontmostApp,
+    /// The desktop was clicked and has focus (F24).
+    Desktop,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -196,6 +198,9 @@ pub fn plan(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, activ
     {
         return hidden(Some(Bypass::IgnoredApp(id.clone())));
     }
+    if settings.gestures.reveal_desktop && snapshot.desktop_focused() {
+        return hidden(Some(Bypass::Desktop));
+    }
     let Some(focused) = snapshot.focused_window() else { return hidden(Some(Bypass::NoFocusedWindow)) };
     let focused_display = snapshot.display_of(focused);
 
@@ -267,6 +272,7 @@ mod tests {
                 Window { id: 30, pid: 300, frame: Rect::new(200.0, 300.0, 600.0, 500.0) },   // terminal, display 1
             ],
             frontmost: Some(App { pid: front_pid, id: Some(front_id.into()), name: None }),
+            desktop_focus: None,
         }
     }
 
@@ -371,6 +377,27 @@ mod tests {
         let p = plan(&s, &r, &snapshot(200, "com.example.browser"), true);
         assert_eq!(p.overlays[1].below, Some(20));
         assert_eq!(p.overlays[0].below, Some(10), "display 1 keeps its own front window");
+    }
+
+    #[test]
+    fn a_clicked_desktop_clears_the_blur_until_a_window_has_focus() {
+        let mut s = Settings::default();
+        s.rules.ignored_apps.clear();
+        let r = resolved(&mut s);
+        // The terminal (pid 300) owns the desktop here; its window 30 was
+        // its front window when the desktop was clicked.
+        let mut snap = snapshot(300, "com.apple.finder");
+        snap.desktop_focus = Some(crate::desktop::DesktopFocus::new(300, Some(30), 0.0));
+        let p = plan(&s, &r, &snap, true);
+        assert_eq!(p.bypass, Some(Bypass::Desktop));
+        assert!(p.overlays.iter().all(|o| !o.visible));
+        // Turned off in settings: the front window stays sharp as usual.
+        s.gestures.reveal_desktop = false;
+        assert_eq!(plan(&s, &r, &snap, true).bypass, None);
+        // Another app in front: the desktop no longer has focus.
+        s.gestures.reveal_desktop = true;
+        snap.frontmost = Some(App { pid: 100, id: Some("com.example.editor".into()), name: None });
+        assert_eq!(plan(&s, &r, &snap, true).bypass, None);
     }
 
     #[test]

@@ -15,15 +15,16 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification, NSColor,
-    NSColorSpace, NSEvent, NSEventModifierFlags, NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSColorSpace, NSEvent, NSEventMask, NSEventModifierFlags, NSRunningApplication, NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
     NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
     NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceSessionDidResignActiveNotification,
     NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification, NSWorkspaceWillSleepNotification,
 };
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSTimer};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSTimer, ns_string};
 
 use focal_core::color::Rgb;
+use focal_core::desktop::DesktopFocus;
 use focal_core::plan::Environment;
 use focal_core::remote::{Last, Request};
 use focal_core::settings::{self, Edge, SettingsFile, Texture};
@@ -34,6 +35,7 @@ use crate::displays::{self, Screen};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::overlay::DisplaySpaces;
 use crate::panel::{self, Panel, PanelAction, PanelState};
+use crate::windowlist::Hit;
 use crate::remote;
 use crate::statusbar::{self, StatusBar};
 use crate::{login, windowlist};
@@ -108,6 +110,8 @@ struct Controller {
     rebuild_timer: Option<Retained<NSTimer>>,
     /// Ends a peek asked for by URL or command line.
     peek_timer: Option<Retained<NSTimer>>,
+    /// The desktop was clicked and may still have focus (F24).
+    desktop_focus: Option<DesktopFocus>,
 }
 
 thread_local! {
@@ -208,6 +212,17 @@ pub fn toggle_launch_at_login() {
         // Apply now rather than on the watcher's next poll.
         c.reload_settings_file();
     });
+}
+
+/// The process that owns the desktop: Finder.
+fn desktop_owner() -> Option<i32> {
+    let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(ns_string!("com.apple.finder"));
+    apps.firstObject().map(|a| a.processIdentifier())
+}
+
+/// A mouse click anywhere (a global monitor: no permission needed).
+fn mouse_down() {
+    with(Controller::check_desktop_click);
 }
 
 fn frontmost_app() -> Option<App> {
@@ -642,11 +657,18 @@ impl Controller {
                         }
                     }
                     c.stack = obs.stack;
-                    c.engine.observe(Snapshot {
+                    let mut snapshot = Snapshot {
                         displays: displays::as_displays(&c.screens),
                         windows: obs.windows,
                         frontmost: front,
-                    });
+                        desktop_focus: None,
+                    };
+                    let now = c.now();
+                    if c.desktop_focus.as_mut().is_some_and(|f| !f.keep(&snapshot, now)) {
+                        c.desktop_focus = None;
+                    }
+                    snapshot.desktop_focus = c.desktop_focus.clone();
+                    c.engine.observe(snapshot);
                     c.render();
                     std::mem::take(&mut c.query_again)
                 });
@@ -655,6 +677,38 @@ impl Controller {
                 }
             });
         });
+    }
+
+    /// A click: if it is on bare desktop, the desktop takes focus and the
+    /// blur clears (F24); a click on a window gives focus back to windows.
+    /// The hit test reads the window list, so it runs off the main thread.
+    fn check_desktop_click(&mut self) {
+        if !self.engine.settings().gestures.reveal_desktop || !self.engine.enabled() {
+            return;
+        }
+        let p = NSEvent::mouseLocation();
+        let (Some(point), Some(owner)) = (displays::to_cg(&self.screens, p.x, p.y), desktop_owner()) else {
+            return;
+        };
+        let own = self.own_pid;
+        self.queue.exec_async(move || {
+            let hit = windowlist::hit_test(own, owner, point);
+            DispatchQueue::main().exec_async(move || {
+                with(|c| c.desktop_clicked(hit, owner));
+            });
+        });
+    }
+
+    fn desktop_clicked(&mut self, hit: Hit, owner: i32) {
+        match hit {
+            Hit::Desktop { owner_front } => {
+                log::debug!("desktop clicked");
+                self.desktop_focus = Some(DesktopFocus::new(owner, owner_front, self.now()));
+            }
+            Hit::Window if self.desktop_focus.is_some() => self.desktop_focus = None,
+            Hit::Window | Hit::Chrome => return,
+        }
+        self.request_observation();
     }
 
     /// Whether a Space is sliding (`desktop` from the window list). If so,
@@ -836,6 +890,7 @@ pub fn run() {
         own_pid: std::process::id() as i32,
         rebuild_timer: None,
         peek_timer: None,
+        desktop_focus: None,
     };
     controller.update_sampler();
     controller.engine.set_environment(display_environment());
@@ -892,6 +947,9 @@ pub fn run() {
         ]
     };
     let _url_handler = remote::handle_urls(mtm, run_remote);
+    let clicks = RcBlock::new(|_e: NonNull<NSEvent>| mouse_down());
+    let _click_monitor =
+        NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown, &clicks);
     remote::listen(focal_core::remote::socket_path(), run_remote);
     let tick = RcBlock::new(|_t: NonNull<NSTimer>| {
         with(Controller::tick);

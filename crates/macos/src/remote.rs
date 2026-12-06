@@ -187,6 +187,7 @@ pub fn status_json(status: &Status, description: &str, settings: &focal_core::Se
         focal_core::Bypass::IgnoredApp(_) => "ignored-app",
         focal_core::Bypass::NoFocusedWindow => "no-focused-window",
         focal_core::Bypass::NoFrontmostApp => "no-frontmost-app",
+        focal_core::Bypass::Desktop => "desktop",
     });
     let suspended: Vec<&str> = status
         .suspended

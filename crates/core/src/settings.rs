@@ -126,11 +126,13 @@ pub struct Gestures {
     pub shake_peek: bool,
     /// 1–10; 8 and above can trigger in normal use (S8).
     pub sensitivity: i64,
+    /// Click the desktop to clear the blur until a window has focus (F24).
+    pub reveal_desktop: bool,
 }
 
 impl Default for Gestures {
     fn default() -> Self {
-        Self { shake_toggle: true, shake_peek: true, sensitivity: 5 }
+        Self { shake_toggle: true, shake_peek: true, sensitivity: 5, reveal_desktop: true }
     }
 }
 
@@ -330,6 +332,7 @@ mode = "per-screen"         # "per-screen": each display keeps its front window 
 shake_toggle = true         # shake the pointer to turn the blur on or off
 shake_peek = true           # hold Shift and shake to see behind the blur (2 s, or while Shift is held)
 sensitivity = 5             # 1–10; 8 and above can trigger in normal use
+reveal_desktop = true       # click the desktop to clear the blur until you pick a window
 
 [rules]
 # Apps that switch the blur off while they are in front (bundle IDs).
@@ -509,6 +512,7 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("gestures", "shake_toggle", s.gestures.shake_toggle.into())?;
     set("gestures", "shake_peek", s.gestures.shake_peek.into())?;
     set("gestures", "sensitivity", s.gestures.sensitivity.into())?;
+    set("gestures", "reveal_desktop", s.gestures.reveal_desktop.into())?;
     let mut apps = toml_edit::Array::new();
     for a in &s.rules.ignored_apps {
         apps.push(a.as_str());

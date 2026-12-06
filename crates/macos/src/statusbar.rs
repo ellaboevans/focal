@@ -122,6 +122,7 @@ pub fn describe(status: &Status) -> String {
         Some(Bypass::IgnoredApp(_)) => format!("Paused: {} is ignored", app_name(status)),
         Some(Bypass::NoFocusedWindow) => format!("Paused: {} has no window", app_name(status)),
         Some(Bypass::NoFrontmostApp) => "Paused: no app in front".into(),
+        Some(Bypass::Desktop) => "Paused: showing the desktop".into(),
     }
 }
 

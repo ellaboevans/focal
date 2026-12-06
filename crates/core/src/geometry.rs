@@ -102,6 +102,8 @@ pub struct Snapshot {
     /// Normal-level on-screen windows, **front to back**, our own excluded.
     pub windows: Vec<Window>,
     pub frontmost: Option<App>,
+    /// The desktop was clicked and may still have focus (F24).
+    pub desktop_focus: Option<crate::desktop::DesktopFocus>,
 }
 
 impl Snapshot {
@@ -113,6 +115,12 @@ impl Snapshot {
             .filter(|(_, area)| *area > 0.0)
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(id, _)| id)
+    }
+
+    /// Whether the desktop has focus: it was clicked, and no window has
+    /// taken focus since.
+    pub fn desktop_focused(&self) -> bool {
+        self.desktop_focus.as_ref().is_some_and(|f| f.holds(self))
     }
 
     /// The frontmost app's front window: the window that has focus.

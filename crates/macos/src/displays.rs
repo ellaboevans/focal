@@ -36,3 +36,14 @@ pub fn screens(mtm: MainThreadMarker) -> Vec<Screen> {
 pub fn as_displays(screens: &[Screen]) -> Vec<Display> {
     screens.iter().map(|s| Display { id: s.id, frame: s.cg_frame }).collect()
 }
+
+/// A point in AppKit screen coordinates (origin bottom-left of the main
+/// display) as CoreGraphics coordinates (origin top-left), or `None` if it
+/// is on no display.
+pub fn to_cg(screens: &[Screen], x: f64, y: f64) -> Option<(f64, f64)> {
+    screens.iter().find_map(|s| {
+        let f = s.frame;
+        let inside = x >= f.origin.x && x <= f.origin.x + f.size.width && y >= f.origin.y && y <= f.origin.y + f.size.height;
+        inside.then_some((s.cg_frame.x + (x - f.origin.x), s.cg_frame.y + (f.origin.y + f.size.height - y)))
+    })
+}

@@ -91,6 +91,57 @@ pub fn observe(own_pid: i32) -> Observation {
     obs
 }
 
+/// What a mouse click landed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    /// Bare desktop. `owner_front` is the front window of the desktop's
+    /// app (Finder) at that moment, if it has one.
+    Desktop { owner_front: Option<u64> },
+    /// An app's window.
+    Window,
+    /// The menu bar, the Dock, a menu: above the windows.
+    Chrome,
+}
+
+/// What is under `point` (CoreGraphics coordinates), ignoring our own
+/// windows. `owner` is the desktop's process. Safe to call from any thread.
+pub fn hit_test(own_pid: i32, owner: i32, point: (f64, f64)) -> Hit {
+    let Some(list) = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0) else {
+        return Hit::Window;
+    };
+    let array: &NSArray<NSDictionary<NSString, AnyObject>> =
+        unsafe { &*((&*list) as *const CFArray as *const NSArray<NSDictionary<NSString, AnyObject>>) };
+    let (k_num, k_pid, k_layer, k_alpha, k_bounds) = unsafe {
+        (key(kCGWindowNumber), key(kCGWindowOwnerPID), key(kCGWindowLayer), key(kCGWindowAlpha), key(kCGWindowBounds))
+    };
+    let mut hit = None;
+    let mut owner_front = None;
+    for d in array.iter() {
+        let (Some(num), Some(pid), Some(layer)) = (number(&d, k_num), number(&d, k_pid), number(&d, k_layer)) else {
+            continue;
+        };
+        let pid = pid as i32;
+        // Below the normal level: the desktop itself (wallpaper, icons).
+        if layer < 0.0 || pid == own_pid || number(&d, k_alpha).unwrap_or(1.0) <= 0.01 {
+            continue;
+        }
+        let Some(b) = d.objectForKey(k_bounds).and_then(|b| b.downcast::<NSDictionary>().ok()) else { continue };
+        let b: &NSDictionary<NSString, AnyObject> =
+            unsafe { &*((&*b) as *const NSDictionary as *const NSDictionary<NSString, AnyObject>) };
+        let get = |k: &NSString| number(b, k).unwrap_or(0.0);
+        let frame = Rect::new(get(ns_string!("X")), get(ns_string!("Y")), get(ns_string!("Width")), get(ns_string!("Height")));
+        // The same windows `observe` counts, so the IDs match the snapshot.
+        if layer == 0.0 && pid == owner && owner_front.is_none() && frame.w >= MIN_SIZE && frame.h >= MIN_SIZE {
+            owner_front = Some(num as u64);
+        }
+        let (x, y) = point;
+        if hit.is_none() && x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h {
+            hit = Some(if layer == 0.0 { Hit::Window } else { Hit::Chrome });
+        }
+    }
+    hit.unwrap_or(Hit::Desktop { owner_front })
+}
+
 /// Whether `me` sits directly below `target`, allowing only our own
 /// overlays (`ours`) in between.
 pub fn directly_below(stack: &[u64], target: u64, me: u64, ours: &[u64]) -> bool {
