@@ -8,22 +8,24 @@
 //! (`app::panel_action`); the controller changes the settings.
 
 use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Instant;
 use std::ptr::NonNull;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, NSObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSBackingStoreType, NSButton, NSColor, NSEvent,
     NSEventMask, NSFont, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold, NSGlassEffectView, NSImage,
     NSImageScaling, NSImageView, NSLineBreakMode, NSPanel, NSRunningApplication, NSScreen, NSSlider, NSStatusWindowLevel,
     NSTextAlignment, NSTextField, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-    NSVisualEffectView, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSAutoresizingMaskOptions, NSVisualEffectView, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFRetained, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGColor, CGMutablePath};
-use objc2_foundation::{NSArray, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSArray, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer};
 use objc2_quartz_core::{CAGradientLayer, CALayer, CAShapeLayer, CATransaction, kCAGradientLayerConic};
 
 use focal_core::hotkey::{Hotkey, Key, parse_hotkey};
@@ -469,6 +471,85 @@ struct Iris {
     glyph: Retained<NSImageView>,
 }
 
+/// How long a page switch takes, in seconds.
+const SLIDE_TIME: f64 = 0.34;
+/// How far, as a share of the width, the pages travel while they fade.
+const SLIDE_SHIFT: CGFloat = 0.22;
+
+/// One page switch: `to` glides in from the side (`dir` 1: from the right),
+/// `from` drifts the other way, both fading, while the window's height eases
+/// from `from_height` to `to_height` (glass heights) about its top edge.
+struct Slide {
+    window: Retained<NSPanel>,
+    from: Retained<NSView>,
+    to: Retained<NSView>,
+    dir: CGFloat,
+    from_height: CGFloat,
+    to_height: CGFloat,
+    /// When the first step ran: redrawing the page right after the switch
+    /// starts can take a few frames, which would otherwise be skipped.
+    start: Cell<Option<Instant>>,
+    done: Cell<bool>,
+}
+
+/// The motion curve: cubic-bezier(0.4, 0, 0.2, 1), a gentle start that
+/// glides and settles softly.
+fn ease(t: f64) -> f64 {
+    let (x1, y1, x2, y2) = (0.4, 0.0, 0.2, 1.0);
+    let bez = |a: f64, b: f64, u: f64| 3.0 * a * u * (1.0 - u).powi(2) + 3.0 * b * u * u * (1.0 - u) + u.powi(3);
+    // x(u) rises with u, so halve the interval until it finds t.
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..30 {
+        let mid = (lo + hi) / 2.0;
+        if bez(x1, x2, mid) < t { lo = mid } else { hi = mid }
+    }
+    bez(y1, y2, (lo + hi) / 2.0)
+}
+
+/// 0 to 1 along a smooth S, for `x` clamped to 0..1.
+fn smooth(x: f64) -> f64 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+impl Slide {
+    /// Draw the switch at `t` (0 to 1, clamped); true once it is over.
+    fn step(&self, t: f64) -> bool {
+        if self.done.get() {
+            return true;
+        }
+        let t = t.clamp(0.0, 1.0);
+        let e = ease(t);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        let height = self.from_height + (self.to_height - self.from_height) * e;
+        let old = self.window.frame();
+        let top = old.origin.y + old.size.height;
+        let size = NSSize::new(old.size.width, height + 2.0 * MARGIN);
+        self.window.setFrame_display(NSRect::new(NSPoint::new(old.origin.x, top - size.height), size), true);
+        let shift = WIDTH * SLIDE_SHIFT * self.dir;
+        self.to.setHidden(false);
+        self.to.setFrameOrigin(NSPoint::new(shift * (1.0 - e), 0.0));
+        // Little overlap: the old page is nearly gone as the new one shows.
+        self.to.setAlphaValue(smooth((t - 0.14) / 0.5));
+        self.from.setFrameOrigin(NSPoint::new(-shift * e, 0.0));
+        self.from.setAlphaValue(1.0 - smooth(t / 0.3));
+        if t >= 1.0 {
+            self.from.setHidden(true);
+            self.from.setFrameOrigin(NSPoint::new(0.0, 0.0));
+            self.from.setAlphaValue(1.0);
+            self.to.setAlphaValue(1.0);
+            self.done.set(true);
+        }
+        CATransaction::commit();
+        t >= 1.0
+    }
+
+    fn finish(&self) {
+        self.step(1.0);
+    }
+}
+
 pub struct Panel {
     mtm: MainThreadMarker,
     window: Retained<NSPanel>,
@@ -493,11 +574,13 @@ pub struct Panel {
     monitor: Option<Retained<AnyObject>>,
     key_monitor: Option<Retained<AnyObject>>,
     anchor: NSRect,
-    /// The glass, whose content is the quick tiles or `more`.
-    glass: Retained<NSView>,
+    /// The glass, holding both pages.
+    _glass: Retained<NSView>,
     quick: Retained<NSView>,
     more: more::More,
     on_more: bool,
+    /// A page switch in progress, and the timer stepping it.
+    slide: Option<(Retained<NSTimer>, Rc<Slide>)>,
     shown: Option<PanelState>,
     dark: Option<bool>,
 }
@@ -543,10 +626,20 @@ impl Panel {
         window.setContentView(Some(&margin));
         let glass_frame = rect(MARGIN, MARGIN, WIDTH, height);
         let content: Retained<Content> = unsafe { msg_send![super(mtm.alloc::<Content>().set_ivars(())), initWithFrame: frame] };
+        let more = more::More::new(mtm, MORE_HEIGHT, &target);
+        // Both pages live in one container for good: switching hides one
+        // rather than taking it out of the glass, which played its own
+        // fade of the old page's layers in odd places.
+        let pages: Retained<Content> = unsafe { msg_send![super(mtm.alloc::<Content>().set_ivars(())), initWithFrame: frame] };
+        pages.setClipsToBounds(true);
+        pages.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+        pages.addSubview(&content);
+        more.view.setHidden(true);
+        pages.addSubview(&more.view);
         let glass: Retained<NSView> = if AnyClass::get(c"NSGlassEffectView").is_some() {
             let glass = NSGlassEffectView::initWithFrame(mtm.alloc(), glass_frame);
             glass.setCornerRadius(RADIUS);
-            glass.setContentView(Some(&content));
+            glass.setContentView(Some(&pages));
             margin.addSubview(&glass);
             Retained::into_super(glass)
         } else {
@@ -559,12 +652,14 @@ impl Panel {
                 layer.setCornerRadius(RADIUS);
                 layer.setMasksToBounds(true);
             }
-            content.setFrame(frame);
-            fx.addSubview(&content);
+            pages.setFrame(frame);
+            fx.addSubview(&pages);
             margin.addSubview(&fx);
             Retained::into_super(fx)
         };
-        let more = more::More::new(mtm, MORE_HEIGHT, &target);
+        // The margin view is flipped: keep the top and bottom margins, so
+        // the glass follows the window's height with its top edge fixed.
+        glass.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
 
         // Row 1: ignore the app in front, and the iris power button.
         let mut y = PAD;
@@ -732,10 +827,11 @@ impl Panel {
             monitor: None,
             key_monitor: None,
             anchor: NSRect::ZERO,
-            glass,
+            _glass: glass,
             quick: Retained::into_super(content.clone()),
             more,
             on_more: false,
+            slide: None,
             shown: None,
             dark: None,
         }
@@ -765,7 +861,7 @@ impl Panel {
     }
 
     fn open(&mut self, anchor: NSRect, state: &PanelState, more: bool) {
-        self.set_page(more);
+        self.set_page(more, false);
         self.update(state);
         self.anchor = anchor;
         let size = self.window.frame().size;
@@ -804,7 +900,7 @@ impl Panel {
     }
 
     pub fn show_more(&mut self, state: &PanelState) {
-        self.set_page(true);
+        self.set_page(true, true);
         self.shown = None;
         self.update(state);
         self.more.scroll_to_top();
@@ -818,35 +914,57 @@ impl Panel {
 
     pub fn show_quick(&mut self, state: &PanelState) {
         self.stop_recording();
-        self.set_page(false);
+        self.set_page(false, true);
         self.shown = None;
         self.update(state);
     }
 
-    /// Swap the glass's content and resize at once, keeping the top edge.
-    /// An animated resize looked like the page sliding in from the top.
-    fn set_page(&mut self, more: bool) {
-        self.on_more = more;
-        let height = if more { MORE_HEIGHT } else { self.quick.frame().size.height };
-        let view: &NSView = if more { &self.more.view } else { &self.quick };
-        if let Some(glass) = self.glass.downcast_ref::<NSGlassEffectView>() {
-            glass.setContentView(Some(view));
-        } else {
-            for v in self.glass.subviews().iter() {
-                v.removeFromSuperview();
-            }
-            view.setFrameOrigin(NSPoint::new(0.0, 0.0));
-            self.glass.addSubview(view);
+    /// Show the quick page or "More settings", keeping the glass's top
+    /// edge. With `animate` (and the panel open) the new page glides in
+    /// from the side it lives on while the glass grows or shrinks to it.
+    fn set_page(&mut self, more: bool, animate: bool) {
+        self.end_slide();
+        if more == self.on_more && self.more.view.isHidden() != more {
+            return;
         }
-        let old = self.window.frame();
-        let top = old.origin.y + old.size.height;
-        let size = NSSize::new(WIDTH + 2.0 * MARGIN, height + 2.0 * MARGIN);
-        let frame = NSRect::new(NSPoint::new(old.origin.x, top - size.height), size);
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
-        self.glass.setFrame(rect(MARGIN, MARGIN, WIDTH, height));
-        self.window.setFrame_display(frame, true);
-        CATransaction::commit();
+        self.on_more = more;
+        let (from, to): (&NSView, &NSView) = if more { (&self.quick, &self.more.view) } else { (&self.more.view, &self.quick) };
+        let slide = Rc::new(Slide {
+            window: self.window.clone(),
+            from: from.retain(),
+            to: to.retain(),
+            dir: if more { 1.0 } else { -1.0 },
+            from_height: self.window.frame().size.height - 2.0 * MARGIN,
+            to_height: if more { MORE_HEIGHT } else { self.quick.frame().size.height },
+            start: Cell::new(None),
+            done: Cell::new(false),
+        });
+        if !(animate && self.is_open()) {
+            slide.finish();
+            return;
+        }
+        slide.step(0.0);
+        let s = slide.clone();
+        let block = RcBlock::new(move |timer: NonNull<NSTimer>| {
+            let start = *s.start.get().get_or_insert_with(Instant::now);
+            s.start.set(Some(start));
+            if s.step(start.elapsed().as_secs_f64() / SLIDE_TIME) {
+                unsafe { timer.as_ref() }.invalidate();
+            }
+        });
+        // Faster than any display; each step reads the clock, so a late
+        // tick costs nothing but smoothness.
+        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(1.0 / 120.0, true, &block) };
+        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+        self.slide = Some((timer, slide));
+    }
+
+    /// Jump a page switch in progress to its end.
+    fn end_slide(&mut self) {
+        if let Some((timer, slide)) = self.slide.take() {
+            timer.invalidate();
+            slide.finish();
+        }
     }
 
     /// Wait for a shortcut for row `i`: the next key press with modifiers
@@ -908,7 +1026,9 @@ impl Panel {
         // Next time it opens on the quick page: switch now, while hidden,
         // rather than as it appears.
         if self.on_more {
-            self.set_page(false);
+            self.set_page(false, false);
+        } else {
+            self.end_slide();
         }
     }
 
