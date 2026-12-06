@@ -14,6 +14,7 @@ desktop click, file drag, the sweep from the pointer).
 
 Preview it with `python3 -m http.server -d site` and open http://localhost:8000.
 
-It is published to GitHub Pages by `.github/workflows/pages.yml` when `site/`
-changes on `main`. Turn that on once in the repository's Settings › Pages ›
-Build and deployment › Source: GitHub Actions.
+It is hosted on Vercel at https://tryfocal.elabo.me. The Vercel project's
+Root Directory is `site`, with the "Other" preset and no build command, so
+`main` goes to production and every other branch gets a preview link.
+`vercel.json` keeps fonts and images cached and the page itself fresh.
