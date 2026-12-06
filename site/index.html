@@ -226,6 +226,11 @@ h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.07; }
 }
 .mb b { font-weight: 600; }
 .mb .sp { flex: 1; }
+/* The clock shows the visitor's time. Its widest reading sits in the same
+   cell, hidden, so the menu bar never moves when the minutes tick over. */
+.mb .clock { display: inline-grid; justify-items: end; font-variant-numeric: tabular-nums; }
+.mb .clock > * { grid-area: 1 / 1; }
+.mb .clock-size { visibility: hidden; }
 .mb .iris { width: 2.9cqw; height: 2.9cqw; border: 0; padding: 0; border-radius: 50%; background: url(img/favicon-64.png) center / cover; transition: opacity 0.25s, filter 0.25s, box-shadow 0.25s; }
 .mb button.iris { cursor: pointer; }
 .mb button.iris[aria-expanded="true"] { box-shadow: 0 0 0 0.4cqw rgb(255 255 255 / 0.22); }
@@ -788,6 +793,19 @@ footer .made img { width: 22px; height: 22px; }
   const XFADE = 500;   // ms: Focal's default fade × 0.8
   const GRADIENT = "linear-gradient(to top, #000 25%, rgb(0 0 0 / var(--gtop)) 80%)";
 
+  // The menu bar clock: the visitor's own time, in their own 12- or 24-hour style.
+  const clock = (() => {
+    const fmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+    const at = (h) => fmt.format(new Date(2000, 0, 1, h, 58));
+    const widest = [0, 9, 10, 11, 12, 21, 22, 23].map(at).reduce((a, b) => (b.length > a.length ? b : a));
+    const now = () => fmt.format(new Date());
+    const tick = () => document.querySelectorAll(".mb .clock time").forEach((t) => (t.textContent = now()));
+    const next = () => setTimeout(() => { tick(); next(); }, 60000 - (Date.now() % 60000) + 50);
+    next();
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+    return { widest, now };
+  })();
+
   class Scene {
     constructor(el, { app, windows, layout, menu = false }) {
       this.el = el;
@@ -799,7 +817,7 @@ footer .made img { width: 22px; height: 22px; }
       this.listeners = [];
       el.insertAdjacentHTML("afterbegin", `<div class="mb"><b>${app}</b><span>File</span><span>Edit</span><span>View</span><span class="sp"></span>
         ${menu ? `<button class="iris" type="button" aria-label="Hide Focal's quick panel" aria-expanded="true"></button>` : `<span class="iris" aria-hidden="true"></span>`}
-        <span>9:41</span></div>`);
+        <span class="clock"><span class="clock-size" aria-hidden="true">${clock.widest}</span><time>${clock.now()}</time></span></div>`);
       this.wins = windows.map((name, i) => {
         const w = document.createElement("div");
         w.className = "win" + (name === "term" ? " term" : "");
