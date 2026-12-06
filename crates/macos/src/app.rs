@@ -598,6 +598,13 @@ impl Controller {
                 self.reveal(&self.file.path.clone(), true);
                 return;
             }
+            PanelAction::FollowCreator => {
+                self.panel.close();
+                if let Some(url) = objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(panel::CREATOR_URL)) {
+                    NSWorkspace::sharedWorkspace().openURL(&url);
+                }
+                return;
+            }
             PanelAction::ShowLog => {
                 self.panel.close();
                 let log = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Library/Logs/Focal/focal.log");

@@ -54,6 +54,8 @@ pub enum PanelAction {
     Recorded(usize, Option<String>),
     EditFile,
     ShowLog,
+    /// Open the creator's LinkedIn profile.
+    FollowCreator,
     /// "Reset" on a card of the More page (see `more::reset`): the first
     /// press asks, a second within a few seconds resets.
     Reset(usize),
@@ -90,6 +92,9 @@ pub struct PanelState {
     pub blur_unavailable: bool,
     pub settings: Settings,
 }
+
+/// The creator's LinkedIn profile, linked from the About card.
+pub const CREATOR_URL: &str = "https://www.linkedin.com/in/evanselabo";
 
 const WIDTH: CGFloat = 344.0;
 const PAD: CGFloat = 14.0;
@@ -345,6 +350,10 @@ define_class!(
         #[unsafe(method(editFile:))]
         fn edit_file(&self, _s: Option<&AnyObject>) {
             app::panel_action(PanelAction::EditFile);
+        }
+        #[unsafe(method(followCreator:))]
+        fn follow_creator(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::FollowCreator);
         }
         #[unsafe(method(showLog:))]
         fn show_log(&self, _s: Option<&AnyObject>) {
