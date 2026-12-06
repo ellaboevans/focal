@@ -3,7 +3,7 @@
 //! ADR-003 (order directly below a window) and ADR-013 (per-screen/global).
 
 use crate::color::TintColor;
-use crate::geometry::{DisplayId, Snapshot, WindowId};
+use crate::geometry::{DisplayId, Rect, Snapshot, WindowId};
 use crate::settings::{DisplayMode, Edge, Resolved, Settings, Texture};
 
 /// Why there is no overlay even though Focal is on.
@@ -26,6 +26,20 @@ pub struct OverlayPlan {
     /// Order the overlay directly below this window. `None`: behind every
     /// window (the display has none), so only the desktop is covered.
     pub below: Option<WindowId>,
+    /// Holes for windows under the overlay that stay sharp (app-wide
+    /// focus), as steps to paint bottom to top. Empty: no holes.
+    pub mask: Vec<MaskStep>,
+}
+
+/// One step of an overlay's hole mask, painted bottom to top: a window's
+/// frame (CoreGraphics coordinates) either cut out of the overlay
+/// (`clear`, a window that stays sharp) or filled back in (another app's
+/// window above it, which stays blurred). Painting in stacking order gets
+/// overlapping windows right.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaskStep {
+    pub frame: Rect,
+    pub clear: bool,
 }
 
 /// Engine-level effect values (ADR-014). The same numbers drive every platform.
@@ -185,7 +199,11 @@ pub fn effect_params(settings: &Settings, resolved: &Resolved) -> EffectParams {
 pub fn plan(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, active: bool) -> Plan {
     let effect = effect_params(settings, resolved);
     let hidden = |bypass: Option<Bypass>| Plan {
-        overlays: snapshot.displays.iter().map(|d| OverlayPlan { display: d.id, visible: false, below: None }).collect(),
+        overlays: snapshot
+            .displays
+            .iter()
+            .map(|d| OverlayPlan { display: d.id, visible: false, below: None, mask: Vec::new() })
+            .collect(),
         effect,
         bypass,
     };
@@ -217,10 +235,29 @@ pub fn plan(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, activ
                 }
             };
             let filled = below.is_some_and(|id| app_fills_display(snapshot, d, id));
-            OverlayPlan { display: d.id, visible: !filled, below }
+            let mask = if settings.rules.app_wide { app_wide_mask(snapshot, d, below, focused.pid) } else { Vec::new() };
+            OverlayPlan { display: d.id, visible: !filled, below, mask }
         })
         .collect();
     Plan { overlays, effect, bypass: None }
+}
+
+/// App-wide focus on display `d`: holes in the overlay (which sits below
+/// window `below`) for the windows of process `pid` under it. From the
+/// lowest such window up to the overlay, each window on the display is a
+/// step: cut out if it is the app's, filled back in if not.
+fn app_wide_mask(snapshot: &Snapshot, d: &crate::geometry::Display, below: Option<WindowId>, pid: i32) -> Vec<MaskStep> {
+    // Windows under the overlay, front to back.
+    let under = match below {
+        Some(id) => match snapshot.windows.iter().position(|w| w.id == id) {
+            Some(i) => &snapshot.windows[i + 1..],
+            None => return Vec::new(),
+        },
+        None => &snapshot.windows[..],
+    };
+    let on_display: Vec<_> = under.iter().filter(|w| w.frame.intersection_area(&d.frame) > 0.0).collect();
+    let Some(lowest) = on_display.iter().rposition(|w| w.pid == pid) else { return Vec::new() };
+    on_display[..=lowest].iter().rev().map(|w| MaskStep { frame: w.frame, clear: w.pid == pid }).collect()
 }
 
 /// Whether the app owning window `target` fills display `d`, i.e. is full
@@ -313,7 +350,7 @@ mod tests {
         // The editor goes full screen on display 1, leaving the notch strip.
         snap.windows[0].frame = Rect::new(0.0, 38.0, 1710.0, 1074.0);
         let p = plan(&s, &r, &snap, true);
-        assert_eq!(p.overlays[0], OverlayPlan { display: 1, visible: false, below: Some(10) });
+        assert_eq!(p.overlays[0], OverlayPlan { display: 1, visible: false, below: Some(10), mask: vec![] });
         assert!(p.overlays[1].visible, "the other display still blurs");
         // A large window that does not fill the display keeps the overlay.
         snap.windows[0].frame = Rect::new(0.0, 38.0, 1710.0, 1000.0);
@@ -325,7 +362,7 @@ mod tests {
         snap.windows.insert(0, Window { id: 9, pid: 100, frame: Rect::new(0.0, 38.0, 1710.0, 90.0) });
         snap.windows[1].frame = Rect::new(0.0, 38.0, 1710.0, 1074.0);
         let p = plan(&s, &r, &snap, true);
-        assert_eq!(p.overlays[0], OverlayPlan { display: 1, visible: false, below: Some(9) });
+        assert_eq!(p.overlays[0], OverlayPlan { display: 1, visible: false, below: Some(9), mask: vec![] });
         // Chrome as logged: the toolbar window (1710×149 below the notch
         // strip) and the page below it; neither fills the display alone.
         snap.windows[0].frame = Rect::new(0.0, 38.0, 1710.0, 149.0);
@@ -356,8 +393,8 @@ mod tests {
         let p = plan(&s, &r, &snapshot(100, "com.example.editor"), true);
         assert_eq!(p.bypass, None);
         assert_eq!(p.overlays, vec![
-            OverlayPlan { display: 1, visible: true, below: Some(10) },
-            OverlayPlan { display: 2, visible: true, below: Some(20) },
+            OverlayPlan { display: 1, visible: true, below: Some(10), mask: vec![] },
+            OverlayPlan { display: 2, visible: true, below: Some(20), mask: vec![] },
         ]);
     }
 
@@ -377,6 +414,45 @@ mod tests {
         let p = plan(&s, &r, &snapshot(200, "com.example.browser"), true);
         assert_eq!(p.overlays[1].below, Some(20));
         assert_eq!(p.overlays[0].below, Some(10), "display 1 keeps its own front window");
+    }
+
+    #[test]
+    fn app_wide_focus_cuts_holes_for_the_apps_other_windows() {
+        let mut s = Settings::default();
+        let r = resolved(&mut s);
+        let mut snap = snapshot(100, "com.example.editor");
+        // The editor's third window, on display 1 under the terminal.
+        snap.windows.push(Window { id: 12, pid: 100, frame: Rect::new(300.0, 400.0, 700.0, 500.0) });
+        let p = plan(&s, &r, &snap, true);
+        assert!(p.overlays.iter().all(|o| o.mask.is_empty()), "off by default");
+
+        s.rules.app_wide = true;
+        let p = plan(&s, &r, &snap, true);
+        let d1 = &p.overlays[0];
+        assert_eq!(d1.below, Some(10));
+        // Bottom to top: the editor's window 12 cut out, then the terminal
+        // (window 30) above it filled back in.
+        assert_eq!(
+            d1.mask,
+            vec![
+                MaskStep { frame: Rect::new(300.0, 400.0, 700.0, 500.0), clear: true },
+                MaskStep { frame: Rect::new(200.0, 300.0, 600.0, 500.0), clear: false },
+            ]
+        );
+        // Display 2 keeps its own front window (the browser) sharp, and the
+        // editor's window under it gets a hole too.
+        let d2 = &p.overlays[1];
+        assert_eq!(d2.below, Some(20));
+        assert_eq!(d2.mask, vec![MaskStep { frame: Rect::new(1900.0, 200.0, 500.0, 400.0), clear: true }]);
+    }
+
+    #[test]
+    fn app_wide_focus_needs_no_holes_when_the_app_has_one_window() {
+        let mut s = Settings::default();
+        s.rules.app_wide = true;
+        let r = resolved(&mut s);
+        let p = plan(&s, &r, &snapshot(300, "com.example.terminal"), true);
+        assert!(p.overlays.iter().all(|o| o.mask.is_empty()));
     }
 
     #[test]
@@ -407,7 +483,7 @@ mod tests {
         let mut snap = snapshot(100, "com.example.editor");
         snap.windows.retain(|w| w.id == 10 || w.id == 30);
         let p = plan(&s, &r, &snap, true);
-        assert_eq!(p.overlays[1], OverlayPlan { display: 2, visible: true, below: None });
+        assert_eq!(p.overlays[1], OverlayPlan { display: 2, visible: true, below: None, mask: vec![] });
     }
 
     #[test]

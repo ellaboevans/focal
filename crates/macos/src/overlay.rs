@@ -17,14 +17,16 @@ use objc2_app_kit::{
 use objc2_foundation::{NSNumber, NSPoint, NSRect, NSString, ns_string};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
-    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColor, CGColorSpace, CGImage, CGImageAlphaInfo,
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGBlendMode, CGColor, CGColorSpace, CGContext, CGImage,
+    CGImageAlphaInfo, CGPath,
 };
 use objc2_foundation::NSArray;
 use objc2_quartz_core::{CAGradientLayer, CALayer, CATransaction};
 
 use focal_core::color::Rgb;
 use focal_core::settings::{Edge, Texture};
-use focal_core::{EffectParams, Fader, GradientParams, Target, texture};
+use focal_core::plan::MaskStep;
+use focal_core::{EffectParams, Fader, GradientParams, Rect, Target, texture};
 
 use crate::displays::Screen;
 use crate::windowlist::directly_below;
@@ -305,6 +307,12 @@ impl EffectView {
 
 pub struct Overlay {
     window: Retained<NSWindow>,
+    /// Holds the effect; its layer's mask cuts the app-wide holes, so the
+    /// effect's own mask stays free for the gradient.
+    container: Retained<NSView>,
+    /// The display's frame in CoreGraphics coordinates, to place holes.
+    display: Rect,
+    last_mask: std::cell::RefCell<Vec<MaskStep>>,
     effect: Retained<EffectView>,
     tint: Retained<NSView>,
     texture: Retained<NSView>,
@@ -342,6 +350,41 @@ fn tile_image(t: Texture) -> Option<objc2_core_foundation::CFRetained<CGImage>> 
 fn as_object<T: objc2_core_foundation::Type>(cf: &objc2_core_foundation::CFRetained<T>) -> &AnyObject {
     // CF types are toll-free bridged objects.
     unsafe { &*(objc2_core_foundation::CFRetained::as_ptr(cf).as_ptr() as *const AnyObject) }
+}
+
+/// Corner radius of the holes: about a macOS 26 window's. A little larger
+/// than a window's own corner blurs its corner pixels; smaller would let
+/// the sharp desktop show past the corner.
+const WINDOW_RADIUS: f64 = 16.0;
+
+/// The app-wide hole mask for a display at `display` (CoreGraphics
+/// coordinates), one alpha pixel per point: opaque where the overlay
+/// shows, clear in the holes. `None` when there are no steps.
+fn hole_mask(steps: &[MaskStep], display: Rect) -> Option<objc2_core_foundation::CFRetained<CGImage>> {
+    if steps.is_empty() {
+        return None;
+    }
+    let (w, h) = (display.w.ceil().max(1.0) as usize, display.h.ceil().max(1.0) as usize);
+    let mut px = vec![0u8; w * h];
+    let ctx = unsafe { CGBitmapContextCreate(px.as_mut_ptr().cast(), w, h, 8, w, None, CGImageAlphaInfo::Only.0) }?;
+    let c = Some(&*ctx);
+    CGContext::set_gray_fill_color(c, 0.0, 1.0);
+    CGContext::fill_rect(c, CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w as f64, h as f64)));
+    for step in steps {
+        let f = step.frame;
+        // CoreGraphics screen coordinates run down from the top; the
+        // bitmap's run up from the bottom.
+        let local = CGRect::new(
+            CGPoint::new(f.x - display.x, display.h - (f.y - display.y) - f.h),
+            CGSize::new(f.w, f.h),
+        );
+        let r = WINDOW_RADIUS.min(f.w / 2.0).min(f.h / 2.0);
+        let path = unsafe { CGPath::with_rounded_rect(local, r, r, std::ptr::null()) };
+        CGContext::set_blend_mode(c, if step.clear { CGBlendMode::Clear } else { CGBlendMode::Normal });
+        CGContext::add_path(c, Some(&path));
+        CGContext::fill_path(c);
+    }
+    CGBitmapContextCreateImage(c)
 }
 
 /// The blur's alpha mask for a gradient: deepest at `g.edge`. Layer
@@ -402,7 +445,11 @@ impl Overlay {
                 | NSWindowCollectionBehavior::FullScreenAuxiliary,
         );
         let bounds = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
+        let container = NSView::initWithFrame(mtm.alloc::<NSView>(), bounds);
+        container.setWantsLayer(true);
+        container.setAccessibilityElement(false);
         let effect = EffectView::new(mtm, bounds);
+        effect.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         let tint = NSView::initWithFrame(mtm.alloc::<NSView>(), bounds);
         tint.setWantsLayer(true);
         tint.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
@@ -410,10 +457,14 @@ impl Overlay {
         let texture = NSView::initWithFrame(mtm.alloc::<NSView>(), bounds);
         texture.setWantsLayer(true);
         effect.addSubview(&texture);
-        window.setContentView(Some(&effect));
+        container.addSubview(&effect);
+        window.setContentView(Some(&container));
         effect.setAccessibilityElement(false);
         Self {
             window,
+            container,
+            display: screen.cg_frame,
+            last_mask: std::cell::RefCell::new(Vec::new()),
             effect,
             tint,
             texture,
@@ -525,6 +576,34 @@ impl Overlay {
         self.effect.ensure();
     }
 
+    /// Cut holes for windows under the overlay that stay sharp (app-wide
+    /// focus); no steps, no mask.
+    pub fn set_mask(&self, steps: &[MaskStep]) {
+        if self.last_mask.borrow().as_slice() == steps {
+            return;
+        }
+        *self.last_mask.borrow_mut() = steps.to_vec();
+        let Some(layer) = self.container.layer() else { return };
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        match hole_mask(steps, self.display) {
+            Some(image) => {
+                let mask = match layer.mask() {
+                    Some(m) => m,
+                    None => {
+                        let m = CALayer::new();
+                        unsafe { layer.setMask(Some(&m)) };
+                        m
+                    }
+                };
+                mask.setFrame(layer.bounds());
+                unsafe { mask.setContents(Some(as_object(&image))) };
+            }
+            None => unsafe { layer.setMask(None) },
+        }
+        CATransaction::commit();
+    }
+
     /// Order directly below `below` (or behind every window when `None`),
     /// unless the stack shows it is already there. Returns whether it moved.
     pub fn place(&self, below: Option<u64>, stack: &[u64], ours: &[u64]) -> bool {
@@ -588,7 +667,19 @@ impl DisplayOverlays {
     /// a fade, only a window that is not on screen yet gets placed, since
     /// `stack` does not show our own latest moves. Returns whether a window
     /// moved.
-    pub fn draw(&self, now: f64, effect: &EffectParams, accent: Rgb, stack: &[u64], ours: &[u64], reorder: bool) -> bool {
+    /// `mask`: the holes for the slot that follows the plan; a slot fading
+    /// out keeps the holes it had.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &self,
+        now: f64,
+        effect: &EffectParams,
+        accent: Rgb,
+        mask: &[MaskStep],
+        stack: &[u64],
+        ours: &[u64],
+        reorder: bool,
+    ) -> bool {
         let mut moved = false;
         for (o, v) in self.slots.iter().zip(self.fader.view(now)) {
             if v.level <= 0.0 {
@@ -596,6 +687,9 @@ impl DisplayOverlays {
                 continue;
             }
             o.set_effect(effect, accent);
+            if v.tracks {
+                o.set_mask(mask);
+            }
             // Alpha first: a window coming on screen must start faint.
             o.set_alpha(v.level * effect.opacity);
             if !o.is_visible() || (reorder && v.tracks) {

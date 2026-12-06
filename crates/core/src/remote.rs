@@ -45,6 +45,8 @@ pub enum Edit {
     /// Monocle's modes: on = Ambient (the gradient), off = Deep (all over).
     Ambient(Switch),
     Gradient(Edge),
+    /// App-wide focus: Monocle's "reveal all".
+    AppWide(Switch),
 }
 
 /// What the adapter remembers to turn a switch back on: the last gradient
@@ -89,6 +91,7 @@ impl Edit {
                 };
             }
             Edit::Gradient(edge) => s.gradient.edge = *edge,
+            Edit::AppWide(sw) => s.rules.app_wide = sw.resolve(s.rules.app_wide),
         }
     }
 }
@@ -147,7 +150,8 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["mode", "toggle"] => Request::Edit(Edit::Ambient(Switch::Toggle)),
         ["gradient", e] => Request::Edit(Edit::Gradient(edge(e)?)),
         ["peek", s] => Request::Peek(seconds(s)?),
-        ["display", ..] | ["reveal-all", ..] | ["check-updates"] => {
+        ["reveal-all" | "app-wide", s] => Request::Edit(Edit::AppWide(switch(s)?)),
+        ["display", ..] | ["check-updates"] => {
             return Err(format!("\"{}\" is a Monocle command Focal does not have", lower.join("/")));
         }
         _ => return Err(format!("unknown command \"{}\"; try \"focal help\"", parts.join("/"))),
@@ -242,6 +246,8 @@ The same commands work as URLs: open focal://blur/40
   mono on|off|toggle|<0-100> monochrome (also: grayscale)
   mode ambient|deep|toggle   blur a band from one edge, or everywhere
   gradient top|bottom|left|right|off
+  app-wide on|off|toggle     keep every window of the app in use sharp
+                             (also: reveal-all)
   peek <seconds>             see behind the blur for a moment
   settings                   open More settings
   quit                       quit Focal
@@ -285,6 +291,8 @@ mod tests {
         assert_eq!(edit("blurfree/on"), Edit::BlurFree(Switch::On));
         assert_eq!(edit("texture/frost/70"), Edit::Texture(Texture::Frost, Some(70)));
         assert_eq!(edit("gradient/top"), Edit::Gradient(Edge::Top));
+        assert_eq!(edit("reveal-all/toggle"), Edit::AppWide(Switch::Toggle));
+        assert_eq!(edit("app-wide/on"), Edit::AppWide(Switch::On));
         assert_eq!(parse("peek/2.5"), Ok(Request::Peek(2.5)));
         assert_eq!(parse("ignore/com.Apple.Safari"), Ok(Request::Command(Command::IgnoreApp("com.Apple.Safari".into()))));
     }

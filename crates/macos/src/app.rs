@@ -112,6 +112,8 @@ struct Controller {
     peek_timer: Option<Retained<NSTimer>>,
     /// The desktop was clicked and may still have focus (F24).
     desktop_focus: Option<DesktopFocus>,
+    /// Each display's app-wide holes, from the last plan.
+    masks: Vec<(u32, Vec<focal_core::plan::MaskStep>)>,
     /// While the left button is down: the drag pasteboard's count at the
     /// press, and whether a file drag has begun since.
     drag_watch: Option<DragWatch>,
@@ -387,6 +389,7 @@ impl Controller {
             }
             d.restyle_others(now, &plan.effect, accent);
         }
+        self.masks = plan.overlays.iter().map(|o| (o.display, o.mask.clone())).collect();
         self.drawn = Some((plan.effect, accent));
         if self.draw(now, true) {
             log::debug!("overlays re-ordered: {:?}", plan.overlays);
@@ -400,7 +403,8 @@ impl Controller {
         let ours: Vec<u64> = self.overlays.iter().flat_map(DisplaySpaces::numbers).collect();
         let mut moved = false;
         for d in &self.overlays {
-            moved |= d.current().draw(now, &effect, accent, &self.stack, &ours, reorder);
+            let mask = self.masks.iter().find(|(id, _)| *id == d.display).map_or(&[][..], |(_, m)| m.as_slice());
+            moved |= d.current().draw(now, &effect, accent, mask, &self.stack, &ours, reorder);
         }
         let animating = self.overlays.iter().any(|d| d.current().fader.animating(now));
         match (&self.frame_timer, animating) {
@@ -967,6 +971,7 @@ pub fn run() {
         rebuild_timer: None,
         peek_timer: None,
         desktop_focus: None,
+        masks: Vec::new(),
         drag_watch: None,
     };
     controller.update_sampler();

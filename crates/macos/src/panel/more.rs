@@ -34,6 +34,7 @@ pub enum Field {
     Texture,
     TextureStrength,
     FocusedOnly,
+    AppWide,
     Shake,
     Peek,
     Sensitivity,
@@ -72,7 +73,7 @@ fn seconds(v: i64) -> String {
 }
 
 /// Every row, by tag: a control's tag is its index here.
-const ROWS: [Row; 19] = [
+const ROWS: [Row; 20] = [
     Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
     Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
@@ -88,6 +89,12 @@ const ROWS: [Row; 19] = [
         title: "What stays sharp",
         detail: None,
         kind: Kind::Segments(&["One per display", "Focused only"]),
+    },
+    Row {
+        field: Field::AppWide,
+        title: "Every window of the app in use",
+        detail: Some("Not just its front window"),
+        kind: Kind::Switch,
     },
     Row { field: Field::Shake, title: "Shake to toggle", detail: Some("Shake the pointer to turn it on or off"), kind: Kind::Switch },
     Row { field: Field::Peek, title: "Hold ⇧ and shake to peek", detail: Some("See behind the blur while Shift is down"), kind: Kind::Switch },
@@ -114,9 +121,9 @@ const SECTIONS: [(&str, std::ops::Range<usize>); 6] = [
     ("LOOK", 0..5),
     ("GRADIENT", 5..8),
     ("TEXTURE", 8..10),
-    ("DISPLAYS", 10..11),
-    ("GESTURES", 11..16),
-    ("GENERAL", 16..19),
+    ("DISPLAYS", 10..12),
+    ("GESTURES", 12..17),
+    ("GENERAL", 17..20),
 ];
 
 pub fn field(tag: isize) -> Option<Field> {
@@ -138,6 +145,7 @@ pub fn value(s: &Settings, f: Field) -> i64 {
         Field::Texture => TEXTURES.iter().position(|t| *t == s.effect.texture).unwrap_or(0) as i64,
         Field::TextureStrength => s.effect.texture_strength,
         Field::FocusedOnly => b(s.displays.mode == DisplayMode::Global),
+        Field::AppWide => b(s.rules.app_wide),
         Field::Shake => b(s.gestures.shake_toggle),
         Field::Peek => b(s.gestures.shake_peek),
         Field::Sensitivity => s.gestures.sensitivity,
@@ -165,6 +173,7 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
         Field::Texture => s.effect.texture = TEXTURES[pick(TEXTURES.len())],
         Field::TextureStrength => s.effect.texture_strength = v,
         Field::FocusedOnly => s.displays.mode = if on { DisplayMode::Global } else { DisplayMode::PerScreen },
+        Field::AppWide => s.rules.app_wide = on,
         Field::Shake => s.gestures.shake_toggle = on,
         Field::Peek => s.gestures.shake_peek = on,
         Field::Sensitivity => s.gestures.sensitivity = v,
@@ -1007,7 +1016,8 @@ impl More {
             }
         }
         // The sensitivity warning (S8).
-        if let Some(Control::Slider(_, l, _)) = self.controls.get(13) {
+        let sensitivity = ROWS.iter().position(|r| r.field == Field::Sensitivity);
+        if let Some(Control::Slider(_, l, _)) = sensitivity.and_then(|i| self.controls.get(i)) {
             let warn = s.gestures.sensitivity >= 8;
             let orange = super::ns(0.95, 0.45, 0.2, 1.0);
             l.setTextColor(Some(if warn { &orange } else { &p.sub }));

@@ -220,5 +220,6 @@ pub fn status_json(status: &Status, description: &str, settings: &focal_core::Se
         "effect": settings.effect,
         "gradient": settings.gradient,
         "ignored_apps": settings.rules.ignored_apps,
+        "app_wide": settings.rules.app_wide,
     })
 }

@@ -144,6 +144,9 @@ pub struct Rules {
     /// Apps that switch the blur off while they are frontmost (bundle ID on
     /// macOS, executable path on Windows).
     pub ignored_apps: Vec<String>,
+    /// App-wide focus: every window of the app in use stays sharp, not
+    /// just its front one (ADR-015).
+    pub app_wide: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -206,7 +209,7 @@ impl Default for Displays {
 impl Default for Rules {
     fn default() -> Self {
         // Finder owns the desktop; blurring "everything but Finder" is never wanted.
-        Self { ignored_apps: vec!["com.apple.finder".into()] }
+        Self { ignored_apps: vec!["com.apple.finder".into()], app_wide: false }
     }
 }
 
@@ -340,6 +343,7 @@ hide_on_file_drag = true    # hide the blur while you drag a file, to see where 
 [rules]
 # Apps that switch the blur off while they are in front (bundle IDs).
 ignored_apps = ["com.apple.finder"]
+app_wide = false            # true: every window of the app in use stays sharp, not just the front one
 
 [hotkeys]
 # Modifiers: ctrl, alt (option), shift, cmd. Use "" to disable.
@@ -522,6 +526,7 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
         apps.push(a.as_str());
     }
     set("rules", "ignored_apps", Value::Array(apps))?;
+    set("rules", "app_wide", s.rules.app_wide.into())?;
     set("hotkeys", "toggle", s.hotkeys.toggle.as_str().into())?;
     set("hotkeys", "ignore_app", s.hotkeys.ignore_app.as_str().into())?;
     set("hotkeys", "settings", s.hotkeys.settings.as_str().into())?;

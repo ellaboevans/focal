@@ -30,7 +30,8 @@ Settings is now a panel inside the Focal process, so it no longer needs the IPC 
 
 ## Implementation (macOS, 2026-12-06)
 - **Grammar**: `focal_core::remote::parse` is shared by URLs and the CLI. It parses Monocle's paths `toggle`, `on`, `off`, `ignore`, `unignore`, `ignore/toggle`, `blur/{pct}`, `grain/{pct}`, `grayscale/on|off|toggle|{pct}`, `tint/color/{preset|system|RRGGBB}`, `tint/opacity/{pct}`, `mode/ambient|deep|toggle`, `settings` and `quit`. It adds `blurfree/…`, `texture/{name}[/{pct}]`, `gradient/{edge|off}`, `peek/{seconds}`, `ignore/{bundle-id}`, `unignore/{bundle-id}` and `status`.
-  - `display/…`, `reveal-all/…` and `check-updates` are refused by name.
+  - `reveal-all/on|off|toggle` (also `app-wide/…`) switches App-wide focus.
+  - `display/…` and `check-updates` are refused by name.
   - `group/…` and `profile/…` wait for those features.
 - **URL scheme**: `CFBundleURLTypes` registers `focal`. URLs arrive as `kAEGetURL` Apple events, with a handler registered before the app runs, so a URL that launches Focal is still handled. This works with `LSBackgroundOnly`.
 - **Socket**: `~/Library/Application Support/Focal/focal.sock`, mode 0600.

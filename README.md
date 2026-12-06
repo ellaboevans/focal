@@ -17,6 +17,7 @@ To install on your Mac, run `./scripts/install-app.sh`, then `open /Applications
 - **Textures:** film grain, frosted glass, or mist (fogged glass with condensation droplets).
 - **Smooth:** the blur fades in and out, and crossfades when you switch windows.
 - **Shake to toggle:** shake the pointer to turn the blur on or off. Hold Shift and shake to peek behind it for two seconds, or for as long as you hold Shift.
+- **App-wide focus (optional):** keep every window of the app you're using sharp, not just its front one. Other apps' windows on top of them stay blurred.
 - **Click the desktop to see it:** a click on bare desktop clears the blur until you pick a window again. (Finder is ignored by default, which already leaves the desktop clear; remove it in More settings to keep Finder's windows focused too.)
 - **Hides while you drag a file:** the blur fades out as soon as a drag with files starts (from Finder, Mail, Photos…), so you can see where to drop it, and comes back when you let go.
 - **Stays out of the way:** it never takes focus and needs no permissions. Ignored apps (Finder by default) turn the blur off while they're in front.
@@ -60,6 +61,7 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
     focal texture frost 60        # none, grain, frost or mist, with a strength
     focal mode deep               # ambient (gradient) or deep (everywhere)
     focal peek 3                  # see behind the blur for 3 seconds
+    focal app-wide on             # every window of the app in use stays sharp
     focal help                    # everything else
 
 The same commands work as URLs, with `/` between words: `open focal://blur/40`, `open focal://tint/color/red`. A URL starts Focal if it isn't running. The paths match Monocle's, so launcher commands made for it work after you change the scheme.

@@ -36,3 +36,19 @@ Without Accessibility access, Focal can't ask Finder whether its desktop has foc
 - **Planner**: after the ignore rule, `Bypass::Desktop` hides the overlays. The status reads "Paused: showing the desktop".
 - **Setting**: `gestures.reveal_desktop`, on by default. In the panel it's More › Gestures › "Click the desktop to see it".
 - **Defaults**: Finder stays ignored by default, as in Monocle. With Finder ignored, its bypass comes first, so desktop focus only matters once Finder is removed from the list. It then lets Finder's own windows keep the blur behind them while a click on the desktop still clears it.
+
+## App-wide focus, built on macOS (2026-12-06)
+- **Setting**: `rules.app_wide`, off by default.
+  - Panel: More › Displays › "Every window of the app in use".
+  - URL and CLI: `reveal-all/…` or `app-wide/…`.
+- **How**: the overlay still sits directly below the focused window (ADR-003). The app's other windows are under it, so the planner gives each overlay a mask (`OverlayPlan::mask`).
+  - The mask is a list of steps painted bottom to top, from the app's lowest window under the overlay up to the overlay.
+  - Each window on that display is cut out if it belongs to the app, or filled back in if it belongs to another app.
+  - Painting in stacking order handles overlaps exactly: an app window half covered by another app's window is sharp only where it shows.
+  - In "One per display" mode, a display whose front window belongs to another app also gets holes for the focused app's windows under it.
+- **Drawing**: the adapter paints the steps into an alpha-only bitmap with one pixel per point, using rounded rects with a 16 pt radius (a macOS 26 window corner).
+  - The bitmap is the mask of a container layer around the effect view, so the effect's own mask stays free for the gradient.
+  - It's redrawn only when the steps change.
+  - A slot fading out keeps its old mask.
+- **Limits**: holes follow windows at the observation rate, so a window being dragged can lead its hole slightly.
+  - Raising the app's windows above other apps' windows would need Accessibility access, so other apps' windows on top keep their blur, as ADR-006 allows.
