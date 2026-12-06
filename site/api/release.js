@@ -1,5 +1,5 @@
 // GET /api/release: the latest Focal release, as
-// { "version": "1.1.0", "size": 5897225, "downloads": 1234 }. "size" is
+// { "version": "1.2.0", "size": 5897225, "downloads": 1234 }. "size" is
 // Focal.dmg's size in bytes; "downloads" counts Focal.dmg across every release.
 // Cached like /api/stars: GitHub is asked about once an hour per region, and
 // GITHUB_TOKEN in the Vercel project lifts the rate limit.
