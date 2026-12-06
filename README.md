@@ -18,6 +18,7 @@ To install on your Mac, run `./scripts/install-app.sh`, then `open /Applications
 - **Smooth:** the blur fades in and out, and crossfades when you switch windows.
 - **Shake to toggle:** shake the pointer to turn the blur on or off. Hold Shift and shake to peek behind it for two seconds, or for as long as you hold Shift.
 - **Click the desktop to see it:** a click on bare desktop clears the blur until you pick a window again. (Finder is ignored by default, which already leaves the desktop clear; remove it in More settings to keep Finder's windows focused too.)
+- **Hides while you drag a file:** the blur fades out as soon as a drag with files starts (from Finder, Mail, Photos…), so you can see where to drop it, and comes back when you let go.
 - **Stays out of the way:** it never takes focus and needs no permissions. Ignored apps (Finder by default) turn the blur off while they're in front.
 - **Scriptable:** a `focal://` URL scheme and a `focal` command that reports the state as JSON, for Raycast, Shortcuts, Keyboard Maestro or the shell.
 - **Accessible:** VoiceOver reads every control. Focal follows Reduce Motion, and switches to a tint when Reduce Transparency is on.

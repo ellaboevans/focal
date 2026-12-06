@@ -25,6 +25,8 @@ pub enum Suspension {
     SessionInactive,
     /// Peeking behind the blur: Shift-shake (ADR-022). Never persisted.
     Peek,
+    /// A file is being dragged, so drop targets behind the blur show (F-drag).
+    FileDrag,
 }
 
 #[derive(Clone, Debug, PartialEq)]

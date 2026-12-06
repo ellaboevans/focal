@@ -38,6 +38,7 @@ pub enum Field {
     Peek,
     Sensitivity,
     RevealDesktop,
+    FileDrag,
     StartEnabled,
     LaunchAtLogin,
     ClickMenu,
@@ -71,7 +72,7 @@ fn seconds(v: i64) -> String {
 }
 
 /// Every row, by tag: a control's tag is its index here.
-const ROWS: [Row; 18] = [
+const ROWS: [Row; 19] = [
     Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
     Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
@@ -97,6 +98,12 @@ const ROWS: [Row; 18] = [
         detail: Some("Clears the blur until you pick a window"),
         kind: Kind::Switch,
     },
+    Row {
+        field: Field::FileDrag,
+        title: "Hide while dragging a file",
+        detail: Some("So you can see where to drop it"),
+        kind: Kind::Switch,
+    },
     Row { field: Field::StartEnabled, title: "Blur when Focal starts", detail: None, kind: Kind::Switch },
     Row { field: Field::LaunchAtLogin, title: "Launch at login", detail: None, kind: Kind::Switch },
     Row { field: Field::ClickMenu, title: "Clicking the menu-bar icon", detail: None, kind: Kind::Segments(&["Opens this panel", "Opens the menu"]) },
@@ -108,8 +115,8 @@ const SECTIONS: [(&str, std::ops::Range<usize>); 6] = [
     ("GRADIENT", 5..8),
     ("TEXTURE", 8..10),
     ("DISPLAYS", 10..11),
-    ("GESTURES", 11..15),
-    ("GENERAL", 15..18),
+    ("GESTURES", 11..16),
+    ("GENERAL", 16..19),
 ];
 
 pub fn field(tag: isize) -> Option<Field> {
@@ -135,6 +142,7 @@ pub fn value(s: &Settings, f: Field) -> i64 {
         Field::Peek => b(s.gestures.shake_peek),
         Field::Sensitivity => s.gestures.sensitivity,
         Field::RevealDesktop => b(s.gestures.reveal_desktop),
+        Field::FileDrag => b(s.gestures.hide_on_file_drag),
         Field::StartEnabled => b(s.general.start_enabled),
         Field::LaunchAtLogin => b(s.general.launch_at_login),
         Field::ClickMenu => b(s.general.menu_bar_click == ClickAction::Menu),
@@ -161,6 +169,7 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
         Field::Peek => s.gestures.shake_peek = on,
         Field::Sensitivity => s.gestures.sensitivity = v,
         Field::RevealDesktop => s.gestures.reveal_desktop = on,
+        Field::FileDrag => s.gestures.hide_on_file_drag = on,
         Field::StartEnabled => s.general.start_enabled = on,
         Field::LaunchAtLogin => s.general.launch_at_login = on,
         Field::ClickMenu => s.general.menu_bar_click = if on { ClickAction::Menu } else { ClickAction::Toggle },

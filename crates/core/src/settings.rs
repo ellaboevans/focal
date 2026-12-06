@@ -128,11 +128,13 @@ pub struct Gestures {
     pub sensitivity: i64,
     /// Click the desktop to clear the blur until a window has focus (F24).
     pub reveal_desktop: bool,
+    /// Hide the blur while a file is being dragged, to show where it can go.
+    pub hide_on_file_drag: bool,
 }
 
 impl Default for Gestures {
     fn default() -> Self {
-        Self { shake_toggle: true, shake_peek: true, sensitivity: 5, reveal_desktop: true }
+        Self { shake_toggle: true, shake_peek: true, sensitivity: 5, reveal_desktop: true, hide_on_file_drag: true }
     }
 }
 
@@ -333,6 +335,7 @@ shake_toggle = true         # shake the pointer to turn the blur on or off
 shake_peek = true           # hold Shift and shake to see behind the blur (2 s, or while Shift is held)
 sensitivity = 5             # 1–10; 8 and above can trigger in normal use
 reveal_desktop = true       # click the desktop to clear the blur until you pick a window
+hide_on_file_drag = true    # hide the blur while you drag a file, to see where it can go
 
 [rules]
 # Apps that switch the blur off while they are in front (bundle IDs).
@@ -513,6 +516,7 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("gestures", "shake_peek", s.gestures.shake_peek.into())?;
     set("gestures", "sensitivity", s.gestures.sensitivity.into())?;
     set("gestures", "reveal_desktop", s.gestures.reveal_desktop.into())?;
+    set("gestures", "hide_on_file_drag", s.gestures.hide_on_file_drag.into())?;
     let mut apps = toml_edit::Array::new();
     for a in &s.rules.ignored_apps {
         apps.push(a.as_str());

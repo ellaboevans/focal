@@ -29,3 +29,11 @@ S8 read the Shift state correctly at every detected shake, with no permission (`
 
 ## Phase 3 outcome (2026-12-05)
 Shift-shake peek is built and shares the engine's suspension set as `Suspension::Peek`. The core `Gestures` type decides what a shake means. Shift held, with peeking on, suspends the blur. Releasing Shift resumes it once at least 2 s (`PEEK_MIN_MS`) have passed. A plain shake toggles the blur and ends any peek. A peek is ignored while the blur is off, so none is left behind. Corner Peek, hover-unblur and a peek hotkey are not built yet; they can reuse the same suspension.
+
+## File drag, built on macOS (2026-12-06)
+A file drag is a suspension like a peek: `Suspension::FileDrag` hides the overlay while Focal stays on. The setting is `gestures.hide_on_file_drag`, on by default, and in the panel it's More › Gestures › "Hide while dragging a file".
+- **Detection, with no permission**: a global left-mouse-down monitor starts a 50 ms poll that runs only while the button is held.
+  - A drag in any app writes to the shared drag pasteboard, so a new `changeCount` since the press means a drag began.
+  - It counts as a file drag if the pasteboard types include `public.file-url` or a promised file (Photos, Mail).
+- **End**: the drag ends when `NSEvent.pressedMouseButtons` shows the button up. That event isn't used because global monitors don't see the events of a drag session in progress.
+- Window moves and text selection don't use the drag pasteboard, so they never trigger it.

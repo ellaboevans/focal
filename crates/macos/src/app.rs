@@ -15,7 +15,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification, NSColor,
-    NSColorSpace, NSEvent, NSEventMask, NSEventModifierFlags, NSRunningApplication, NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSColorSpace, NSEvent, NSEventMask, NSEventModifierFlags, NSPasteboard, NSPasteboardNameDrag, NSRunningApplication, NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
     NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
     NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceSessionDidResignActiveNotification,
@@ -112,6 +112,15 @@ struct Controller {
     peek_timer: Option<Retained<NSTimer>>,
     /// The desktop was clicked and may still have focus (F24).
     desktop_focus: Option<DesktopFocus>,
+    /// While the left button is down: the drag pasteboard's count at the
+    /// press, and whether a file drag has begun since.
+    drag_watch: Option<DragWatch>,
+}
+
+struct DragWatch {
+    timer: Retained<NSTimer>,
+    start: isize,
+    dragging: bool,
 }
 
 thread_local! {
@@ -221,8 +230,29 @@ fn desktop_owner() -> Option<i32> {
 }
 
 /// A mouse click anywhere (a global monitor: no permission needed).
-fn mouse_down() {
-    with(Controller::check_desktop_click);
+fn mouse_down(left: bool) {
+    with(|c| {
+        c.check_desktop_click();
+        if left {
+            c.watch_for_drag();
+        }
+    });
+}
+
+/// How often to look for a file drag while the left button is down.
+const DRAG_POLL: f64 = 0.05;
+
+/// Pasteboard types that mean files: real ones and promised ones (dragged
+/// out of Photos, Mail and the like).
+const FILE_TYPES: [&str; 3] = ["public.file-url", "com.apple.pasteboard.promised-file-url", "com.apple.NSFilePromiseItemMetaData"];
+
+fn drag_pasteboard() -> Retained<NSPasteboard> {
+    NSPasteboard::pasteboardWithName(unsafe { NSPasteboardNameDrag })
+}
+
+/// Whether the drag pasteboard holds files.
+fn dragging_files(pb: &NSPasteboard) -> bool {
+    pb.types().is_some_and(|types| types.iter().any(|t| FILE_TYPES.contains(&t.to_string().as_str())))
 }
 
 fn frontmost_app() -> Option<App> {
@@ -699,6 +729,52 @@ impl Controller {
         });
     }
 
+    /// The left button went down somewhere. A drag that starts now writes
+    /// to the drag pasteboard (any app, no permission needed), so look at
+    /// its count until the button comes up. Global monitors don't see the
+    /// events of a drag in progress, so this polls rather than listens.
+    fn watch_for_drag(&mut self) {
+        if !self.engine.settings().gestures.hide_on_file_drag || !self.engine.enabled() {
+            return;
+        }
+        if let Some(w) = self.drag_watch.take() {
+            w.timer.invalidate();
+            if w.dragging {
+                self.handle(Command::Resume(Suspension::FileDrag), Source::System);
+            }
+        }
+        let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+            with(Controller::drag_tick);
+        });
+        let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(DRAG_POLL, true, &block) };
+        self.drag_watch = Some(DragWatch { timer, start: drag_pasteboard().changeCount(), dragging: false });
+    }
+
+    fn drag_tick(&mut self) {
+        let Some(w) = &mut self.drag_watch else { return };
+        let held = NSEvent::pressedMouseButtons() & 1 != 0;
+        if !w.dragging && held {
+            let pb = drag_pasteboard();
+            if pb.changeCount() != w.start && dragging_files(&pb) {
+                w.dragging = true;
+                log::debug!("file drag started");
+                self.handle(Command::Suspend(Suspension::FileDrag), Source::System);
+                self.update_status(false);
+            }
+            return;
+        }
+        if !held {
+            let was_dragging = w.dragging;
+            w.timer.invalidate();
+            self.drag_watch = None;
+            if was_dragging {
+                log::debug!("file drag ended");
+                self.handle(Command::Resume(Suspension::FileDrag), Source::System);
+                self.update_status(false);
+            }
+        }
+    }
+
     fn desktop_clicked(&mut self, hit: Hit, owner: i32) {
         match hit {
             Hit::Desktop { owner_front } => {
@@ -891,6 +967,7 @@ pub fn run() {
         rebuild_timer: None,
         peek_timer: None,
         desktop_focus: None,
+        drag_watch: None,
     };
     controller.update_sampler();
     controller.engine.set_environment(display_environment());
@@ -947,9 +1024,12 @@ pub fn run() {
         ]
     };
     let _url_handler = remote::handle_urls(mtm, run_remote);
-    let clicks = RcBlock::new(|_e: NonNull<NSEvent>| mouse_down());
-    let _click_monitor =
-        NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown, &clicks);
+    let left_clicks = RcBlock::new(|_e: NonNull<NSEvent>| mouse_down(true));
+    let right_clicks = RcBlock::new(|_e: NonNull<NSEvent>| mouse_down(false));
+    let _click_monitors = [
+        NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown, &left_clicks),
+        NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::RightMouseDown, &right_clicks),
+    ];
     remote::listen(focal_core::remote::socket_path(), run_remote);
     let tick = RcBlock::new(|_t: NonNull<NSTimer>| {
         with(Controller::tick);

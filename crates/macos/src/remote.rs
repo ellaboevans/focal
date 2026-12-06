@@ -197,6 +197,7 @@ pub fn status_json(status: &Status, description: &str, settings: &focal_core::Se
             focal_core::Suspension::Sleep => "sleep",
             focal_core::Suspension::SessionInactive => "session-inactive",
             focal_core::Suspension::Peek => "peek",
+            focal_core::Suspension::FileDrag => "file-drag",
         })
         .collect();
     let frontmost = status.frontmost.as_ref().map(|a| {
