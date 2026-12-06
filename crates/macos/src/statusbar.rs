@@ -63,6 +63,11 @@ define_class!(
             app::dispatch(Command::OpenSettings);
         }
 
+        #[unsafe(method(checkUpdates:))]
+        fn check_updates(&self, _sender: Option<&AnyObject>) {
+            app::open_link(&crate::panel::updates_url());
+        }
+
         #[unsafe(method(quit:))]
         fn quit(&self, _sender: Option<&AnyObject>) {
             app::dispatch(Command::Quit);
@@ -169,8 +174,10 @@ impl StatusBar {
         let login = item(mtm, "Launch at Login", Some(sel!(loginItem:)), &target);
         let settings = item(mtm, "Settings…", Some(sel!(settings:)), &target);
         let version = item(mtm, &format!("Focal {}", env!("CARGO_PKG_VERSION")), None, &target);
+        let updates = item(mtm, "Check for Updates…", Some(sel!(checkUpdates:)), &target);
+        updates.setToolTip(Some(ns_string!("Opens the changelog in your browser, which shows whether a newer version is out")));
         let quit = item(mtm, "Quit Focal", Some(sel!(quit:)), &target);
-        for (i, mi) in [&state, &toggle, &ignore, &pin, &unpin_all, &login, &settings, &version, &quit].into_iter().enumerate() {
+        for (i, mi) in [&state, &toggle, &ignore, &pin, &unpin_all, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
             if matches!(i, 1 | 2 | 5 | 7) {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }

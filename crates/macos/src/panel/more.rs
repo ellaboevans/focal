@@ -861,19 +861,24 @@ impl More {
         subs.push(card.title.clone());
         cards.push(card);
 
-        // About: the version, who made it and a link to follow them, and
-        // buttons for the settings file and the log (hidden for now; set
-        // SHOW_FILE_BUTTONS to show them again, in place of the link).
+        // About: the version, who made it, a way to check for updates and a
+        // link to follow them, and buttons for the settings file and the log
+        // (hidden for now; set SHOW_FILE_BUTTONS to show them again, in
+        // place of the links).
         let card = new_card("ABOUT");
-        let h = CARD_PAD * 2.0 + 38.0;
+        let h = CARD_PAD * 2.0 + 64.0;
         card.view.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
         let name = label(mtm, &format!("Focal {}", env!("CARGO_PKG_VERSION")), 14.0, unsafe { NSFontWeightSemibold });
-        name.setFrame(rect(CARD_PAD, CARD_PAD + 19.0, 110.0, 19.0));
+        name.setFrame(rect(CARD_PAD, (h - 38.0) / 2.0 + 19.0, 110.0, 19.0));
         inks.push(name.clone());
         let maker = label(mtm, "Made by Evans Elabo", 12.0, unsafe { NSFontWeightRegular });
-        maker.setFrame(rect(CARD_PAD, CARD_PAD + 1.0, 150.0, 16.0));
+        maker.setFrame(rect(CARD_PAD, (h - 38.0) / 2.0 + 1.0, 150.0, 16.0));
         subs.push(maker.clone());
-        let follow = small_button(mtm, rect(CARD_W - CARD_PAD - 140.0, (h - 28.0) / 2.0, 140.0, 28.0), "Follow on LinkedIn", target, sel!(followCreator:));
+        let updates = small_button(mtm, rect(CARD_W - CARD_PAD - 140.0, CARD_PAD + 36.0, 140.0, 28.0), "Check for Updates…", target, sel!(checkUpdates:));
+        updates.0.setAccessibilityHelp(Some(ns_string!("Opens the changelog in your browser, which shows whether a newer version is out")));
+        updates.0.setHidden(SHOW_FILE_BUTTONS);
+        chips.push(updates.0.clone());
+        let follow = small_button(mtm, rect(CARD_W - CARD_PAD - 140.0, CARD_PAD, 140.0, 28.0), "Follow on LinkedIn", target, sel!(followCreator:));
         follow.0.setAccessibilityHelp(Some(ns_string!("Opens the creator's LinkedIn profile, for news about Focal")));
         follow.0.setHidden(SHOW_FILE_BUTTONS);
         chips.push(follow.0.clone());
@@ -883,7 +888,7 @@ impl More {
         show_log.0.setHidden(!SHOW_FILE_BUTTONS);
         chips.push(edit_file.0.clone());
         chips.push(show_log.0.clone());
-        add(&card.view, &[&name, &maker, &follow.0, &edit_file.0, &show_log.0]);
+        add(&card.view, &[&name, &maker, &updates.0, &follow.0, &edit_file.0, &show_log.0]);
         subs.push(card.title.clone());
         cards.push(card);
 
