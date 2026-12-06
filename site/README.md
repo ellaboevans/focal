@@ -60,3 +60,12 @@ latest version, Focal.dmg's size and its downloads across all releases (cached
 for an hour), which keep the Get section and the footer current. The download
 count shows from 100 (`DOWNLOADS_FROM` in `index.html`). The version written
 into the page is only the fallback.
+
+`changelog.html` (served at `/changelog`) lists every release, newest first,
+and explains how releases work. Entries are written by hand: see
+docs/releasing.md. The "Current" badge follows `/api/release`. The page
+copies the base styles from `index.html`, so keep the two in step.
+
+Share cards: `img/og.jpg` for the home page and `img/og-changelog.jpg` for the
+changelog, both 1200×630. The changelog card is drawn in
+`site-src/og/changelog.html`; run `site-src/og/render.sh` after changing it.

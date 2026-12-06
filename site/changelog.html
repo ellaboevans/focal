@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changelog · Focal</title>
+<meta name="description" content="Every Focal release, newest first: what's new, which version is current, and how releases are made.">
+<link rel="canonical" href="https://tryfocal.elabo.me/changelog">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Focal">
+<meta property="og:url" content="https://tryfocal.elabo.me/changelog">
+<meta property="og:title" content="Focal changelog">
+<meta property="og:description" content="Every Focal release, newest first, and how releases are made.">
+<meta property="og:image" content="https://tryfocal.elabo.me/img/og-changelog.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Focal's changelog: a timeline with the latest release in focus, marked Current, and earlier releases blurred below it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Focal changelog">
+<meta name="twitter:description" content="Every Focal release, newest first, and how releases are made.">
+<meta name="twitter:image" content="https://tryfocal.elabo.me/img/og-changelog.jpg">
+<meta name="twitter:image:alt" content="Focal's changelog: a timeline with the latest release in focus, marked Current, and earlier releases blurred below it.">
+<meta name="theme-color" content="#0b0a12">
+<link rel="icon" type="image/png" href="img/favicon-64.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+<script>document.documentElement.classList.add("js");</script>
+<style>
+/* The base below (fonts, tokens, nav, type, footer) is copied from index.html;
+   keep the two in step when changing it. */
+@font-face { font-family: "Geist"; src: url(fonts/geist-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url(fonts/geist-mono-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Fallback"; src: local("Arial"), local("ArialMT"), local("Liberation Sans"); size-adjust: 102.92%; ascent-override: 98.14%; descent-override: 28.18%; line-gap-override: 0%; }
+:root {
+  --bg: #0b0a12; --card: rgb(255 255 255 / 0.035); --line: rgb(255 255 255 / 0.08); --line-2: rgb(255 255 255 / 0.14);
+  --ink: #f5f3fa; --dim: #8f8aa3; --dimmer: #6f6a84;
+  --teal: #22b8d6; --green: #38d9a0; --ember: #f2552c; --gold: #ffc94a; --violet: #8b6cff;
+  --iris: conic-gradient(from 210deg, var(--teal), var(--green), var(--gold), var(--ember), var(--violet), var(--teal));
+  --iris-line: linear-gradient(90deg, var(--teal), var(--green), var(--gold), var(--ember), var(--violet));
+  --sans: "Geist", "Geist Fallback", system-ui, sans-serif;
+  --code: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --wrap: min(1160px, 100% - 2 * clamp(20px, 5vw, 40px));
+}
+* { box-sizing: border-box; }
+html { color-scheme: dark; -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: 84px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 8px; }
+.wrap { width: var(--wrap); margin-inline: auto; }
+code, kbd { font-family: var(--code); font-size: 0.9em; }
+code { padding: 1px 6px; border-radius: 6px; background: rgb(255 255 255 / 0.06); }
+.nav { position: sticky; top: 0; z-index: 100; background: rgb(11 10 18 / 0.62); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); border-bottom: 1px solid transparent; transition: border-color 0.3s; }
+.nav.scrolled { border-bottom-color: var(--line); }
+.nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+.brand { display: flex; align-items: center; gap: 9px; text-decoration: none; font-weight: 600; font-size: 15px; }
+.brand img { width: 26px; height: 26px; }
+.nav-links { display: flex; align-items: center; gap: 26px; font-size: 14px; }
+.nav-links a { color: var(--dim); text-decoration: none; transition: color 0.2s; }
+.nav-links a:hover, .nav-links a[aria-current] { color: var(--ink); }
+.nav-links .pill { color: var(--ink); padding: 6px 14px; border-radius: 999px; background: rgb(255 255 255 / 0.08); border: 1px solid var(--line); }
+@media (max-width: 720px) { .nav-links a:not(.pill):not([aria-current]) { display: none; } .nav-links { gap: 14px; } }
+h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.03em; text-wrap: balance; }
+h1 { font-size: clamp(2.4rem, 6vw, 4.4rem); line-height: 1.04; letter-spacing: -0.04em; }
+.two-tone span { color: var(--dim); }
+.eyebrow { font-size: 13px; font-weight: 600; letter-spacing: 0.02em; margin-bottom: 14px; background: var(--iris); -webkit-background-clip: text; background-clip: text; color: transparent; display: inline-block; }
+.lede { color: var(--dim); font-size: clamp(1.05rem, 1.7vw, 1.2rem); max-width: 38rem; margin: 20px 0 0; }
+footer { border-top: 1px solid var(--line); padding: 28px 0 44px; color: var(--dimmer); font-size: 14px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 28px; justify-content: space-between; align-items: center; }
+footer p { margin: 0; }
+footer a { color: var(--ink); text-decoration: none; }
+footer a:hover { text-decoration: underline; text-underline-offset: 3px; }
+footer .made { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+footer .made img { width: 22px; height: 22px; }
+
+/* ---------- The changelog ---------- */
+.intro { padding: clamp(64px, 10vw, 120px) 0 clamp(40px, 6vw, 64px); }
+/* No balanced wrapping here: Chrome re-balances when Geist swaps in, which
+   moved the heading as the page loaded. */
+.intro h1 { text-wrap: wrap; max-width: 15em; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: clamp(40px, 6vw, 88px); align-items: start; padding-bottom: clamp(80px, 10vw, 130px); }
+@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } .aside { order: -1; position: static; } }
+
+/* A timeline: one rail down the left, a dot per release. The current
+   release's dot is the iris and its version is set in the iris colours;
+   older versions are quieter, the way Focal keeps one window sharp. */
+.releases { position: relative; padding-left: 34px; }
+.releases::before { content: ""; position: absolute; left: 6px; top: 14px; bottom: 0; width: 1px; background: linear-gradient(var(--line-2), var(--line) 70%, transparent); }
+.release { position: relative; padding-bottom: 64px; }
+.release::before { content: ""; position: absolute; left: -34px; top: 12px; width: 13px; height: 13px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 2px var(--dimmer); }
+.release.is-current::before { background: var(--iris); box-shadow: 0 0 0 4px rgb(139 108 255 / 0.18), 0 0 18px rgb(139 108 255 / 0.5); }
+.rel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.version { font: 600 clamp(2rem, 4.4vw, 2.9rem)/1.1 var(--code); letter-spacing: -0.04em; color: var(--dim); text-decoration: none; }
+.is-current .version { background: var(--iris-line); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.badge { align-self: center; font: 600 12px/1 var(--sans); padding: 6px 10px; border-radius: 999px; color: var(--ink); background: rgb(255 255 255 / 0.07); border: 1px solid var(--line-2); }
+.badge[hidden] { display: none; }
+.badge.current { color: #0b0a12; background: var(--ink); border-color: transparent; }
+time { color: var(--dimmer); font-size: 14px; }
+.rel-title { font-size: clamp(1.25rem, 2.2vw, 1.5rem); margin-top: 12px; letter-spacing: -0.02em; }
+.rel-summary { color: var(--dim); margin: 8px 0 0; max-width: 42rem; }
+.release h4 { margin: 26px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dimmer); }
+.release ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; max-width: 46rem; }
+.release li { position: relative; padding-left: 18px; color: #cfcbdc; }
+.release li::before { content: ""; position: absolute; left: 2px; top: 0.72em; width: 6px; height: 6px; border-radius: 50%; background: var(--line-2); }
+.release li b { color: var(--ink); font-weight: 600; }
+.release li a { color: var(--ink); text-underline-offset: 3px; text-decoration-color: var(--line-2); }
+.rel-links { margin: 22px 0 0; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 14px; }
+.rel-links a { color: var(--dim); text-decoration: none; }
+.rel-links a:hover { color: var(--ink); }
+.rel-links a::after { content: " ↗"; color: var(--dimmer); }
+.note { margin: 18px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); color: var(--dim); font-size: 14px; max-width: 46rem; }
+
+/* The side card: the current version, and a way around the page. */
+.aside { position: sticky; top: 88px; display: grid; gap: 14px; }
+.card { padding: 20px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); }
+.card-label { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dimmer); }
+.now { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
+.now img { width: 48px; height: 48px; }
+.now-version { font: 600 1.7rem/1 var(--code); letter-spacing: -0.04em; }
+.now-date { color: var(--dim); font-size: 14px; margin-top: 6px; }
+.toc { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; }
+.toc a { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; margin-inline: -10px; border-radius: 10px; color: var(--dim); text-decoration: none; font-size: 14px; }
+.toc a:hover, .toc a[aria-current] { background: rgb(255 255 255 / 0.05); color: var(--ink); }
+.toc .v { font-family: var(--code); }
+
+/* How releases work. */
+.policy { border-top: 1px solid var(--line); padding-top: 56px; }
+.policy h2 { font-size: clamp(1.7rem, 3.4vw, 2.4rem); line-height: 1.1; }
+.kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 1px; margin-top: 32px; background: var(--line); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
+.kind { background: var(--bg); padding: 22px 20px 24px; }
+.kind .eg { font: 600 1.35rem/1 var(--code); letter-spacing: -0.03em; }
+.kind .eg b { background: var(--iris-line); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.kind h3 { font-size: 15px; margin-top: 14px; letter-spacing: -0.01em; }
+.kind p { margin: 6px 0 0; color: var(--dim); font-size: 14.5px; }
+.steps { margin: 40px 0 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 14px; max-width: 46rem; }
+.steps li { counter-increment: step; position: relative; padding-left: 40px; color: #cfcbdc; }
+.steps li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 600 12px/1 var(--code); color: var(--ink); background: rgb(255 255 255 / 0.07); border: 1px solid var(--line-2); }
+.policy h3.sub { font-size: 1.15rem; margin-top: 44px; }
+.policy p { color: var(--dim); max-width: 46rem; }
+.policy p a { color: var(--ink); text-underline-offset: 3px; }
+
+/* ---------- Motion ----------
+   The release being read is in focus and the others soften, as windows do
+   behind Focal; an iris line fills the rail as you read. All of it needs the
+   script (html.js) and stops under Reduce Motion, leaving everything sharp. */
+.roll { display: inline-block; height: 1em; overflow: hidden; vertical-align: top; line-height: 1; }
+.roll i { display: flex; flex-direction: column; font-style: normal; translate: 0 -1em; }
+.roll span { display: block; height: 1em; background: var(--iris-line); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.roll span:first-child { background: none; color: var(--ink); }
+.releases::after { content: ""; position: absolute; left: 6px; top: 14px; width: 1px; height: calc(100% - 14px); background: linear-gradient(var(--teal), var(--violet) 40%, var(--ember)); transform-origin: top; transform: scaleY(var(--read, 1)); opacity: 0.9; }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes up { from { opacity: 0; translate: 0 18px; } }
+  .js .intro > * { animation: up 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+  .js .intro > :nth-child(2) { animation-delay: 0.08s; }
+  .js .intro > :nth-child(3) { animation-delay: 0.18s; }
+  .js .aside { animation: up 0.9s 0.26s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+
+  .js .release { transition: opacity 0.6s, filter 0.6s; }
+  .js .release:not(.in-focus) { opacity: 0.42; filter: blur(1.4px); }
+  .js .release:not(.in-focus):hover, .js .release:focus-within { opacity: 1; filter: none; }
+  .js .releases::after { transition: transform 0.12s linear; }
+
+  @keyframes breathe { 50% { box-shadow: 0 0 0 7px rgb(139 108 255 / 0.08), 0 0 26px rgb(139 108 255 / 0.65); } }
+  .release.is-current::before { animation: breathe 3.2s ease-in-out infinite; }
+
+  .js .rise { opacity: 0; translate: 0 22px; transition: opacity 0.8s cubic-bezier(0.2, 0.7, 0.2, 1), translate 0.8s cubic-bezier(0.2, 0.7, 0.2, 1); }
+  .js .rise.in { opacity: 1; translate: 0 0; }
+  .js .roll i { translate: 0 0; transition: translate 0.7s cubic-bezier(0.5, 0, 0.1, 1.25); }
+  .js .in .roll i { translate: 0 -1em; }
+  .js .in .kind:nth-child(2) .roll i { transition-delay: 0.15s; }
+  .js .in .kind:nth-child(3) .roll i { transition-delay: 0.3s; }
+  .js .steps li { opacity: 0; translate: 0 12px; transition: opacity 0.6s, translate 0.6s cubic-bezier(0.2, 0.7, 0.2, 1); }
+  .js .steps.in li { opacity: 1; translate: 0 0; }
+  .js .steps.in li:nth-child(2) { transition-delay: 0.08s; }
+  .js .steps.in li:nth-child(3) { transition-delay: 0.16s; }
+  .js .steps.in li:nth-child(4) { transition-delay: 0.24s; }
+  .js .steps.in li:nth-child(5) { transition-delay: 0.32s; }
+}
+</style>
+</head>
+<body>
+
+<header class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="img/icon-256.png" alt="">Focal</a>
+    <nav class="nav-links" aria-label="Site">
+      <a href="/#features">Features</a>
+      <a href="/#faq">FAQ</a>
+      <a href="https://github.com/ellaboevans/focal">GitHub</a>
+      <a href="/changelog" aria-current="page">Changelog</a>
+      <a class="pill" href="/#get">Get Focal</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap intro">
+    <div class="eyebrow">Changelog</div>
+    <h1 class="two-tone">What's new in Focal. <span>Every release, newest first.</span></h1>
+    <p class="lede">The current version is <b data-current-version>1.1.0</b>. Each release lists what changed and who helped, and the end of the page explains when and how releases are made.</p>
+  </div>
+
+  <div class="wrap layout">
+    <div>
+      <!-- Newest first. For a release: add an <article> at the top with
+           data-version, and update the side card's fallback text. The
+           "Current" badge follows /api/release, so it moves on its own. -->
+      <div class="releases">
+        <article class="release is-current" id="v1.1.0" data-version="1.1.0" data-date="6 December 2026" aria-labelledby="v1.1.0-title">
+          <div class="rel-head">
+            <a class="version" href="#v1.1.0">1.1.0</a>
+            <span class="badge current">Current</span>
+            <time datetime="2026-12-06">6 December 2026</time>
+          </div>
+          <h2 class="rel-title" id="v1.1.0-title">The first signed download</h2>
+          <p class="rel-summary">Focal can now be downloaded and installed like any Mac app, and keeps more than one window sharp.</p>
+          <h4>New</h4>
+          <ul>
+            <li><b>A signed, notarized download.</b> One app for Apple silicon and Intel Macs, signed with an Apple Developer ID and notarized by Apple, so it opens without a warning. It comes in a disk image with an install window.</li>
+            <li><b>App groups.</b> Apps that share focus: while one is in front, the others' front windows stay sharp too. Set them up in More settings › App groups, or as <code>rules.groups</code> in settings.toml.</li>
+            <li><b>Pinned windows.</b> A pinned window stays sharp whatever app is in front, until you close it. Pin with <kbd>⌃⌥⌘P</kbd>, the menu, <code>focal pin</code> or More settings › Pinned windows.</li>
+          </ul>
+          <h4>Improved</h4>
+          <ul>
+            <li>Building from source offers to install Rust and the Xcode Command Line Tools when they're missing.</li>
+          </ul>
+          <h4>Thanks</h4>
+          <ul>
+            <li><a href="https://github.com/kodwo-essel">kodwo-essel</a>, Focal's first contributor, for app groups and pinned windows.</li>
+            <li><a href="https://github.com/RansfordGenesis">Ransford Genesis</a>, for signing and notarizing the Mac download.</li>
+          </ul>
+          <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.1.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.0.0...v1.1.0">Every change since 1.0.0</a></p>
+        </article>
+
+        <article class="release" id="v1.0.0" data-version="1.0.0" data-date="6 December 2026" aria-labelledby="v1.0.0-title">
+          <div class="rel-head">
+            <a class="version" href="#v1.0.0">1.0.0</a>
+            <span class="badge current" hidden>Current</span>
+            <time datetime="2026-12-06">6 December 2026</time>
+          </div>
+          <h2 class="rel-title" id="v1.0.0-title">Focal for Mac</h2>
+          <p class="rel-summary">The first version: everything Focal set out to do on the Mac.</p>
+          <h4>Highlights</h4>
+          <ul>
+            <li><b>Your window, sharp.</b> Everything behind the window you're using is blurred, tinted or turned monochrome, with each display keeping its own front window sharp. Optional textures: film grain, frosted glass or mist.</li>
+            <li><b>Graduated blur.</b> Blur only part of the screen, deepest at one edge and fading out as far as you choose.</li>
+            <li><b>Smooth.</b> The blur fades in and out and crossfades between windows, or sweeps on and off from the pointer. With Reduce Motion it always fades.</li>
+            <li><b>The glass quick panel.</b> Click the iris in the menu bar for the everyday controls; More settings has every option.</li>
+            <li><b>A look for dark mode.</b> Dark mode can have its own blur, tint and texture.</li>
+            <li><b>Gestures.</b> Shake the pointer to turn the blur on or off, Shift-shake to peek behind it, or push into a screen corner (Corner Peek).</li>
+            <li><b>Stays out of the way.</b> App-wide focus, ignored apps, a click on the desktop to see it, and the blur hides while you drag a file.</li>
+            <li><b>Scriptable.</b> <code>focal://</code> links and a <code>focal</code> command that reports the state as JSON.</li>
+            <li><b>Accessible.</b> VoiceOver reads every control, and Focal follows Reduce Motion, Reduce Transparency and Increase Contrast.</li>
+            <li><b>Needs no permissions</b> and never takes focus.</li>
+          </ul>
+          <p class="note">1.0.0 had no download; it was built from source. Every feature in it is in 1.1.0.</p>
+          <p class="rel-links"><a href="https://github.com/ellaboevans/focal/tree/v1.0.0">Source at 1.0.0</a></p>
+        </article>
+      </div>
+
+      <section class="policy" id="how-releases-work" aria-labelledby="policy-title">
+        <div class="eyebrow">How releases work</div>
+        <h2 class="two-tone" id="policy-title">When a new version comes out. <span>And what it goes through first.</span></h2>
+        <p class="lede">Focal's versions are numbered <code>major.minor.patch</code>. Which number goes up tells you what kind of release it is.</p>
+        <div class="kinds rise">
+          <div class="kind">
+            <div class="eg">1.1.<b class="roll" aria-label="1"><i aria-hidden="true"><span>0</span><span>1</span></i></b></div>
+            <h3>Patch: fixes</h3>
+            <p>Bug fixes only, released soon after an important fix is ready: something broken, a crash or a security problem.</p>
+          </div>
+          <div class="kind">
+            <div class="eg">1.<b class="roll" aria-label="2"><i aria-hidden="true"><span>1</span><span>2</span></i></b>.0</div>
+            <h3>Minor: new features</h3>
+            <p>New features and improvements, released when a set of them is ready. There's no fixed schedule. Your settings carry over.</p>
+          </div>
+          <div class="kind">
+            <div class="eg"><b class="roll" aria-label="2"><i aria-hidden="true"><span>1</span><span>2</span></i></b>.0.0</div>
+            <h3>Major: big changes</h3>
+            <p>Rare. Only for a change you'd need to know about first, such as a new settings format or a newer minimum macOS.</p>
+          </div>
+        </div>
+
+        <h3 class="sub">What every release goes through</h3>
+        <ol class="steps rise">
+          <li>The changes are merged into the main branch on GitHub, reviewed in a pull request.</li>
+          <li>One app is built for Apple silicon and Intel Macs, signed with an Apple Developer ID.</li>
+          <li>Apple notarizes it, checking it for malicious software, and the disk image around it too.</li>
+          <li>It's published as a GitHub release, tagged with its version and listing the download's SHA-256 checksum.</li>
+          <li>It's added to this page, and the site's download buttons fetch it from then on.</li>
+        </ol>
+
+        <h3 class="sub">Updating</h3>
+        <p>Focal never contacts the network, so it doesn't check for updates itself. To update, download the newest version from the <a href="/#get">home page</a> and replace Focal in Applications; your settings stay where they are. To hear about new versions, choose Watch › Custom › Releases on <a href="https://github.com/ellaboevans/focal">GitHub</a>.</p>
+      </section>
+    </div>
+
+    <aside class="aside" aria-label="Versions">
+      <div class="card">
+        <div class="card-label">Current version</div>
+        <div class="now">
+          <img src="img/icon-256.png" width="48" height="48" alt="">
+          <div>
+            <div class="now-version" data-current-version>1.1.0</div>
+            <div class="now-date" data-current-date>Released 6 December 2026</div>
+          </div>
+        </div>
+      </div>
+      <nav class="card" aria-label="Releases">
+        <div class="card-label">Releases</div>
+        <ul class="toc">
+          <li><a href="#v1.1.0"><span class="v">1.1.0</span><span>The first signed download</span></a></li>
+          <li><a href="#v1.0.0"><span class="v">1.0.0</span><span>Focal for Mac</span></a></li>
+          <li><a href="#how-releases-work"><span>How releases work</span><span aria-hidden="true">↓</span></a></li>
+        </ul>
+      </nav>
+    </aside>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="made"><img src="img/favicon-64.png" alt=""><span>Focal <span data-current-version>1.1.0</span> · Made by Evans Elabo ·</span><a href="https://www.linkedin.com/in/evanselabo">Follow on LinkedIn</a></p>
+    <p><a href="https://github.com/ellaboevans/focal">GitHub</a> · <a href="https://github.com/ellaboevans/focal/blob/main/LICENSE">MIT licence</a></p>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const nav = document.getElementById("nav");
+  addEventListener("scroll", () => nav.classList.toggle("scrolled", scrollY > 8), { passive: true });
+
+  // Reading focus: the release crossing 45% of the window's height (or the
+  // first, above that) is in focus, the side card's list marks it, and the
+  // rail's iris line fills down to the same point.
+  {
+    const list = document.querySelector(".releases");
+    const releases = [...document.querySelectorAll(".release")];
+    const links = new Map(releases.map((r) => [r, document.querySelector(`.toc a[href="#${CSS.escape(r.id)}"]`)]));
+    let focused = null, queued = false;
+    const update = () => {
+      queued = false;
+      const line = innerHeight * 0.45;
+      let pick = releases[0];
+      for (const r of releases) if (r.getBoundingClientRect().top <= line) pick = r;
+      if (pick !== focused) {
+        focused?.classList.remove("in-focus");
+        links.get(focused)?.removeAttribute("aria-current");
+        pick.classList.add("in-focus");
+        links.get(pick)?.setAttribute("aria-current", "true");
+        focused = pick;
+      }
+      const box = list.getBoundingClientRect();
+      list.style.setProperty("--read", Math.min(1, Math.max(0, (line - box.top) / box.height)).toFixed(4));
+    };
+    const queue = () => { if (!queued) { queued = true; requestAnimationFrame(update); } };
+    addEventListener("scroll", queue, { passive: true });
+    addEventListener("resize", queue);
+    update();
+  }
+
+  // Parts further down rise in as they arrive.
+  const io = new IntersectionObserver((entries) => {
+    for (const en of entries) if (en.isIntersecting || en.boundingClientRect.top < 0) { en.target.classList.add("in"); io.unobserve(en.target); }
+  }, { rootMargin: "0px 0px -10% 0px" });
+  document.querySelectorAll(".rise").forEach((el) => io.observe(el));
+
+  // The page marks the version it was last edited for as current. Once
+  // /api/release (cached for an hour) names the latest release, the badge,
+  // the iris dot and the side card follow it, as long as that release has
+  // an entry here.
+  fetch("/api/release")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
+      const entry = d && typeof d.version === "string" && document.querySelector(`.release[data-version="${CSS.escape(d.version)}"]`);
+      if (!entry) return;
+      document.querySelectorAll(".release").forEach((r) => {
+        const on = r === entry;
+        r.classList.toggle("is-current", on);
+        r.querySelector(".badge.current").hidden = !on;
+      });
+      document.querySelectorAll("[data-current-version]").forEach((el) => (el.textContent = d.version));
+      document.querySelectorAll("[data-current-date]").forEach((el) => (el.textContent = `Released ${entry.dataset.date}`));
+    })
+    .catch(() => {});
+})();
+</script>
+</body>
+</html>
