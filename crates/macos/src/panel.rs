@@ -69,6 +69,9 @@ const GAP: CGFloat = 10.0;
 const INNER: CGFloat = WIDTH - 2.0 * PAD;
 /// The panel's own corner radius; tiles are rounded to match.
 const RADIUS: CGFloat = 30.0;
+/// Clear space round the glass inside the window, so the glass's own soft
+/// shadow fades out instead of being cut off by the window's edges.
+const MARGIN: CGFloat = 40.0;
 const TEXTURES: [(Texture, &str, &str); 4] = [
     (Texture::None, "None", "circle.slash"),
     (Texture::Grain, "Grain", "circle.dotted"),
@@ -113,6 +116,22 @@ define_class!(
 );
 
 define_class!(
+    /// The clear space round the glass: a click on its faint shadow closes
+    /// the panel, like a click anywhere else.
+    #[unsafe(super(NSView, objc2_app_kit::NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "FocalPanelMargin"]
+    struct Margin;
+
+    impl Margin {
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, _event: &NSEvent) {
+            app::close_panel();
+        }
+    }
+);
+
+define_class!(
     /// A rounded glass tile that acts as one button: its labels and icons
     /// never take the click. Clicks work without focus.
     #[unsafe(super(NSButton, objc2_app_kit::NSControl, NSView, objc2_app_kit::NSResponder, NSObject))]
@@ -131,6 +150,15 @@ define_class!(
             true
         }
 
+        /// Dim while pressed, so every click shows at once.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            self.set_pressed(true);
+            // Tracks the mouse until it is released.
+            let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+            self.set_pressed(false);
+        }
+
         #[unsafe(method(hitTest:))]
         fn hit_test(&self, point: NSPoint) -> *mut NSView {
             let f = self.frame();
@@ -142,6 +170,17 @@ define_class!(
         }
     }
 );
+
+impl Tile {
+    fn set_pressed(&self, pressed: bool) {
+        if let Some(layer) = self.layer() {
+            CATransaction::begin();
+            CATransaction::setDisableActions(true);
+            layer.setOpacity(if pressed { 0.6 } else { 1.0 });
+            CATransaction::commit();
+        }
+    }
+}
 
 define_class!(
     /// Sliders take the first click too.
@@ -375,6 +414,7 @@ pub struct Panel {
     more: Retained<NSButton>,
     hint: Retained<NSTextField>,
     monitor: Option<Retained<AnyObject>>,
+    anchor: NSRect,
     shown: Option<PanelState>,
     dark: Option<bool>,
 }
@@ -384,10 +424,11 @@ impl Panel {
         let target = Target::new(mtm);
         let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 22.0 + PAD;
         let frame = rect(0.0, 0.0, WIDTH, height);
+        let window_frame = rect(0.0, 0.0, WIDTH + 2.0 * MARGIN, height + 2.0 * MARGIN);
         let window: Retained<KeyPanel> = unsafe {
             msg_send![
                 super(mtm.alloc::<KeyPanel>().set_ivars(())),
-                initWithContentRect: frame,
+                initWithContentRect: window_frame,
                 styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
                 backing: NSBackingStoreType::Buffered,
                 defer: false,
@@ -411,14 +452,18 @@ impl Panel {
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
 
+        let margin: Retained<Margin> =
+            unsafe { msg_send![super(mtm.alloc::<Margin>().set_ivars(())), initWithFrame: window_frame] };
+        window.setContentView(Some(&margin));
+        let glass_frame = rect(MARGIN, MARGIN, WIDTH, height);
         let content: Retained<Content> = unsafe { msg_send![super(mtm.alloc::<Content>().set_ivars(())), initWithFrame: frame] };
         if AnyClass::get(c"NSGlassEffectView").is_some() {
-            let glass = NSGlassEffectView::initWithFrame(mtm.alloc(), frame);
+            let glass = NSGlassEffectView::initWithFrame(mtm.alloc(), glass_frame);
             glass.setCornerRadius(RADIUS);
             glass.setContentView(Some(&content));
-            window.setContentView(Some(&glass));
+            margin.addSubview(&glass);
         } else {
-            let fx = NSVisualEffectView::initWithFrame(mtm.alloc(), frame);
+            let fx = NSVisualEffectView::initWithFrame(mtm.alloc(), glass_frame);
             fx.setMaterial(NSVisualEffectMaterial::Popover);
             fx.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
             fx.setState(NSVisualEffectState::Active);
@@ -429,7 +474,7 @@ impl Panel {
             }
             content.setFrame(frame);
             fx.addSubview(&content);
-            window.setContentView(Some(&fx));
+            margin.addSubview(&fx);
         }
 
         // Row 1: ignore the app in front, and the iris power button.
@@ -596,6 +641,7 @@ impl Panel {
             more,
             hint,
             monitor: None,
+            anchor: NSRect::ZERO,
             shown: None,
             dark: None,
         }
@@ -613,7 +659,9 @@ impl Panel {
             return;
         }
         self.update(state);
+        self.anchor = anchor;
         let size = self.window.frame().size;
+        let size = NSSize::new(size.width - 2.0 * MARGIN, size.height - 2.0 * MARGIN);
         let screen = NSScreen::screens(self.mtm)
             .iter()
             .find(|s| {
@@ -626,15 +674,21 @@ impl Panel {
             x = x.clamp(v.origin.x + 8.0, v.origin.x + v.size.width - size.width - 8.0);
         }
         let y = anchor.origin.y - 6.0 - size.height;
-        self.window.setFrameOrigin(NSPoint::new(x, y));
+        self.window.setFrameOrigin(NSPoint::new(x - MARGIN, y - MARGIN));
         self.window.makeKeyAndOrderFront(None);
         // A click anywhere else closes it. Global monitors see other apps'
         // mouse events without any permission.
-        let block = RcBlock::new(|_e: NonNull<NSEvent>| app::close_panel());
+        let block = RcBlock::new(|_e: NonNull<NSEvent>| app::panel_outside_click());
         self.monitor = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
             NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown,
             &block,
         );
+    }
+
+    /// Whether `point` (screen coordinates) is on the menu-bar icon.
+    pub fn on_anchor(&self, point: NSPoint) -> bool {
+        let a = self.anchor;
+        point.x >= a.origin.x && point.x <= a.origin.x + a.size.width && point.y >= a.origin.y && point.y <= a.origin.y + a.size.height
     }
 
     pub fn close(&mut self) {

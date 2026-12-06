@@ -400,13 +400,14 @@ impl SettingsFile {
     }
 
     /// Write every setting, keeping the file's comments and layout.
-    pub fn write_all(&self, settings: &Settings) -> Result<(), String> {
+    /// Returns the file's text, so a watcher can recognise this write.
+    pub fn write_all(&self, settings: &Settings) -> Result<String, String> {
         let text = std::fs::read_to_string(&self.path).unwrap_or_else(|_| DEFAULT_FILE.to_string());
         let updated = set_all(&text, settings)?;
         if updated != text {
             write_atomically(&self.path, &updated).map_err(|e| e.to_string())?;
         }
-        Ok(())
+        Ok(updated)
     }
 
     /// Start a thread that polls the file every 200 ms and sends its text

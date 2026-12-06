@@ -92,6 +92,9 @@ struct Controller {
     last_edge: Edge,
     last_mono: i64,
     save_timer: Option<Retained<NSTimer>>,
+    /// The text of our last save. The watcher reads it back a moment
+    /// later, maybe after newer changes: applying it would undo them.
+    written: Option<String>,
     status_cache: Option<(String, bool, Option<String>, String)>,
     hotkeys: Hotkeys,
     queue: DispatchRetained<DispatchQueue>,
@@ -173,6 +176,17 @@ pub fn panel_action(action: PanelAction) {
 
 pub fn close_panel() {
     with(|c| c.panel.close());
+}
+
+/// A click outside the panel. On the menu-bar icon it is left to the
+/// icon's own action, which closes the panel: closing here too would
+/// have that action open it again.
+pub fn panel_outside_click() {
+    with(|c| {
+        if !c.panel.on_anchor(NSEvent::mouseLocation()) {
+            c.panel.close();
+        }
+    });
 }
 
 pub fn toggle_launch_at_login() {
@@ -463,8 +477,9 @@ impl Controller {
         let block = RcBlock::new(|_t: NonNull<NSTimer>| {
             with(|c| {
                 c.save_timer = None;
-                if let Err(e) = c.file.write_all(c.engine.settings()) {
-                    log::error!("could not save settings: {e}");
+                match c.file.write_all(c.engine.settings()) {
+                    Ok(text) => c.written = Some(text),
+                    Err(e) => log::error!("could not save settings: {e}"),
                 }
             });
         });
@@ -615,7 +630,9 @@ impl Controller {
     }
 
     fn tick(&mut self) {
-        if let Some(text) = self.settings_rx.try_iter().last() {
+        if let Some(text) = self.settings_rx.try_iter().last()
+            && self.written.as_deref() != Some(text.as_str())
+        {
             self.apply_settings_text(&text);
         }
         for d in &self.overlays {
@@ -697,6 +714,7 @@ pub fn run() {
         },
         last_mono: if settings_mono > 0 { settings_mono } else { 100 },
         save_timer: None,
+        written: None,
         status_cache: None,
         hotkeys: Hotkeys::new(),
         queue: DispatchQueue::new("focal.windowlist", None),
