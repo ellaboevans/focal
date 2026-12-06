@@ -24,13 +24,14 @@ use objc2_app_kit::{
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSTimer};
 
 use focal_core::color::Rgb;
-use focal_core::settings::{self, SettingsFile};
+use focal_core::settings::{self, Edge, SettingsFile, Texture};
 use focal_core::shake::{Gestures, Sample};
 use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
 
 use crate::displays::{self, Screen};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::overlay::DisplaySpaces;
+use crate::panel::{Panel, PanelAction, PanelState};
 use crate::statusbar::{self, StatusBar};
 use crate::{login, windowlist};
 
@@ -38,6 +39,9 @@ use crate::{login, windowlist};
 const REBUILD_DELAY: f64 = 0.5;
 /// Safety re-check of focus and order (S4), and settings-file poll.
 const TICK: f64 = 0.25;
+/// Settings changed in the panel are saved this long after the last
+/// change, so dragging a slider writes the file once.
+const SAVE_DELAY: f64 = 0.3;
 /// Frame interval while a fade runs (fast enough for 120 Hz displays).
 const FRAME: f64 = 1.0 / 120.0;
 /// An app that has just come to the front often has no window on screen
@@ -82,6 +86,12 @@ struct Controller {
     pointer: (f64, f64),
     pointer_moved_ms: f64,
     status: StatusBar,
+    panel: Panel,
+    /// The gradient edge and monochrome amount to restore when the panel
+    /// turns them back on.
+    last_edge: Edge,
+    last_mono: i64,
+    save_timer: Option<Retained<NSTimer>>,
     status_cache: Option<(String, bool, Option<String>, String)>,
     hotkeys: Hotkeys,
     queue: DispatchRetained<DispatchQueue>,
@@ -137,18 +147,32 @@ pub fn hotkey_pressed(action: HotkeyAction) {
 pub fn status_item_clicked(secondary: bool) {
     let mtm = MainThreadMarker::new().expect("main thread");
     let menu = with(|c| {
-        let wants = statusbar::wants_menu(c.engine.settings().general.menu_bar_click, secondary);
-        wants.then(|| {
-            c.update_status(true);
-            c.status.handles()
-        })
+        if !statusbar::wants_menu(c.engine.settings().general.menu_bar_click, secondary) {
+            let state = c.panel_state();
+            if let Some(anchor) = c.status.anchor(c.mtm) {
+                c.panel.toggle(anchor, &state);
+            }
+            return None;
+        }
+        c.panel.close();
+        c.update_status(true);
+        Some(c.status.handles())
     });
-    match menu {
-        // Shown outside the borrow: menu actions run while it tracks.
-        Some(Some((item, menu))) => statusbar::pop_menu(mtm, &item, &menu),
-        Some(None) => send(Command::Toggle, Source::Menu),
-        None => {}
+    // Shown outside the borrow: menu actions run while it tracks.
+    if let Some(Some((item, menu))) = menu {
+        statusbar::pop_menu(mtm, &item, &menu);
     }
+}
+
+/// Something was clicked or dragged in the panel.
+pub fn panel_action(action: PanelAction) {
+    if with(|c| c.panel_action(action)).is_none() {
+        DispatchQueue::main().exec_async(move || panel_action(action));
+    }
+}
+
+pub fn close_panel() {
+    with(|c| c.panel.close());
 }
 
 pub fn toggle_launch_at_login() {
@@ -352,7 +376,106 @@ impl Controller {
         moved
     }
 
+    fn panel_state(&self) -> PanelState {
+        let s = self.engine.settings();
+        let status = self.engine.status();
+        let front = status.frontmost.as_ref().filter(|a| a.id.is_some());
+        PanelState {
+            enabled: status.enabled,
+            front: front.map(|a| (a.name.clone().or_else(|| a.id.clone()).unwrap_or_default(), a.pid)),
+            front_ignored: front.and_then(|a| a.id.as_deref()).is_some_and(|id| s.is_ignored(id)),
+            shake: s.gestures.shake_toggle,
+            peek: s.gestures.shake_peek,
+            blur: s.effect.blur,
+            tint: s.effect.tint_opacity,
+            texture: s.effect.texture,
+            texture_strength: s.effect.texture_strength,
+            mono: s.effect.monochrome > 0,
+            gradient: (s.gradient.edge != Edge::None).then_some(s.gradient.edge),
+            toggle_hint: self.engine.resolved().hotkeys.toggle.map(|h| h.to_string()),
+        }
+    }
+
+    fn panel_action(&mut self, action: PanelAction) {
+        match action {
+            PanelAction::Power => self.handle(Command::Toggle, Source::Menu),
+            PanelAction::IgnoreFront => self.handle(Command::ToggleIgnoreFrontmost, Source::Menu),
+            PanelAction::More => {
+                self.panel.close();
+                self.open_settings();
+                return;
+            }
+            change => {
+                let mut s = self.engine.settings().clone();
+                let e = &mut s.effect;
+                match change {
+                    PanelAction::Shake => s.gestures.shake_toggle = !s.gestures.shake_toggle,
+                    PanelAction::Blur(v) => e.blur = v,
+                    PanelAction::Tint(v) => e.tint_opacity = v,
+                    PanelAction::TextureStrength(v) => {
+                        e.texture_strength = v;
+                        // Raising the strength with no texture picks one.
+                        if v > 0 && e.texture == Texture::None {
+                            e.texture = Texture::Grain;
+                        }
+                    }
+                    PanelAction::Texture(t) => e.texture = t,
+                    PanelAction::Mono => {
+                        // Off remembers a partial value for the next on.
+                        e.monochrome = match e.monochrome {
+                            0 => self.last_mono,
+                            v => {
+                                self.last_mono = v;
+                                0
+                            }
+                        }
+                    }
+                    PanelAction::Gradient => {
+                        s.gradient.edge = match s.gradient.edge {
+                            Edge::None => self.last_edge,
+                            edge => {
+                                self.last_edge = edge;
+                                Edge::None
+                            }
+                        }
+                    }
+                    PanelAction::Power | PanelAction::IgnoreFront | PanelAction::More => unreachable!(),
+                }
+                self.change_settings(s);
+            }
+        }
+        let state = self.panel_state();
+        self.panel.update(&state);
+    }
+
+    /// Apply `s` now and save it to the file shortly.
+    fn change_settings(&mut self, mut s: settings::Settings) {
+        let (r, warnings) = s.validate();
+        for w in warnings {
+            log::warn!("settings: {w}");
+        }
+        self.gestures.configure(&s.gestures);
+        self.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+        self.update_sampler();
+        if let Some(t) = self.save_timer.take() {
+            t.invalidate();
+        }
+        let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+            with(|c| {
+                c.save_timer = None;
+                if let Err(e) = c.file.write_all(c.engine.settings()) {
+                    log::error!("could not save settings: {e}");
+                }
+            });
+        });
+        self.save_timer = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(SAVE_DELAY, false, &block) });
+    }
+
     fn update_status(&mut self, force: bool) {
+        if self.panel.is_open() {
+            let state = self.panel_state();
+            self.panel.update(&state);
+        }
         let status = self.engine.status();
         let login = self.engine.settings().general.launch_at_login;
         let hint = self.engine.resolved().hotkeys.toggle.map(|h| h.to_string());
@@ -542,6 +665,8 @@ pub fn run() {
     let file = SettingsFile::new(settings_path());
     let (settings, resolved) = load(&file);
     let settings_gestures = settings.gestures.clone();
+    let settings_edge = settings.gradient.edge;
+    let settings_mono = settings.effect.monochrome;
     log::info!("Focal {} starting; settings: {}", env!("CARGO_PKG_VERSION"), file.path.display());
     let settings_rx = file.watch();
     let screens = displays::screens(mtm);
@@ -565,6 +690,13 @@ pub fn run() {
         pointer: (f64::NAN, f64::NAN),
         pointer_moved_ms: 0.0,
         status: StatusBar::new(mtm),
+        panel: Panel::new(mtm),
+        last_edge: match settings_edge {
+            Edge::None => Edge::Bottom,
+            edge => edge,
+        },
+        last_mono: if settings_mono > 0 { settings_mono } else { 100 },
+        save_timer: None,
         status_cache: None,
         hotkeys: Hotkeys::new(),
         queue: DispatchQueue::new("focal.windowlist", None),

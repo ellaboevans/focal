@@ -33,7 +33,7 @@ You need macOS 14 or later and Rust 1.89 or later (`rustup`), plus the Xcode Com
 
 Or, without installing: `./scripts/build-app.sh && open build/Focal.app`. For a build in the terminal, run `cargo build --release --workspace && ./target/release/focal` (`FOCAL_LOG=debug` for detail). Build the whole workspace, not just `cargo run`, so the Settings window (`focal-settings`) sits next to `focal`.
 
-Focal never takes focus and needs no permissions. It has no Dock icon; use the **◐ icon in the menu bar**: click to turn the blur on or off, right-click (or Control-click) for the menu.
+Focal never takes focus and needs no permissions. It has no Dock icon; use the **iris in the menu bar**. Click it for the quick panel: glass tiles to turn the blur on or off, ignore the app in front, set the blur, tint and texture, and switch shake, monochrome and the gradient. Changes apply as you make them; Escape or a click elsewhere closes it, and your app keeps focus throughout. Right-click (or Control-click) for the menu.
 
 | Shortcut | Action |
 |---|---|
@@ -41,7 +41,7 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
 | ⌃⌥⌘E | Ignore the app in front (or stop ignoring it) |
 | ⌃⌥⌘, | Open Settings |
 
-- **Settings:** the Settings window (menu-bar icon → Settings…, or ⌃⌥⌘,) changes everything live. It is a separate app, `Focal Settings`, inside `Focal.app/Contents/Helpers`, because Focal itself never takes focus. Both read and write `~/Library/Application Support/Focal/settings.toml`, which you can still edit by hand (comments are kept); saved changes apply within a second.
+- **Settings:** the Settings window (More settings… in the panel, or ⌃⌥⌘,) changes everything live. It is a separate app, `Focal Settings`, inside `Focal.app/Contents/Helpers`, because Focal itself never takes focus. Both read and write `~/Library/Application Support/Focal/settings.toml`, which you can still edit by hand (comments are kept); saved changes apply within a second.
 - **Log:** `~/Library/Logs/Focal/focal.log`.
 
 ## Windows: coming soon

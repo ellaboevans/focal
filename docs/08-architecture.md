@@ -115,6 +115,8 @@ Pointer samples at about 120 Hz → gesture engine finds N direction reversals w
 
 **As built (Phase 3, `focal_core::shake`):** the macOS app polls the pointer (120 Hz while moving, 15 Hz at rest, off when both actions are disabled) and feeds `Gestures::push`. A shake sends `Toggle`. A Shift-shake sends `Suspend(Peek)`, and `Resume(Peek)` follows once Shift is up and at least 2 s have passed. The menu-bar status reads "Peeking: release Shift to blur again". The Settings window has a Gestures page with both switches and the sensitivity slider (warning at 8+).
 
+**Quick panel (as built, `crates/macos/src/panel.rs`):** clicking the menu-bar iris opens a glass panel of tiles: ignore the app in front, the iris power button, shake, the blur, tint and texture sliders, the four textures, monochrome and the gradient. It is a borderless, non-activating `NSPanel` at the status-bar level. It can become key, so Escape closes it and its controls draw active, but Focal never activates, so the app in front keeps focus. A global mouse-down monitor (no permission needed) closes it on a click elsewhere. The glass is `NSGlassEffectView` on macOS 26 and later, the popover material before that. The window shadow is off: a key borderless window's shadow outlines its frame, not the glass. A change applies at once (`ApplySettings`) and is written to `settings.toml` 0.3 s after the last one, so dragging a slider writes the file once. "More settings…" opens the Settings window for now.
+
 **E. Display hot-plug or wake**
 Environment watcher → state `Suspended(rebuild)` → destroy overlays → enumerate displays → create overlays → recompute focus → resume previous state.
 

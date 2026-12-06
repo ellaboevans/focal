@@ -1,0 +1,852 @@
+//! The quick panel: glass tiles that drop from the menu-bar icon (design A
+//! on the design canvas). It is a non-activating panel, so clicking and
+//! dragging in it never takes focus from the user's app (ADR-033). On
+//! macOS 26 and later it is Liquid Glass (`NSGlassEffectView`); before
+//! that, the frosted popover material.
+//!
+//! The panel only shows state and reports what the user did
+//! (`app::panel_action`); the controller changes the settings.
+
+use std::cell::Cell;
+use std::ptr::NonNull;
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, NSObject, Sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSAccessibility, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSBackingStoreType, NSButton, NSColor, NSEvent,
+    NSEventMask, NSFont, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold, NSGlassEffectView, NSImage,
+    NSImageScaling, NSImageView, NSLineBreakMode, NSPanel, NSRunningApplication, NSScreen, NSSlider, NSStatusWindowLevel,
+    NSTextAlignment, NSTextField, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+    NSVisualEffectView, NSWindowCollectionBehavior, NSWindowStyleMask,
+};
+use objc2_core_foundation::{CFRetained, CGFloat, CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{CGColor, CGMutablePath};
+use objc2_foundation::{NSArray, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+use objc2_quartz_core::{CAGradientLayer, CALayer, CAShapeLayer, CATransaction, kCAGradientLayerConic};
+
+use focal_core::settings::{Edge, Texture};
+
+use crate::app;
+
+/// What the user did in the panel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PanelAction {
+    Power,
+    IgnoreFront,
+    Shake,
+    Blur(i64),
+    Tint(i64),
+    TextureStrength(i64),
+    Texture(Texture),
+    Mono,
+    Gradient,
+    More,
+}
+
+/// What the panel shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelState {
+    pub enabled: bool,
+    /// The app in front: name and process, if it can be ignored.
+    pub front: Option<(String, i32)>,
+    pub front_ignored: bool,
+    pub shake: bool,
+    pub peek: bool,
+    pub blur: i64,
+    pub tint: i64,
+    pub texture: Texture,
+    pub texture_strength: i64,
+    pub mono: bool,
+    pub gradient: Option<Edge>,
+    pub toggle_hint: Option<String>,
+}
+
+const WIDTH: CGFloat = 344.0;
+const PAD: CGFloat = 14.0;
+const GAP: CGFloat = 10.0;
+const INNER: CGFloat = WIDTH - 2.0 * PAD;
+/// The panel's own corner radius; tiles are rounded to match.
+const RADIUS: CGFloat = 30.0;
+const TEXTURES: [(Texture, &str, &str); 4] = [
+    (Texture::None, "None", "circle.slash"),
+    (Texture::Grain, "Grain", "circle.dotted"),
+    (Texture::Frost, "Frost", "snowflake"),
+    (Texture::Mist, "Mist", "drop"),
+];
+
+define_class!(
+    /// Lays out top to bottom.
+    #[unsafe(super(NSView, objc2_app_kit::NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "FocalPanelContent"]
+    struct Content;
+
+    impl Content {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+    }
+);
+
+define_class!(
+    /// A panel that can be key without activating Focal, so Escape closes
+    /// it and its controls draw active (tinted), not greyed out.
+    #[unsafe(super(NSPanel, objc2_app_kit::NSWindow, objc2_app_kit::NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "FocalPanel"]
+    struct KeyPanel;
+
+    impl KeyPanel {
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(cancelOperation:))]
+        fn cancel(&self, _sender: Option<&AnyObject>) {
+            app::close_panel();
+        }
+    }
+);
+
+define_class!(
+    /// A rounded glass tile that acts as one button: its labels and icons
+    /// never take the click. Clicks work without focus.
+    #[unsafe(super(NSButton, objc2_app_kit::NSControl, NSView, objc2_app_kit::NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "FocalTile"]
+    struct Tile;
+
+    impl Tile {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> *mut NSView {
+            let f = self.frame();
+            let inside = point.x >= f.origin.x
+                && point.x < f.origin.x + f.size.width
+                && point.y >= f.origin.y
+                && point.y < f.origin.y + f.size.height;
+            if inside && !self.isHidden() { self as *const Self as *mut NSView } else { std::ptr::null_mut() }
+        }
+    }
+);
+
+define_class!(
+    /// Sliders take the first click too.
+    #[unsafe(super(NSSlider, objc2_app_kit::NSControl, NSView, objc2_app_kit::NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "FocalSlider"]
+    struct Slider;
+
+    impl Slider {
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+    }
+);
+
+#[derive(Default)]
+struct TargetIvars {
+    /// Set while the panel itself changes control values.
+    updating: Cell<bool>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "FocalPanelTarget"]
+    #[ivars = TargetIvars]
+    struct Target;
+
+    impl Target {
+        #[unsafe(method(power:))]
+        fn power(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::Power);
+        }
+        #[unsafe(method(ignore:))]
+        fn ignore(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::IgnoreFront);
+        }
+        #[unsafe(method(shake:))]
+        fn shake(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::Shake);
+        }
+        #[unsafe(method(mono:))]
+        fn mono(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::Mono);
+        }
+        #[unsafe(method(gradient:))]
+        fn gradient(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::Gradient);
+        }
+        #[unsafe(method(more:))]
+        fn more(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::More);
+        }
+        #[unsafe(method(texture:))]
+        fn texture(&self, sender: Option<&NSButton>) {
+            let i = sender.map_or(0, |b| b.tag()) as usize;
+            if let Some((t, _, _)) = TEXTURES.get(i) {
+                app::panel_action(PanelAction::Texture(*t));
+            }
+        }
+        #[unsafe(method(slider:))]
+        fn slider(&self, sender: Option<&NSSlider>) {
+            let Some(s) = sender else { return };
+            if self.ivars().updating.get() {
+                return;
+            }
+            let v = s.doubleValue().round() as i64;
+            app::panel_action(match s.tag() {
+                0 => PanelAction::Blur(v),
+                1 => PanelAction::Tint(v),
+                _ => PanelAction::TextureStrength(v),
+            });
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Target {}
+);
+
+impl Target {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(TargetIvars::default());
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// Colours for light or dark glass.
+struct Palette {
+    ink: Retained<NSColor>,
+    sub: Retained<NSColor>,
+    tile: CFRetained<CGColor>,
+    tile_edge: CFRetained<CGColor>,
+    selected: CFRetained<CGColor>,
+    selected_ink: Retained<NSColor>,
+    /// The part of the iris ring past the blur level.
+    ring_rest: CFRetained<CGColor>,
+}
+
+fn rgba(r: f64, g: f64, b: f64, a: f64) -> CFRetained<CGColor> {
+    CGColor::new_srgb(r, g, b, a)
+}
+
+fn ns(r: f64, g: f64, b: f64, a: f64) -> Retained<NSColor> {
+    NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a)
+}
+
+impl Palette {
+    fn new(dark: bool) -> Self {
+        if dark {
+            Self {
+                ink: ns(1.0, 1.0, 1.0, 1.0),
+                sub: ns(1.0, 1.0, 1.0, 0.7),
+                tile: rgba(1.0, 1.0, 1.0, 0.10),
+                tile_edge: rgba(1.0, 1.0, 1.0, 0.12),
+                selected: rgba(1.0, 1.0, 1.0, 0.88),
+                selected_ink: ns(0.086, 0.078, 0.11, 1.0),
+                ring_rest: rgba(1.0, 1.0, 1.0, 0.14),
+            }
+        } else {
+            Self {
+                ink: ns(0.086, 0.078, 0.11, 1.0),
+                sub: ns(0.29, 0.275, 0.34, 1.0),
+                tile: rgba(1.0, 1.0, 1.0, 0.5),
+                tile_edge: rgba(0.0, 0.0, 0.0, 0.06),
+                selected: rgba(0.086, 0.078, 0.11, 1.0),
+                selected_ink: ns(1.0, 1.0, 1.0, 1.0),
+                ring_rest: rgba(0.0, 0.0, 0.0, 0.10),
+            }
+        }
+    }
+}
+
+fn is_dark(mtm: MainThreadMarker) -> bool {
+    let appearance = NSApplication::sharedApplication(mtm).effectiveAppearance();
+    let names = NSArray::from_slice(&[unsafe { NSAppearanceNameAqua }, unsafe { NSAppearanceNameDarkAqua }]);
+    appearance.bestMatchFromAppearancesWithNames(&names).is_some_and(|n| &*n == unsafe { NSAppearanceNameDarkAqua })
+}
+
+fn amber() -> Retained<NSColor> {
+    ns(1.0, 0.773, 0.239, 1.0)
+}
+
+fn rect(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat) -> NSRect {
+    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+}
+
+fn label(mtm: MainThreadMarker, text: &str, size: CGFloat, weight: CGFloat) -> Retained<NSTextField> {
+    let l = NSTextField::labelWithString(&NSString::from_str(text), mtm);
+    l.setFont(Some(&NSFont::systemFontOfSize_weight(size, weight)));
+    l.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    l
+}
+
+fn symbol(mtm: MainThreadMarker, name: &str, size: CGFloat) -> Retained<NSImageView> {
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None);
+    let view = NSImageView::new(mtm);
+    if let Some(image) = image {
+        view.setImage(Some(&image));
+    }
+    view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+    let _: () = unsafe { msg_send![&*view, setSymbolConfiguration: &*symbol_config(size)] };
+    view
+}
+
+fn symbol_config(size: CGFloat) -> Retained<AnyObject> {
+    let cls = AnyClass::get(c"NSImageSymbolConfiguration").expect("NSImageSymbolConfiguration");
+    unsafe { msg_send![cls, configurationWithPointSize: size, weight: NSFontWeightMedium] }
+}
+
+fn tile(mtm: MainThreadMarker, frame: NSRect, target: &Target, action: Sel, name: &str) -> Retained<Tile> {
+    let this = mtm.alloc::<Tile>().set_ivars(());
+    let t: Retained<Tile> = unsafe { msg_send![super(this), initWithFrame: frame] };
+    t.setBordered(false);
+    t.setTitle(&NSString::new());
+    t.setWantsLayer(true);
+    unsafe {
+        t.setTarget(Some(target));
+        t.setAction(Some(action));
+    }
+    t.setAccessibilityLabel(Some(&NSString::from_str(name)));
+    if let Some(layer) = t.layer() {
+        layer.setCornerRadius(frame.size.height.min(52.0) / 2.0);
+        layer.setBorderWidth(1.0);
+    }
+    t
+}
+
+fn paint(t: &NSView, fill: &CGColor, edge: &CGColor) {
+    if let Some(layer) = t.layer() {
+        layer.setBackgroundColor(Some(fill));
+        layer.setBorderColor(Some(edge));
+    }
+}
+
+/// A row in the sliders card.
+struct SliderRow {
+    slider: Retained<Slider>,
+    value: Retained<NSTextField>,
+    labels: Vec<Retained<NSTextField>>,
+}
+
+/// The iris power button: the ring fills with the blur level.
+struct Iris {
+    button: Retained<Tile>,
+    colours: Retained<CAGradientLayer>,
+    mask: Retained<CAShapeLayer>,
+    rest: Retained<CAShapeLayer>,
+    pupil: Retained<CALayer>,
+    glyph: Retained<NSImageView>,
+}
+
+pub struct Panel {
+    mtm: MainThreadMarker,
+    window: Retained<NSPanel>,
+    _content: Retained<Content>,
+    target: Retained<Target>,
+    iris: Iris,
+    ignore: Retained<Tile>,
+    ignore_icon: Retained<NSImageView>,
+    ignore_title: Retained<NSTextField>,
+    ignore_app: Retained<NSTextField>,
+    shake: Retained<Tile>,
+    shake_labels: Vec<Retained<NSTextField>>,
+    shake_icons: Vec<Retained<NSImageView>>,
+    shake_dot: Retained<NSView>,
+    card: Retained<NSView>,
+    sliders: Vec<SliderRow>,
+    textures: Vec<(Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>)>,
+    mono: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>),
+    gradient: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
+    more: Retained<NSButton>,
+    hint: Retained<NSTextField>,
+    monitor: Option<Retained<AnyObject>>,
+    shown: Option<PanelState>,
+    dark: Option<bool>,
+}
+
+impl Panel {
+    pub fn new(mtm: MainThreadMarker) -> Self {
+        let target = Target::new(mtm);
+        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 22.0 + PAD;
+        let frame = rect(0.0, 0.0, WIDTH, height);
+        let window: Retained<KeyPanel> = unsafe {
+            msg_send![
+                super(mtm.alloc::<KeyPanel>().set_ivars(())),
+                initWithContentRect: frame,
+                styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+                backing: NSBackingStoreType::Buffered,
+                defer: false,
+            ]
+        };
+        let window = Retained::into_super(window);
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setOpaque(false);
+        window.setBackgroundColor(Some(&NSColor::clearColor()));
+        // No window shadow: as a key window it would be drawn round the
+        // window's own frame, a dark outline outside the glass's corners.
+        window.setHasShadow(false);
+        window.setHidesOnDeactivate(false);
+        window.setFloatingPanel(true);
+        // After setFloatingPanel, which sets the floating level.
+        window.setLevel(NSStatusWindowLevel);
+        window.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::Transient
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::IgnoresCycle,
+        );
+
+        let content: Retained<Content> = unsafe { msg_send![super(mtm.alloc::<Content>().set_ivars(())), initWithFrame: frame] };
+        if AnyClass::get(c"NSGlassEffectView").is_some() {
+            let glass = NSGlassEffectView::initWithFrame(mtm.alloc(), frame);
+            glass.setCornerRadius(RADIUS);
+            glass.setContentView(Some(&content));
+            window.setContentView(Some(&glass));
+        } else {
+            let fx = NSVisualEffectView::initWithFrame(mtm.alloc(), frame);
+            fx.setMaterial(NSVisualEffectMaterial::Popover);
+            fx.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+            fx.setState(NSVisualEffectState::Active);
+            fx.setWantsLayer(true);
+            if let Some(layer) = fx.layer() {
+                layer.setCornerRadius(RADIUS);
+                layer.setMasksToBounds(true);
+            }
+            content.setFrame(frame);
+            fx.addSubview(&content);
+            window.setContentView(Some(&fx));
+        }
+
+        // Row 1: ignore the app in front, and the iris power button.
+        let mut y = PAD;
+        let ignore = tile(mtm, rect(PAD, y, INNER - 64.0 - GAP, 64.0), &target, sel!(ignore:), "Ignore the app in front");
+        let ignore_icon = NSImageView::initWithFrame(mtm.alloc(), rect(12.0, 14.0, 36.0, 36.0));
+        let ignore_title = label(mtm, "Ignore", 14.0, unsafe { NSFontWeightSemibold });
+        ignore_title.setFrame(rect(58.0, 13.0, 150.0, 19.0));
+        let ignore_app = label(mtm, "", 12.0, unsafe { NSFontWeightRegular });
+        ignore_app.setFrame(rect(58.0, 32.0, 150.0, 17.0));
+        let plus = symbol(mtm, "plus", 14.0);
+        plus.setFrame(rect(INNER - 64.0 - GAP - 34.0, 22.0, 20.0, 20.0));
+        for v in [&*ignore_icon as &NSView, &ignore_title, &ignore_app, &plus] {
+            ignore.addSubview(v);
+        }
+        content.addSubview(&ignore);
+        let iris = Iris::new(mtm, rect(PAD + INNER - 64.0, y, 64.0, 64.0), &target);
+        content.addSubview(&iris.button);
+
+        // Row 2: shake.
+        y += 64.0 + GAP;
+        let shake = tile(mtm, rect(PAD, y, INNER, 62.0), &target, sel!(shake:), "Shake to toggle");
+        let shake_dot = NSView::initWithFrame(mtm.alloc(), rect(10.0, 11.0, 40.0, 40.0));
+        shake_dot.setWantsLayer(true);
+        if let Some(layer) = shake_dot.layer() {
+            layer.setCornerRadius(20.0);
+        }
+        shake.addSubview(&shake_dot);
+        let dot = symbol(mtm, "waveform.path", 17.0);
+        dot.setFrame(rect(18.0, 19.0, 24.0, 24.0));
+        let shake_title = label(mtm, "Shake to toggle", 15.0, unsafe { NSFontWeightSemibold });
+        shake_title.setFrame(rect(62.0, 12.0, 220.0, 20.0));
+        let shake_sub = label(mtm, "or hold ⇧ and shake to peek", 12.0, unsafe { NSFontWeightRegular });
+        shake_sub.setFrame(rect(62.0, 32.0, 220.0, 17.0));
+        for v in [&*dot as &NSView, &shake_title, &shake_sub] {
+            shake.addSubview(v);
+        }
+        content.addSubview(&shake);
+
+        // Row 3: the sliders card.
+        y += 62.0 + GAP;
+        let card = NSView::initWithFrame(mtm.alloc(), rect(PAD, y, INNER, 122.0));
+        card.setWantsLayer(true);
+        if let Some(layer) = card.layer() {
+            layer.setCornerRadius(24.0);
+            layer.setBorderWidth(1.0);
+        }
+        let sliders = [("drop.fill", "Blur"), ("paintpalette.fill", "Tint"), ("circle.dotted", "Texture")]
+            .iter()
+            .enumerate()
+            .map(|(i, (icon, name))| {
+                let row_y = 122.0 - 12.0 - 28.0 * (i as CGFloat + 1.0) - 6.0 * i as CGFloat;
+                let glyph = symbol(mtm, icon, 14.0);
+                glyph.setFrame(rect(14.0, row_y + 4.0, 20.0, 20.0));
+                let l = label(mtm, name, 14.0, unsafe { NSFontWeightMedium });
+                l.setFrame(rect(42.0, row_y + 5.0, 64.0, 19.0));
+                let slider: Retained<Slider> =
+                    unsafe { msg_send![super(mtm.alloc::<Slider>().set_ivars(())), initWithFrame: rect(108.0, row_y, 156.0, 28.0)] };
+                slider.setMinValue(0.0);
+                slider.setMaxValue(100.0);
+                slider.setContinuous(true);
+                slider.setTag(i as isize);
+                slider.setTrackFillColor(Some(&amber()));
+                slider.setTintProminence(objc2_app_kit::NSTintProminence::Primary);
+                slider.setAccessibilityLabel(Some(&NSString::from_str(name)));
+                unsafe {
+                    slider.setTarget(Some(&target));
+                    slider.setAction(Some(sel!(slider:)));
+                }
+                let value = label(mtm, "0", 12.0, unsafe { NSFontWeightRegular });
+                value.setAlignment(NSTextAlignment::Right);
+                value.setFrame(rect(INNER - 14.0 - 36.0, row_y + 6.0, 36.0, 17.0));
+                for v in [&*glyph as &NSView, &l, &slider, &value] {
+                    card.addSubview(v);
+                }
+                // The card is not flipped: rows were placed from the top.
+                let _ = glyph;
+                SliderRow { slider, value, labels: vec![l] }
+            })
+            .collect();
+        content.addSubview(&card);
+
+        // Row 4: textures.
+        y += 122.0 + GAP;
+        let w = (INNER - 3.0 * 6.0) / 4.0;
+        let textures = TEXTURES
+            .iter()
+            .enumerate()
+            .map(|(i, (_, name, icon))| {
+                let t = tile(mtm, rect(PAD + i as CGFloat * (w + 6.0), y, w, 58.0), &target, sel!(texture:), name);
+                t.setTag(i as isize);
+                if let Some(layer) = t.layer() {
+                    layer.setCornerRadius(18.0);
+                }
+                let g = symbol(mtm, icon, 15.0);
+                g.setFrame(rect((w - 22.0) / 2.0, 9.0, 22.0, 22.0));
+                let l = label(mtm, name, 12.0, unsafe { NSFontWeightSemibold });
+                l.setAlignment(NSTextAlignment::Center);
+                l.setFrame(rect(0.0, 34.0, w, 16.0));
+                t.addSubview(&g);
+                t.addSubview(&l);
+                content.addSubview(&t);
+                (t, g, l)
+            })
+            .collect();
+
+        // Row 5: mono and gradient.
+        y += 58.0 + GAP;
+        let mono_tile = tile(mtm, rect(PAD, y, 64.0, 64.0), &target, sel!(mono:), "Monochrome");
+        let mono_icon = symbol(mtm, "circle.lefthalf.filled", 17.0);
+        mono_icon.setFrame(rect(20.0, 12.0, 24.0, 24.0));
+        let mono_label = label(mtm, "Mono", 11.0, unsafe { NSFontWeightSemibold });
+        mono_label.setAlignment(NSTextAlignment::Center);
+        mono_label.setFrame(rect(0.0, 38.0, 64.0, 15.0));
+        mono_tile.addSubview(&mono_icon);
+        mono_tile.addSubview(&mono_label);
+        content.addSubview(&mono_tile);
+        let grad_tile = tile(mtm, rect(PAD + 64.0 + GAP, y, INNER - 64.0 - GAP, 64.0), &target, sel!(gradient:), "Gradient");
+        let grad_icon = symbol(mtm, "square.bottomhalf.filled", 17.0);
+        grad_icon.setFrame(rect(18.0, 20.0, 24.0, 24.0));
+        let grad_title = label(mtm, "Gradient", 14.0, unsafe { NSFontWeightSemibold });
+        grad_title.setFrame(rect(56.0, 13.0, 160.0, 19.0));
+        let grad_sub = label(mtm, "", 12.0, unsafe { NSFontWeightRegular });
+        grad_sub.setFrame(rect(56.0, 32.0, 170.0, 17.0));
+        for v in [&*grad_icon as &NSView, &grad_title, &grad_sub] {
+            grad_tile.addSubview(v);
+        }
+        content.addSubview(&grad_tile);
+
+        // Footer.
+        y += 64.0 + GAP;
+        let more = unsafe {
+            NSButton::buttonWithTitle_target_action(&NSString::from_str("More settings…"), Some(&target), Some(sel!(more:)), mtm)
+        };
+        more.setBordered(false);
+        more.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold })));
+        more.setFrame(rect(PAD + 4.0, y, 130.0, 22.0));
+        more.setAlignment(NSTextAlignment::Left);
+        content.addSubview(&more);
+        let hint = label(mtm, "", 13.0, unsafe { NSFontWeightRegular });
+        hint.setAlignment(NSTextAlignment::Right);
+        hint.setFrame(rect(WIDTH - PAD - 4.0 - 140.0, y + 2.0, 140.0, 18.0));
+        content.addSubview(&hint);
+
+        Self {
+            mtm,
+            window,
+            _content: content,
+            target,
+            iris,
+            ignore,
+            ignore_icon,
+            ignore_title,
+            ignore_app,
+            shake,
+            shake_labels: vec![shake_title, shake_sub],
+            shake_icons: vec![dot],
+            shake_dot,
+            card,
+            sliders,
+            textures,
+            mono: (mono_tile, mono_icon, mono_label),
+            gradient: (grad_tile, grad_icon, grad_title, grad_sub),
+            more,
+            hint,
+            monitor: None,
+            shown: None,
+            dark: None,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.window.isVisible()
+    }
+
+    /// Show the panel under the menu-bar item at `anchor` (screen
+    /// coordinates), or hide it if it is open.
+    pub fn toggle(&mut self, anchor: NSRect, state: &PanelState) {
+        if self.is_open() {
+            self.close();
+            return;
+        }
+        self.update(state);
+        let size = self.window.frame().size;
+        let screen = NSScreen::screens(self.mtm)
+            .iter()
+            .find(|s| {
+                let f = s.frame();
+                anchor.origin.x >= f.origin.x && anchor.origin.x < f.origin.x + f.size.width
+            })
+            .map(|s| s.visibleFrame());
+        let mut x = anchor.origin.x + anchor.size.width / 2.0 - size.width / 2.0;
+        if let Some(v) = screen {
+            x = x.clamp(v.origin.x + 8.0, v.origin.x + v.size.width - size.width - 8.0);
+        }
+        let y = anchor.origin.y - 6.0 - size.height;
+        self.window.setFrameOrigin(NSPoint::new(x, y));
+        self.window.makeKeyAndOrderFront(None);
+        // A click anywhere else closes it. Global monitors see other apps'
+        // mouse events without any permission.
+        let block = RcBlock::new(|_e: NonNull<NSEvent>| app::close_panel());
+        self.monitor = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
+            NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown,
+            &block,
+        );
+    }
+
+    pub fn close(&mut self) {
+        self.window.orderOut(None);
+        if let Some(m) = self.monitor.take() {
+            unsafe { NSEvent::removeMonitor(&m) };
+        }
+    }
+
+    /// Show `state`. Cheap when nothing changed.
+    pub fn update(&mut self, state: &PanelState) {
+        let dark = is_dark(self.mtm);
+        if self.shown.as_ref() == Some(state) && self.dark == Some(dark) {
+            return;
+        }
+        let p = Palette::new(dark);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+
+        self.iris.show(state.enabled, state.blur, &p);
+
+        paint(&self.ignore, &p.tile, &p.tile_edge);
+        let (title, app_name) = match &state.front {
+            Some((name, _)) if state.front_ignored => ("Stop ignoring", name.as_str()),
+            Some((name, _)) => ("Ignore", name.as_str()),
+            None => ("Ignore", "No app in front"),
+        };
+        self.ignore_title.setStringValue(&NSString::from_str(title));
+        self.ignore_title.setTextColor(Some(&p.ink));
+        self.ignore_app.setStringValue(&NSString::from_str(app_name));
+        self.ignore_app.setTextColor(Some(&p.sub));
+        self.ignore.setEnabled(state.front.is_some());
+        let icon = state
+            .front
+            .as_ref()
+            .and_then(|(_, pid)| NSRunningApplication::runningApplicationWithProcessIdentifier(*pid))
+            .and_then(|a| a.icon());
+        self.ignore_icon.setImage(icon.as_deref());
+        for v in self.ignore.subviews().iter() {
+            if let Ok(iv) = v.downcast::<NSImageView>()
+                && !std::ptr::eq(&*iv, &*self.ignore_icon)
+            {
+                iv.setContentTintColor(Some(&p.ink));
+            }
+        }
+
+        let (fill, ink) = if state.shake { (&p.selected, &p.selected_ink) } else { (&p.tile, &p.ink) };
+        paint(&self.shake, fill, &p.tile_edge);
+        accessibility_value(&self.shake, if state.shake { "on" } else { "off" });
+        for l in &self.shake_labels {
+            l.setTextColor(Some(ink));
+        }
+        self.shake_labels[1].setStringValue(&NSString::from_str(if state.peek {
+            "or hold ⇧ and shake to peek"
+        } else {
+            "Shake the pointer to turn the blur on or off"
+        }));
+        let dark_ink = amber_dark();
+        for i in &self.shake_icons {
+            i.setContentTintColor(Some(if state.shake { &dark_ink } else { ink }));
+        }
+        let dot = if state.shake { rgba(1.0, 0.773, 0.239, 1.0) } else { p.ring_rest.clone() };
+        if let Some(layer) = self.shake_dot.layer() {
+            layer.setBackgroundColor(Some(&dot));
+        }
+
+        paint(&self.card, &p.tile, &p.tile_edge);
+        self.target.ivars().updating.set(true);
+        for (row, value) in self.sliders.iter().zip([state.blur, state.tint, state.texture_strength]) {
+            row.slider.setDoubleValue(value as f64);
+            row.value.setStringValue(&NSString::from_str(&value.to_string()));
+            row.value.setTextColor(Some(&p.sub));
+            for l in &row.labels {
+                l.setTextColor(Some(&p.ink));
+            }
+        }
+        self.target.ivars().updating.set(false);
+        for v in self.card.subviews().iter() {
+            if let Ok(iv) = v.downcast::<NSImageView>() {
+                iv.setContentTintColor(Some(&p.ink));
+            }
+        }
+
+        for ((t, g, l), (texture, _, _)) in self.textures.iter().zip(TEXTURES) {
+            let on = state.texture == texture;
+            let (fill, ink) = if on { (&p.selected, &p.selected_ink) } else { (&p.tile, &p.ink) };
+            paint(t, fill, &p.tile_edge);
+            g.setContentTintColor(Some(ink));
+            l.setTextColor(Some(ink));
+        }
+
+        let (t, g, l) = &self.mono;
+        let (fill, ink) = if state.mono { (&p.selected, &p.selected_ink) } else { (&p.tile, &p.ink) };
+        paint(t, fill, &p.tile_edge);
+        g.setContentTintColor(Some(ink));
+        l.setTextColor(Some(ink));
+
+        let (t, g, title, sub) = &self.gradient;
+        let (fill, ink) = if state.gradient.is_some() { (&p.selected, &p.selected_ink) } else { (&p.tile, &p.ink) };
+        paint(t, fill, &p.tile_edge);
+        g.setContentTintColor(Some(ink));
+        title.setTextColor(Some(ink));
+        sub.setTextColor(Some(ink));
+        sub.setAlphaValue(0.75);
+        sub.setStringValue(&NSString::from_str(match state.gradient {
+            None | Some(Edge::None) => "Off · blur the whole screen",
+            Some(Edge::Bottom) => "Deepest at the bottom",
+            Some(Edge::Top) => "Deepest at the top",
+            Some(Edge::Left) => "Deepest at the left",
+            Some(Edge::Right) => "Deepest at the right",
+        }));
+
+        self.more.setContentTintColor(Some(&p.ink));
+        self.hint.setStringValue(&NSString::from_str(state.toggle_hint.as_deref().unwrap_or("")));
+        self.hint.setTextColor(Some(&p.sub));
+
+        CATransaction::commit();
+        self.shown = Some(state.clone());
+        self.dark = Some(dark);
+    }
+}
+
+fn accessibility_value(view: &NSView, text: &str) {
+    let text = NSString::from_str(text);
+    unsafe { view.setAccessibilityValue(Some(&text)) };
+}
+
+fn amber_dark() -> Retained<NSColor> {
+    ns(0.1, 0.08, 0.03, 1.0)
+}
+
+impl Iris {
+    fn new(mtm: MainThreadMarker, frame: NSRect, target: &Target) -> Self {
+        let button = tile(mtm, frame, target, sel!(power:), "Blur");
+        let size = frame.size.width;
+        let root = button.layer().expect("layer-backed");
+        root.setBorderWidth(0.0);
+        let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(size, size));
+        let ring = 5.0;
+        // A circle that starts at the top and runs clockwise on screen
+        // (layers in this flipped view have y growing downwards).
+        let circle = |inset: CGFloat| {
+            let path = CGMutablePath::new();
+            let c = size / 2.0;
+            let half = std::f64::consts::FRAC_PI_2;
+            unsafe { CGMutablePath::add_arc(Some(&path), std::ptr::null(), c, c, c - inset, -half, 3.0 * half, false) };
+            path
+        };
+
+        let rest = CAShapeLayer::new();
+        rest.setFrame(bounds);
+        rest.setPath(Some(&circle(ring / 2.0)));
+        rest.setLineWidth(ring);
+        rest.setFillColor(None);
+
+        // The iris colours, round the ring.
+        let colours = CAGradientLayer::new();
+        colours.setFrame(bounds);
+        colours.setType(unsafe { kCAGradientLayerConic });
+        colours.setStartPoint(CGPoint::new(0.5, 0.5));
+        colours.setEndPoint(CGPoint::new(0.5, 0.0));
+        let stops: Vec<CFRetained<CGColor>> = [0xffe27a, 0xffb22b, 0xff5a1f, 0xe5262a, 0x16b97a, 0x0fa3c9, 0x2457d6, 0xffe27a]
+            .iter()
+            .map(|h| rgba(((h >> 16) & 255) as f64 / 255.0, ((h >> 8) & 255) as f64 / 255.0, (h & 255) as f64 / 255.0, 1.0))
+            .collect();
+        let objects: Vec<&AnyObject> = stops.iter().map(|c| unsafe { &*(CFRetained::as_ptr(c).as_ptr() as *const AnyObject) }).collect();
+        unsafe { colours.setColors(Some(&NSArray::from_slice(&objects))) };
+        // The mask draws the ring from the top, clockwise, as far as the
+        // blur level.
+        let mask = CAShapeLayer::new();
+        mask.setFrame(bounds);
+        mask.setPath(Some(&circle(ring / 2.0)));
+        mask.setLineWidth(ring);
+        mask.setFillColor(None);
+        mask.setStrokeColor(Some(&rgba(0.0, 0.0, 0.0, 1.0)));
+        mask.setStrokeStart(0.0);
+        unsafe { colours.setMask(Some(&mask)) };
+
+        let pupil = CALayer::new();
+        let inset = ring + 3.0;
+        pupil.setFrame(CGRect::new(CGPoint::new(inset, inset), CGSize::new(size - 2.0 * inset, size - 2.0 * inset)));
+        pupil.setCornerRadius((size - 2.0 * inset) / 2.0);
+
+        root.addSublayer(&rest);
+        root.addSublayer(&colours);
+        root.addSublayer(&pupil);
+
+        let glyph = symbol(mtm, "power", 18.0);
+        glyph.setFrame(rect((size - 24.0) / 2.0, (size - 24.0) / 2.0, 24.0, 24.0));
+        button.addSubview(&glyph);
+        Self { button, colours, mask, rest, pupil, glyph }
+    }
+
+    fn show(&self, on: bool, blur: i64, p: &Palette) {
+        let root = self.button.layer().expect("layer-backed");
+        root.setBackgroundColor(None);
+        self.rest.setStrokeColor(Some(&p.ring_rest));
+        self.colours.setHidden(!on);
+        self.mask.setStrokeEnd((blur.clamp(0, 100) as f64 / 100.0).max(0.02));
+        if on {
+            self.pupil.setBackgroundColor(Some(&rgba(0.027, 0.024, 0.047, 1.0)));
+            self.glyph.setContentTintColor(Some(&ns(1.0, 1.0, 1.0, 1.0)));
+            root.setShadowColor(Some(&rgba(1.0, 0.55, 0.16, 1.0)));
+            root.setShadowOpacity(0.45);
+            root.setShadowRadius(11.0);
+            root.setShadowOffset(CGSize::new(0.0, 0.0));
+        } else {
+            self.pupil.setBackgroundColor(Some(&p.tile));
+            self.glyph.setContentTintColor(Some(&p.ink));
+            root.setShadowOpacity(0.0);
+        }
+        let text = if on { format!("on, blur {blur}") } else { "off".into() };
+        accessibility_value(&self.button, &text);
+    }
+}

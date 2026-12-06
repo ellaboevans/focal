@@ -521,7 +521,7 @@ export component SettingsWindow inherits Window {
                             last: true;
                             ComboBox {
                                 width: 220px;
-                                model: ["Turns the blur on or off", "Opens the menu"];
+                                model: ["Opens the quick panel", "Opens the menu"];
                                 current-index <=> root.click-action;
                                 selected(v) => { root.changed(); }
                             }

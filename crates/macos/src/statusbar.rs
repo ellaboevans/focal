@@ -9,7 +9,7 @@ use objc2_app_kit::{
     NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSEventMask,
     NSEventType, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSData, NSObjectProtocol, NSSize, NSString, ns_string};
+use objc2_foundation::{NSData, NSObjectProtocol, NSRect, NSSize, NSString, ns_string};
 
 use focal_core::settings::ClickAction;
 use focal_core::{Bypass, Command, Status, Suspension};
@@ -206,6 +206,11 @@ impl StatusBar {
         self.ignore.setTitle(&NSString::from_str(&ignore));
         self.ignore.setEnabled(front.is_some_and(|a| a.id.is_some()));
         self.login.setState(if launch_at_login { NSControlStateValueOn } else { NSControlStateValueOff });
+    }
+
+    /// The item's frame on screen, to hang the panel from.
+    pub fn anchor(&self, mtm: MainThreadMarker) -> Option<NSRect> {
+        Some(self.item.button(mtm)?.window()?.frame())
     }
 
     /// Show the menu under the item. Must be called without holding the
