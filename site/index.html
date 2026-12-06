@@ -507,6 +507,32 @@ section { padding-top: clamp(96px, 13vw, 160px); }
 .stamp { position: absolute; right: -10px; top: 12px; rotate: 12deg; padding: 3px 8px; border: 1.5px solid var(--gold); border-radius: 6px; color: var(--gold); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; background: #12101b; }
 
 /* Get */
+/* Community: the people who build Focal, and ways to help. */
+.people { list-style: none; padding: 0; margin: 44px 0 0; display: flex; flex-wrap: wrap; gap: 12px; }
+.people li { min-width: 0; max-width: 100%; }
+.person { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 11px 18px 11px 12px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); color: var(--ink); text-decoration: none; max-width: 380px; transition: background 0.2s, border-color 0.2s; }
+.person:hover { background: rgb(255 255 255 / 0.07); border-color: rgb(255 255 255 / 0.16); }
+.person img, .you-ring { width: 44px; height: 44px; border-radius: 50%; flex: none; background: rgb(255 255 255 / 0.06); }
+.person > span:last-child { display: grid; min-width: 0; }
+.person b { font-weight: 600; font-size: 15px; }
+.person small { color: var(--dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The open seat is out of focus until you step into it, as windows are in Focal. */
+.you { border-style: dashed; border-color: var(--line-2); background: none; }
+.you-ring { position: relative; display: grid; place-items: center; overflow: hidden; }
+.you-ring i { position: absolute; inset: 0; border-radius: 50%; background: var(--iris); filter: blur(7px); opacity: 0.55; transition: filter 0.5s var(--ease), opacity 0.5s var(--ease); }
+/* A plus drawn from two bars, so it sits exactly in the middle whatever the font. */
+.you-ring::after { content: ""; position: relative; width: 16px; height: 16px; background: linear-gradient(var(--ink), var(--ink)) center / 100% 2px no-repeat, linear-gradient(var(--ink), var(--ink)) center / 2px 100% no-repeat; }
+.you:hover .you-ring i, .you:focus-visible .you-ring i { filter: blur(0); opacity: 1; }
+.thanks { margin-top: 30px; }
+.people-label { font-size: 13px; font-weight: 600; color: var(--dim); letter-spacing: 0.02em; }
+.thanks .people { margin-top: 12px; }
+.thanks .person small { white-space: normal; }
+.stargazers { color: var(--dim); margin: 22px 0 0; }
+.support { margin-top: 56px; }
+.support .cell { color: inherit; text-decoration: none; transition: background 0.2s; }
+.support .cell:hover { background: #12111b; }
+.support .cell:focus-visible { outline-offset: -3px; }
+
 .get { text-align: center; padding-bottom: clamp(96px, 12vw, 150px); }
 .get .lede { margin-inline: auto; }
 .code { position: relative; text-align: left; max-width: 640px; margin: 36px auto 0; border-radius: 16px; background: #0e0c16; border: 1px solid var(--line); }
@@ -737,6 +763,34 @@ footer .made img { width: 22px; height: 22px; }
         <div class="art-title">Windows 11</div>
         <span class="stamp">Coming soon</span>
       </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="community" aria-labelledby="community-title">
+    <div class="head rise">
+      <div class="eyebrow">Community</div>
+      <h2 class="two-tone" id="community-title">Built in the open. <span>Thanks to everyone who helps.</span></h2>
+      <p class="lede">Focal is free because people give it their time. Everyone whose pull request is merged appears here.</p>
+    </div>
+    <!-- The maintainer and the "you" card are fixed. Contributors go between them: the cards
+         here are the list when the page was last edited, and /api/contributors replaces them
+         with the current one. Add new contributors here now and then so the page works without it. -->
+    <ul class="people rise" id="people" aria-label="People who build Focal">
+      <li><a class="person" href="https://github.com/ellaboevans"><img src="/avatars/74984305" data-id="74984305" width="44" height="44" alt="" loading="lazy" decoding="async"><span><b>ellaboevans</b><small>Created Focal</small></span></a></li>
+      <li data-contributor><a class="person" href="https://github.com/kodwo-essel"><img src="/avatars/88323900" data-id="88323900" width="44" height="44" alt="" loading="lazy" decoding="async"><span><b>kodwo-essel</b><small>First contributor</small></span></a></li>
+      <li class="you-slot"><a class="person you" href="https://github.com/ellaboevans/focal/blob/main/CONTRIBUTING.md"><span class="you-ring" aria-hidden="true"><i></i></span><span><b>You, next?</b><small>Read the contributing guide</small></span></a></li>
+    </ul>
+    <div class="thanks rise">
+      <h3 class="people-label" id="thanks-title">Special thanks</h3>
+      <ul class="people" aria-labelledby="thanks-title">
+        <li><a class="person" href="https://github.com/RansfordGenesis"><img src="/avatars/83247407" data-id="83247407" width="44" height="44" alt="" loading="lazy" decoding="async"><span><b>Ransford Genesis</b><small>For signing and notarizing the Mac download</small></span></a></li>
+      </ul>
+    </div>
+    <p class="stargazers rise">And <span id="star-thanks">everyone</span> who starred Focal on GitHub. Thank you.</p>
+    <div class="grid support rise">
+      <a class="cell" href="https://github.com/ellaboevans/focal/blob/main/CONTRIBUTING.md"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-10.5 6.3"/></svg><h3>Contribute code</h3><p>Fix a bug or build a feature. The contributing guide covers setup and the pull request flow.</p></a>
+      <a class="cell" href="https://github.com/ellaboevans/focal/issues/new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5"/><circle cx="12" cy="16.3" r=".6" fill="currentColor"/></svg><h3>Report a bug or an idea</h3><p>Something off, or something missing? Open an issue and say what you expected.</p></a>
+      <a class="cell" href="https://github.com/ellaboevans/focal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z"/></svg><h3>Star it and share it</h3><p>A star and a word to a friend help other Mac users find Focal.</p></a>
     </div>
   </section>
 
@@ -1372,6 +1426,7 @@ footer .made img { width: 22px; height: 22px; }
       const text = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n).toLowerCase();
       document.querySelectorAll(".gh-count").forEach((c) => { c.textContent = text; c.hidden = false; });
       document.querySelectorAll(".gh-star").forEach((a) => a.setAttribute("aria-label", `Star Focal on GitHub, ${n.toLocaleString("en")} stars`));
+      document.getElementById("star-thanks").textContent = `the ${n.toLocaleString("en")} people`;
     };
     try { show(Number(localStorage.getItem("focal-stars"))); } catch {}
     fetch("/api/stars")
@@ -1380,6 +1435,58 @@ footer .made img { width: 22px; height: 22px; }
         if (!d || !Number.isFinite(d.stars)) return;
         try { localStorage.setItem("focal-stars", d.stars); } catch {}
         show(d.stars);
+      })
+      .catch(() => {});
+  }
+
+  // ---------- Contributors ----------
+  // People with merged pull requests, from /api/contributors, go between the
+  // maintainer and the "you" card. The last list is kept for repeat visits.
+  {
+    const list = document.getElementById("people");
+    const slot = list.querySelector(".you-slot");
+    const valid = (p) => p && typeof p.login === "string" && Number.isInteger(p.id) && typeof p.url === "string" && p.url.startsWith("https://github.com/");
+    const render = (people) => {
+      if (!Array.isArray(people)) return;
+      list.querySelectorAll("[data-contributor]").forEach((li) => li.remove());
+      people.filter(valid).forEach((p, i) => {
+        const li = document.createElement("li");
+        li.dataset.contributor = "";
+        const a = document.createElement("a");
+        a.className = "person";
+        a.href = p.url;
+        const img = new Image(44, 44);
+        Object.assign(img, { src: `/avatars/${p.id}`, alt: "", loading: "lazy", decoding: "async" });
+        img.dataset.id = p.id;
+        const text = document.createElement("span");
+        const name = document.createElement("b");
+        name.textContent = p.login;
+        const what = document.createElement("small");
+        // The list is in the order people first contributed.
+        what.textContent = i === 0 && p.since ? "First contributor" : "Contributor";
+        text.append(name, what);
+        a.append(img, text);
+        li.append(a);
+        list.insertBefore(li, slot);
+      });
+    };
+    // Avatars come through the /avatars rewrite in vercel.json. Where that
+    // isn't there (a plain file server), load them from GitHub instead.
+    const direct = (img) => {
+      if (img.dataset.direct || !img.dataset.id) return;
+      img.dataset.direct = "1";
+      img.src = `https://avatars.githubusercontent.com/u/${img.dataset.id}?s=96&v=4`;
+    };
+    const section = document.getElementById("community");
+    section.addEventListener("error", (e) => { if (e.target.tagName === "IMG") direct(e.target); }, true);
+    section.querySelectorAll("img").forEach((img) => { if (img.complete && !img.naturalWidth) direct(img); });
+    try { render(JSON.parse(localStorage.getItem("focal-contributors"))); } catch {}
+    fetch("/api/contributors")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d || !Array.isArray(d.contributors)) return;
+        try { localStorage.setItem("focal-contributors", JSON.stringify(d.contributors)); } catch {}
+        render(d.contributors);
       })
       .catch(() => {});
   }
