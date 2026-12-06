@@ -25,7 +25,7 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::{CFRetained, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGColor, CGMutablePath};
-use objc2_foundation::{NSArray, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer};
+use objc2_foundation::{NSArray, NSObjectProtocol, ns_string, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer};
 use objc2_quartz_core::{CAGradientLayer, CALayer, CAShapeLayer, CATransaction, kCAGradientLayerConic};
 
 use focal_core::hotkey::{Hotkey, Key, parse_hotkey};
@@ -33,7 +33,9 @@ use focal_core::settings::{Edge, Settings, Texture};
 
 use crate::{app, keycodes};
 
+mod ax;
 mod more;
+pub use ax::spoken_shortcut;
 pub use more::{Field, apply as apply_field, reset as reset_card, set_shortcut, swatch_name};
 
 /// What the user did in the panel.
@@ -189,6 +191,18 @@ define_class!(
             // Tracks the mouse until it is released.
             let _: () = unsafe { msg_send![super(self), mouseDown: event] };
             self.set_pressed(false);
+        }
+
+        /// The keyboard focus ring follows the tile's rounded corners.
+        #[unsafe(method(drawFocusRingMask))]
+        fn draw_focus_ring_mask(&self) {
+            let r = self.layer().map_or(8.0, |l| l.cornerRadius());
+            objc2_app_kit::NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(), r, r).fill();
+        }
+
+        #[unsafe(method(focusRingMaskBounds))]
+        fn focus_ring_mask_bounds(&self) -> NSRect {
+            self.bounds()
         }
 
         #[unsafe(method(hitTest:))]
@@ -388,7 +402,21 @@ fn ns(r: f64, g: f64, b: f64, a: f64) -> Retained<NSColor> {
 }
 
 impl Palette {
-    fn new(dark: bool) -> Self {
+    /// The colours for dark or light mode, with stronger edges and
+    /// secondary text when the user asked for more contrast.
+    fn new(dark: bool, contrast: bool) -> Self {
+        let mut p = Self::base(dark);
+        if contrast {
+            let edge = if dark { rgba(1.0, 1.0, 1.0, 0.5) } else { rgba(0.0, 0.0, 0.0, 0.45) };
+            p.tile_edge = edge.clone();
+            p.selected_edge = edge;
+            p.sub = p.ink.clone();
+            p.track = if dark { rgba(0.0, 0.0, 0.0, 0.45) } else { rgba(0.0, 0.0, 0.0, 0.16) };
+        }
+        p
+    }
+
+    fn base(dark: bool) -> Self {
         if dark {
             Self {
                 ink: ns(1.0, 1.0, 1.0, 1.0),
@@ -458,6 +486,8 @@ fn symbol(mtm: MainThreadMarker, name: &str, size: CGFloat) -> Retained<NSImageV
     }
     view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
     let _: () = unsafe { msg_send![&*view, setSymbolConfiguration: &*symbol_config(size)] };
+    // Icons sit beside a label or inside a labelled control.
+    ax::decorative(&view);
     view
 }
 
@@ -709,7 +739,8 @@ pub struct Panel {
     /// The panel appearing or going, and the timer stepping it.
     fade: Option<(Retained<NSTimer>, Rc<Fade>)>,
     shown: Option<PanelState>,
-    dark: Option<bool>,
+    /// The look last drawn: dark mode, more contrast.
+    look: Option<(bool, bool)>,
 }
 
 impl Panel {
@@ -833,7 +864,7 @@ impl Panel {
             layer.setCornerRadius(24.0);
             layer.setBorderWidth(1.0);
         }
-        let sliders = [("drop.fill", "Blur"), ("paintpalette.fill", "Tint"), ("circle.dotted", "Texture")]
+        let sliders: Vec<SliderRow> = [("drop.fill", "Blur"), ("paintpalette.fill", "Tint"), ("circle.dotted", "Texture")]
             .iter()
             .enumerate()
             .map(|(i, (icon, name))| {
@@ -871,7 +902,7 @@ impl Panel {
         // Row 4: textures.
         y += 122.0 + GAP;
         let w = (INNER - 3.0 * 6.0) / 4.0;
-        let textures = TEXTURES
+        let textures: Vec<(Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>)> = TEXTURES
             .iter()
             .enumerate()
             .map(|(i, (_, name, icon))| {
@@ -930,6 +961,31 @@ impl Panel {
         hint.setFrame(rect(WIDTH - PAD - 4.0 - 140.0, y + 2.0, 140.0, 18.0));
         content.addSubview(&hint);
 
+        // VoiceOver: each tile reads once, as the switch or choice it is.
+        ax::switch(&iris.button, "Blur");
+        ax::switch(&shake, "Shake to toggle");
+        ax::switch(&mono_tile, "Monochrome");
+        ax::switch(&grad_tile, "Gradient");
+        for (t, _, _) in &textures {
+            let name = TEXTURES.get(t.tag() as usize).map_or("", |(_, n, _)| *n);
+            ax::radio(t, &if name == "None" { "No texture".to_string() } else { format!("{name} texture") });
+        }
+        for v in [&*ignore as &NSView, &iris.button, &shake, &mono_tile, &grad_tile]
+            .into_iter()
+            .chain(textures.iter().map(|(t, _, _)| &**t as &NSView))
+        {
+            ax::quiet_children(v);
+        }
+        for row in &sliders {
+            // The slider says its own name and value.
+            ax::decorative(&row.value);
+            for l in &row.labels {
+                ax::decorative(l);
+            }
+        }
+        window.setTitle(ns_string!("Focal"));
+        window.setAutorecalculatesKeyViewLoop(true);
+
         Self {
             mtm,
             window,
@@ -962,7 +1018,7 @@ impl Panel {
             slide: None,
             fade: None,
             shown: None,
-            dark: None,
+            look: None,
         }
     }
 
@@ -1020,8 +1076,9 @@ impl Panel {
     fn open(&mut self, anchor: NSRect, state: &PanelState, more: bool) {
         // Clicked again while going: turn round from where it is.
         let returning = self.closing();
+        let still = ax::reduce_motion();
         self.set_page(more, false);
-        if !returning {
+        if !returning && !still {
             // Folded and blank, before the window shows.
             self.pages.setAlphaValue(0.0);
             self.glass.setFrameSize(NSSize::new(WIDTH, FOLDED));
@@ -1048,7 +1105,21 @@ impl Panel {
         self.window.displayIfNeeded();
         CATransaction::flush();
         self.window.makeKeyAndOrderFront(None);
-        self.start_fade(true);
+        // Nothing focused until Tab is pressed, as in Control Center: no
+        // focus ring on the first tile for every mouse click.
+        self.window.makeFirstResponder(None);
+        if still {
+            // Reduce Motion: appear whole, at once.
+            if let Some((timer, f)) = self.fade.take() {
+                timer.invalidate();
+                f.step(1.0);
+            }
+            let full = self.window.frame().size.height - 2.0 * MARGIN;
+            self.glass.setFrame(rect(MARGIN, MARGIN, WIDTH, full));
+            self.pages.setAlphaValue(1.0);
+        } else {
+            self.start_fade(true);
+        }
         // A click anywhere else closes it. Global monitors see other apps'
         // mouse events without any permission.
         let block = RcBlock::new(|_e: NonNull<NSEvent>| app::panel_outside_click());
@@ -1066,6 +1137,7 @@ impl Panel {
 
     pub fn show_more(&mut self, state: &PanelState) {
         self.set_page(true, true);
+        self.window.makeFirstResponder(None);
         self.shown = None;
         self.update(state);
         self.more.scroll_to_top();
@@ -1081,6 +1153,7 @@ impl Panel {
         self.stop_recording();
         self.more.disarm();
         self.set_page(false, true);
+        self.window.makeFirstResponder(None);
         self.shown = None;
         self.update(state);
     }
@@ -1104,7 +1177,7 @@ impl Panel {
             to_height: if more { MORE_HEIGHT } else { self.quick.frame().size.height },
             done: Cell::new(false),
         });
-        if !(animate && self.is_open()) {
+        if !(animate && self.is_open()) || ax::reduce_motion() {
             slide.finish();
             return;
         }
@@ -1189,20 +1262,30 @@ impl Panel {
             return;
         }
         self.end_slide();
+        if ax::reduce_motion() {
+            if let Some((timer, _)) = self.fade.take() {
+                timer.invalidate();
+            }
+            self.window.orderOut(None);
+            let full = self.window.frame().size.height - 2.0 * MARGIN;
+            self.glass.setFrame(rect(MARGIN, MARGIN, WIDTH, full));
+            self.pages.setAlphaValue(1.0);
+            return;
+        }
         self.start_fade(false);
     }
 
     /// Show `state`. Cheap when nothing changed.
     pub fn update(&mut self, state: &PanelState) {
-        let dark = is_dark(self.mtm);
-        if self.shown.as_ref() == Some(state) && self.dark == Some(dark) {
+        let look = (is_dark(self.mtm), ax::more_contrast());
+        if self.shown.as_ref() == Some(state) && self.look == Some(look) {
             return;
         }
-        let p = Palette::new(dark);
+        let p = Palette::new(look.0, look.1);
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if self.on_more {
-            self.more.update(&state.settings, dark, &p);
+            self.more.update(&state.settings, look, &p);
         }
 
         self.iris.show(state.enabled, state.blur, &p);
@@ -1214,6 +1297,11 @@ impl Panel {
             None => ("Ignore", "No app in front"),
         };
         self.ignore_title.setStringValue(&NSString::from_str(title));
+        let spoken = match &state.front {
+            Some(_) => format!("{title} {app_name}"),
+            None => "Ignore the app in front: no app in front".into(),
+        };
+        self.ignore.setAccessibilityLabel(Some(&NSString::from_str(&spoken)));
         self.ignore_title.setTextColor(Some(&p.ink));
         self.ignore_app.setStringValue(&NSString::from_str(app_name));
         self.ignore_app.setTextColor(Some(&p.sub));
@@ -1233,15 +1321,14 @@ impl Panel {
         }
 
         let (ink, _) = paint_tile(&self.shake, state.shake, &p);
-        accessibility_value(&self.shake, if state.shake { "on" } else { "off" });
+        ax::set_on(&self.shake, state.shake);
         for l in &self.shake_labels {
             l.setTextColor(Some(ink));
         }
-        self.shake_labels[1].setStringValue(&NSString::from_str(if state.peek {
-            "or hold ⇧ and shake to peek"
-        } else {
-            "Shake the pointer to turn the blur on or off"
-        }));
+        let shake_help = if state.peek { "or hold ⇧ and shake to peek" } else { "Shake the pointer to turn the blur on or off" };
+        self.shake_labels[1].setStringValue(&NSString::from_str(shake_help));
+        let spoken = if state.peek { "Shake the pointer to turn the blur on or off, or hold Shift and shake to peek" } else { shake_help };
+        self.shake.setAccessibilityHelp(Some(&NSString::from_str(spoken)));
         let dark_ink = amber_dark();
         for i in &self.shake_icons {
             i.setContentTintColor(Some(if state.shake { &dark_ink } else { ink }));
@@ -1271,42 +1358,49 @@ impl Panel {
         for ((t, g, l), (texture, _, _)) in self.textures.iter().zip(TEXTURES) {
             let on = state.texture == texture;
             let (ink, glyph) = paint_tile(t, on, &p);
+            ax::set_on(t, on);
             g.setContentTintColor(Some(glyph));
             l.setTextColor(Some(ink));
         }
 
         let (t, g, l) = &self.mono;
         let (ink, glyph) = paint_tile(t, state.mono, &p);
+        ax::set_on(t, state.mono);
         g.setContentTintColor(Some(glyph));
         l.setTextColor(Some(ink));
 
         let (t, g, title, sub) = &self.gradient;
         let (ink, glyph) = paint_tile(t, state.gradient.is_some(), &p);
+        ax::set_on(t, state.gradient.is_some());
         g.setContentTintColor(Some(glyph));
         title.setTextColor(Some(ink));
         sub.setTextColor(Some(ink));
         sub.setAlphaValue(0.75);
-        sub.setStringValue(&NSString::from_str(match state.gradient {
+        let where_ = match state.gradient {
             None | Some(Edge::None) => "Off · blur the whole screen",
             Some(Edge::Bottom) => "Deepest at the bottom",
             Some(Edge::Top) => "Deepest at the top",
             Some(Edge::Left) => "Deepest at the left",
             Some(Edge::Right) => "Deepest at the right",
-        }));
+        };
+        sub.setStringValue(&NSString::from_str(where_));
+        t.setAccessibilityHelp(Some(&NSString::from_str(where_)));
 
         self.more_button.setContentTintColor(Some(&p.ink));
         self.hint.setStringValue(&NSString::from_str(state.toggle_hint.as_deref().unwrap_or("")));
+        // The hint's symbols read badly; the Blur switch says the shortcut.
+        ax::decorative(&self.hint);
+        let mut help = format!("Blur level {} percent.", state.blur);
+        if let Some(hint) = &state.toggle_hint {
+            help.push_str(&format!(" {} turns it on or off.", ax::spoken_shortcut(hint)));
+        }
+        self.iris.button.setAccessibilityHelp(Some(&NSString::from_str(&help)));
         self.hint.setTextColor(Some(&p.sub));
 
         CATransaction::commit();
         self.shown = Some(state.clone());
-        self.dark = Some(dark);
+        self.look = Some(look);
     }
-}
-
-fn accessibility_value(view: &NSView, text: &str) {
-    let text = NSString::from_str(text);
-    unsafe { view.setAccessibilityValue(Some(&text)) };
 }
 
 fn amber_dark() -> Retained<NSColor> {
@@ -1393,7 +1487,6 @@ impl Iris {
             self.glyph.setContentTintColor(Some(&p.ink));
             root.setShadowOpacity(0.0);
         }
-        let text = if on { format!("on, blur {blur}") } else { "off".into() };
-        accessibility_value(&self.button, &text);
+        ax::set_on(&self.button, on);
     }
 }

@@ -18,7 +18,7 @@ use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
 use focal_core::settings::{ClickAction, DisplayMode, Edge, Settings, Texture};
 
-use super::{Content, Palette, Slider, Target, Tile, amber, ease, label, rect, rgba, symbol, ticker, tile};
+use super::{Content, Palette, Slider, Target, Tile, amber, ax, ease, label, rect, rgba, symbol, ticker, tile};
 
 /// A setting with a switch, slider or segmented control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,6 +186,24 @@ pub fn reset(s: &mut Settings, card: usize) {
     }
 }
 
+/// "graphite" as "Graphite".
+fn capitalise(word: &str) -> String {
+    let mut c = word.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// A slider's shown value as VoiceOver should say it: "62%" as
+/// "62 percent", "0.62 s" as "0.62 seconds".
+fn spoken_value(text: &str) -> String {
+    if let Some(n) = text.strip_suffix('%') {
+        format!("{n} percent")
+    } else if let Some(n) = text.strip_suffix(" s") {
+        format!("{n} seconds")
+    } else {
+        text.to_string()
+    }
+}
+
 /// Tint swatches: the accent, then the presets.
 pub fn swatch_name(i: usize) -> Option<String> {
     if i == 0 {
@@ -263,7 +281,7 @@ const INSET: CGFloat = 3.0;
 
 impl Segments {
     /// For row `row`, `width` by `height`; choices act through `segment:`.
-    fn new(mtm: MainThreadMarker, choices: &[&str], row: usize, target: &Target, width: CGFloat, height: CGFloat) -> Self {
+    fn new(mtm: MainThreadMarker, title: &str, choices: &[&str], row: usize, target: &Target, width: CGFloat, height: CGFloat) -> Self {
         let track = NSView::initWithFrame(mtm.alloc(), rect(0.0, 0.0, width, height));
         track.setWantsLayer(true);
         if let Some(layer) = track.layer() {
@@ -284,6 +302,7 @@ impl Segments {
         for (j, text) in choices.iter().enumerate() {
             let l = label(mtm, text, 12.0, unsafe { NSFontWeightMedium });
             l.setAlignment(NSTextAlignment::Center);
+            ax::decorative(&l);
             l.setFrame(rect(INSET + j as CGFloat * w + 1.0, (height - 16.0) / 2.0, w - 2.0, 16.0));
             track.addSubview(&l);
             labels.push(l);
@@ -293,12 +312,21 @@ impl Segments {
         for (j, text) in choices.iter().enumerate() {
             let b = tile(mtm, rect(INSET + j as CGFloat * w, 0.0, w, height), target, sel!(segment:), text);
             b.setTag((row * 100 + j) as isize);
+            ax::radio(&b, text);
             if let Some(layer) = b.layer() {
                 layer.setBorderWidth(0.0);
             }
             track.addSubview(&b);
         }
+        ax::decorative(&thumb);
+        // VoiceOver: "Deepest at, radio group", then each choice.
+        ax::radio_group(&track, title);
         Self { track, thumb, labels, chosen: Cell::new(None), glide: RefCell::new(None) }
+    }
+
+    /// The clear buttons over the choices, tagged row * 100 + choice.
+    fn buttons(&self) -> Vec<Retained<NSView>> {
+        self.track.subviews().iter().filter(|v| v.downcast_ref::<Tile>().is_some()).collect()
     }
 
     fn slot(&self, j: usize) -> NSRect {
@@ -320,6 +348,9 @@ impl Segments {
     /// Each label takes the chosen colour as the thumb passes under it.
     fn choose(&self, j: usize, p: &Palette) {
         let j = j.min(self.labels.len().saturating_sub(1));
+        for b in self.buttons() {
+            ax::set_on(&b, b.tag() % 100 == j as isize);
+        }
         let before = self.chosen.replace(Some(j));
         // Already gliding there: a redraw mid-way leaves it be.
         let gliding = self.glide.borrow().as_ref().is_some_and(|t| t.isValid());
@@ -344,7 +375,7 @@ impl Segments {
                 l.setFont(Some(&NSFont::systemFontOfSize_weight(12.0, weight)));
             }
         };
-        let showing = before.is_some_and(|b| b != j) && self.track.window().is_some_and(|w| w.isVisible());
+        let showing = before.is_some_and(|b| b != j) && self.track.window().is_some_and(|w| w.isVisible()) && !ax::reduce_motion();
         if !showing {
             self.thumb.setFrame(to);
             shade(to);
@@ -408,7 +439,8 @@ pub struct More {
     pub running: Vec<String>,
     recording: Option<usize>,
     target: Retained<Target>,
-    palette_dark: Option<bool>,
+    /// The look last painted: dark mode, more contrast.
+    palette_look: Option<(bool, bool)>,
 }
 
 /// Views and their frames within a row.
@@ -429,6 +461,7 @@ fn small_button(mtm: MainThreadMarker, frame: objc2_foundation::NSRect, text: &s
     let l = label(mtm, text, 12.0, unsafe { NSFontWeightSemibold });
     l.setAlignment(NSTextAlignment::Center);
     l.setFrame(rect(0.0, (frame.size.height - 16.0) / 2.0, frame.size.width, 16.0));
+    ax::decorative(&l);
     t.addSubview(&l);
     (t, l)
 }
@@ -485,6 +518,7 @@ impl More {
 
         let mut swatches = Vec::new();
         let hex = NSTextField::initWithFrame(mtm.alloc(), rect(0.0, 0.0, 96.0, 24.0));
+        hex.setAccessibilityLabel(Some(ns_string!("Custom tint colour, as a hex code")));
         let mut resets = Vec::new();
         for (ci, (title, range)) in SECTIONS.into_iter().enumerate() {
             let card = new_card(title);
@@ -515,6 +549,11 @@ impl More {
                     let name = swatch_name(i).unwrap_or_default();
                     let t = tile(mtm, rect(0.0, 0.0, size, size), target, sel!(tint:), &name);
                     t.setTag(i as isize);
+                    let spoken = match PRESETS.get(i.wrapping_sub(1)) {
+                        Some((preset, _)) => format!("{} tint", capitalise(preset)),
+                        None => "Accent colour tint".to_string(),
+                    };
+                    ax::radio(&t, &spoken);
                     if let Some(layer) = t.layer() {
                         layer.setCornerRadius(size / 2.0);
                         let fill = PRESETS.get(i.wrapping_sub(1)).map(|(_, hex)| *hex);
@@ -562,10 +601,16 @@ impl More {
                             sw.setTarget(Some(target));
                             sw.setAction(Some(sel!(edit:)));
                         }
+                        sw.setAccessibilityLabel(Some(&NSString::from_str(&row.title.replace('⇧', "Shift"))));
+                        if let Some(d) = row.detail {
+                            sw.setAccessibilityHelp(Some(&NSString::from_str(d)));
+                        }
+                        ax::decorative(&l);
                         let h = if row.detail.is_some() { 38.0 } else { 24.0 };
                         let mut items = vec![(l, rect(0.0, if row.detail.is_some() { 0.0 } else { 3.0 }, ROW_W - 52.0, 19.0))];
                         if let Some(d) = row.detail {
                             let dl = label(mtm, d, 12.0, unsafe { NSFontWeightRegular });
+                            ax::decorative(&dl);
                             subs.push(dl.clone());
                             items.push((as_view(&dl), rect(0.0, 20.0, ROW_W - 52.0, 17.0)));
                         }
@@ -586,8 +631,12 @@ impl More {
                             s.setTarget(Some(target));
                             s.setAction(Some(sel!(edit:)));
                         }
+                        s.setAccessibilityLabel(Some(&NSString::from_str(row.title)));
+                        ax::decorative(&l);
                         let v = label(mtm, "", 12.0, unsafe { NSFontWeightRegular });
                         v.setAlignment(NSTextAlignment::Right);
+                        // The slider speaks this value itself (see `update`).
+                        ax::decorative(&v);
                         subs.push(v.clone());
                         put(
                             24.0,
@@ -601,7 +650,8 @@ impl More {
                         controls.push(Control::Slider(s, v, fmt));
                     }
                     Kind::Segments(labels) => {
-                        let seg = Segments::new(mtm, labels, i, target, ROW_W, 30.0);
+                        let seg = Segments::new(mtm, row.title, labels, i, target, ROW_W, 30.0);
+                        ax::decorative(&l);
                         put(
                             56.0,
                             vec![(l, rect(0.0, 0.0, ROW_W, 19.0)), (seg.track.clone(), rect(0.0, 26.0, ROW_W, 30.0))],
@@ -635,6 +685,9 @@ impl More {
             inks.push(l.clone());
             let (t, kl) = small_button(mtm, rect(CARD_PAD + ROW_W - 112.0, h - top - 28.0, 112.0, 28.0), "", target, sel!(record:));
             t.setTag(i as isize);
+            t.setAccessibilityLabel(Some(&NSString::from_str(&format!("Shortcut to {}", name.to_lowercase()))));
+            t.setAccessibilityHelp(Some(ns_string!("Press to type a new shortcut. Escape cancels; Delete clears it.")));
+            ax::decorative(&l);
             chips.push(t.clone());
             card.view.addSubview(&l);
             card.view.addSubview(&t);
@@ -662,20 +715,25 @@ impl More {
         let ignored_card = new_card("IGNORED APPS");
         subs.push(ignored_card.title.clone());
         let add_app = NSPopUpButton::initWithFrame_pullsDown(mtm.alloc(), rect(0.0, 0.0, 180.0, 26.0), true);
+        add_app.setAccessibilityLabel(Some(ns_string!("Ignore a running app")));
         unsafe {
             add_app.setTarget(Some(target));
             add_app.setAction(Some(sel!(addIgnored:)));
         }
 
-        for c in &cards {
+        // In the order they show (see `layout`), which is the order
+        // VoiceOver reads them: each heading, its Reset, then its card.
+        for (i, c) in cards.iter().enumerate() {
+            if i == 6 {
+                doc.addSubview(&ignored_card.title);
+                doc.addSubview(&ignored_card.view);
+            }
             doc.addSubview(&c.title);
+            if let Some((t, _)) = resets.get(i) {
+                doc.addSubview(t);
+            }
             doc.addSubview(&c.view);
         }
-        for (t, _) in &resets {
-            doc.addSubview(t);
-        }
-        doc.addSubview(&ignored_card.title);
-        doc.addSubview(&ignored_card.view);
         let _ = &icons;
         icons.push(back_icon.clone());
 
@@ -710,7 +768,7 @@ impl More {
             running: Vec::new(),
             recording: None,
             target: target.retain(),
-            palette_dark: None,
+            palette_look: None,
         };
         more.layout();
         more
@@ -739,11 +797,13 @@ impl More {
     pub fn press_reset(&self, i: usize) -> bool {
         if self.armed.get() == Some(i) {
             self.disarm();
+            ax::announce(self.mtm, "Reset to defaults");
             return true;
         }
         self.disarm();
         let Some((_, l)) = self.resets.get(i) else { return false };
         l.setStringValue(ns_string!("Reset?"));
+        ax::announce(self.mtm, "Press Reset again within 3 seconds to restore the defaults");
         l.setTextColor(Some(&super::ns(0.95, 0.45, 0.2, 1.0)));
         self.armed.set(Some(i));
         let (armed, label, ink) = (self.armed.clone(), l.clone(), self.reset_ink.clone());
@@ -801,6 +861,8 @@ impl More {
             l.setTextColor(Some(&p.ink));
             let (t, tl) = small_button(mtm, rect(CARD_PAD + ROW_W - 80.0, h - top - 28.0, 80.0, 26.0), "Remove", &self.target, sel!(unignore:));
             t.setTag(i as isize);
+            t.setAccessibilityLabel(Some(&NSString::from_str(&format!("Stop ignoring {}", app_name(id)))));
+            ax::decorative(&icon);
             super::paint(&t, &p.tile, &p.tile_edge);
             tl.setTextColor(Some(&p.ink));
             add(card, &[&icon, &l, &t]);
@@ -849,8 +911,8 @@ impl More {
     }
 
     /// Show `s`. Controls being dragged are left alone by AppKit.
-    pub fn update(&mut self, s: &Settings, dark: bool, p: &Palette) {
-        let recolour = self.palette_dark != Some(dark);
+    pub fn update(&mut self, s: &Settings, look: (bool, bool), p: &Palette) {
+        let recolour = self.palette_look != Some(look);
         if recolour {
             for l in &self.inks {
                 l.setTextColor(Some(&p.ink));
@@ -883,7 +945,7 @@ impl More {
                 l.setTextColor(Some(&p.ink));
             }
             self.ignored_shown = None;
-            self.palette_dark = Some(dark);
+            self.palette_look = Some(look);
         }
         for (row, control) in ROWS.iter().zip(&self.controls) {
             let v = value(s, row.field);
@@ -891,7 +953,9 @@ impl More {
                 Control::Switch(sw) => sw.setState(if v != 0 { NSControlStateValueOn } else { NSControlStateValueOff }),
                 Control::Slider(sl, l, fmt) => {
                     sl.setDoubleValue(v as f64);
-                    l.setStringValue(&NSString::from_str(&fmt(v)));
+                    let text = fmt(v);
+                    l.setStringValue(&NSString::from_str(&text));
+                    ax::describe_value(sl, &spoken_value(&text));
                 }
                 Control::Segments(seg) => seg.choose(v.max(0) as usize, p),
             }
@@ -908,6 +972,7 @@ impl More {
         let tint = s.effect.tint.to_lowercase();
         for (i, t) in self.swatches.iter().enumerate() {
             let on = swatch_name(i).is_some_and(|n| n == tint);
+            ax::set_on(t, on);
             if let Some(layer) = t.layer() {
                 layer.setBorderWidth(if on { 2.5 } else { 1.0 });
                 layer.setBorderColor(Some(if on { &p.swatch_ring } else { &p.tile_edge }));
@@ -917,9 +982,11 @@ impl More {
         if custom && self.hex.currentEditor().is_none() {
             self.hex.setStringValue(&NSString::from_str(&tint));
         }
-        for (i, (_, l)) in self.keys.iter().enumerate() {
+        for (i, (t, l)) in self.keys.iter().enumerate() {
             let text = if self.recording == Some(i) { "Type a shortcut…".to_string() } else { shortcut_text(shortcut_spec(s, i)) };
             l.setStringValue(&NSString::from_str(&text));
+            let spoken = if self.recording == Some(i) { "waiting for a shortcut".to_string() } else { ax::spoken_shortcut(&text) };
+            ax::describe_value(t, &spoken);
         }
         if self.ignored_shown.as_deref() != Some(s.rules.ignored_apps.as_slice()) {
             self.show_ignored(&s.rules.ignored_apps.clone(), p);

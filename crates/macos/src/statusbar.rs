@@ -6,7 +6,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSEventMask,
+    NSAccessibility, NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSEventMask,
     NSEventType, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSData, NSObjectProtocol, NSRect, NSSize, NSString, ns_string};
@@ -188,6 +188,14 @@ impl StatusBar {
                 None => format!("Focal: {text}"),
             };
             button.setToolTip(Some(&NSString::from_str(&tip)));
+            // VoiceOver: "Focal, blur is on, button", whichever glyph shows.
+            button.setAccessibilityLabel(Some(ns_string!("Focal")));
+            button.setAccessibilityValueDescription(Some(&NSString::from_str(&text)));
+            let help = match &toggle_hint {
+                Some(hk) => format!("Opens Focal's controls. {} turns the blur on or off.", crate::panel::spoken_shortcut(hk)),
+                None => "Opens Focal's controls.".to_string(),
+            };
+            button.setAccessibilityHelp(Some(&NSString::from_str(&help)));
         }
         self.state.setTitle(&NSString::from_str(&text));
         let toggle = if status.enabled { "Turn Blur Off" } else { "Turn Blur On" };

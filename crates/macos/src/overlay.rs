@@ -10,7 +10,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSNormalWindowLevel, NSView,
+    NSAccessibility, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSNormalWindowLevel, NSView,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
     NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
 };
@@ -385,6 +385,9 @@ impl Overlay {
         window.setBackgroundColor(Some(&NSColor::clearColor()));
         window.setHasShadow(false);
         window.setIgnoresMouseEvents(true);
+        // The blur is scenery: VoiceOver should go straight to the windows
+        // behind it, not stop on a screen-sized Focal window.
+        window.setAccessibilityElement(false);
         // Normal level: ordering relative to other apps' windows only works
         // within one level (S4).
         window.setLevel(NSNormalWindowLevel);
@@ -408,6 +411,7 @@ impl Overlay {
         texture.setWantsLayer(true);
         effect.addSubview(&texture);
         window.setContentView(Some(&effect));
+        effect.setAccessibilityElement(false);
         Self {
             window,
             effect,

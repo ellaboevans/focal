@@ -26,5 +26,5 @@ objc2-app-kit = { version = "0.3", features = [
   "NSEvent", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl",
   "NSMenu", "NSMenuItem", "NSImage", "NSCell", "libc", "objc2-quartz-core", "objc2-core-graphics",
   "NSPanel", "NSGlassEffectView", "NSSlider", "NSTextField", "NSFont", "NSFontDescriptor", "NSImageView",
-  "NSButtonCell", "NSText", "NSParagraphStyle", "NSAccessibilityProtocols", "NSTintProminence", "block2",
+  "NSButtonCell", "NSText", "NSParagraphStyle", "NSAccessibilityProtocols", "NSAccessibility", "NSAccessibilityConstants", "NSBezierPath", "NSTintProminence", "block2",
 ] }
