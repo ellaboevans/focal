@@ -20,6 +20,7 @@
 <link rel="icon" type="image/png" href="img/favicon-64.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+<script>document.documentElement.classList.add("js");</script>
 <style>
 /* The base below (fonts, tokens, nav, type, footer) is copied from index.html;
    keep the two in step when changing it. */
@@ -115,7 +116,7 @@ time { color: var(--dimmer); font-size: 14px; }
 .now-date { color: var(--dim); font-size: 14px; margin-top: 6px; }
 .toc { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; }
 .toc a { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; margin-inline: -10px; border-radius: 10px; color: var(--dim); text-decoration: none; font-size: 14px; }
-.toc a:hover { background: rgb(255 255 255 / 0.05); color: var(--ink); }
+.toc a:hover, .toc a[aria-current] { background: rgb(255 255 255 / 0.05); color: var(--ink); }
 .toc .v { font-family: var(--code); }
 
 /* How releases work. */
@@ -133,6 +134,44 @@ time { color: var(--dimmer); font-size: 14px; }
 .policy h3.sub { font-size: 1.15rem; margin-top: 44px; }
 .policy p { color: var(--dim); max-width: 46rem; }
 .policy p a { color: var(--ink); text-underline-offset: 3px; }
+
+/* ---------- Motion ----------
+   The release being read is in focus and the others soften, as windows do
+   behind Focal; an iris line fills the rail as you read. All of it needs the
+   script (html.js) and stops under Reduce Motion, leaving everything sharp. */
+.roll { display: inline-block; height: 1em; overflow: hidden; vertical-align: top; line-height: 1; }
+.roll i { display: flex; flex-direction: column; font-style: normal; translate: 0 -1em; }
+.roll span { display: block; height: 1em; background: var(--iris-line); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.roll span:first-child { background: none; color: var(--ink); }
+.releases::after { content: ""; position: absolute; left: 6px; top: 14px; width: 1px; height: calc(100% - 14px); background: linear-gradient(var(--teal), var(--violet) 40%, var(--ember)); transform-origin: top; transform: scaleY(var(--read, 1)); opacity: 0.9; }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes up { from { opacity: 0; translate: 0 18px; } }
+  .js .intro > * { animation: up 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+  .js .intro > :nth-child(2) { animation-delay: 0.08s; }
+  .js .intro > :nth-child(3) { animation-delay: 0.18s; }
+  .js .aside { animation: up 0.9s 0.26s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+
+  .js .release { transition: opacity 0.6s, filter 0.6s; }
+  .js .release:not(.in-focus) { opacity: 0.42; filter: blur(1.4px); }
+  .js .release:not(.in-focus):hover, .js .release:focus-within { opacity: 1; filter: none; }
+  .js .releases::after { transition: transform 0.12s linear; }
+
+  @keyframes breathe { 50% { box-shadow: 0 0 0 7px rgb(139 108 255 / 0.08), 0 0 26px rgb(139 108 255 / 0.65); } }
+  .release.is-current::before { animation: breathe 3.2s ease-in-out infinite; }
+
+  .js .rise { opacity: 0; translate: 0 22px; transition: opacity 0.8s cubic-bezier(0.2, 0.7, 0.2, 1), translate 0.8s cubic-bezier(0.2, 0.7, 0.2, 1); }
+  .js .rise.in { opacity: 1; translate: 0 0; }
+  .js .roll i { translate: 0 0; transition: translate 0.7s cubic-bezier(0.5, 0, 0.1, 1.25); }
+  .js .in .roll i { translate: 0 -1em; }
+  .js .in .kind:nth-child(2) .roll i { transition-delay: 0.15s; }
+  .js .in .kind:nth-child(3) .roll i { transition-delay: 0.3s; }
+  .js .steps li { opacity: 0; translate: 0 12px; transition: opacity 0.6s, translate 0.6s cubic-bezier(0.2, 0.7, 0.2, 1); }
+  .js .steps.in li { opacity: 1; translate: 0 0; }
+  .js .steps.in li:nth-child(2) { transition-delay: 0.08s; }
+  .js .steps.in li:nth-child(3) { transition-delay: 0.16s; }
+  .js .steps.in li:nth-child(4) { transition-delay: 0.24s; }
+  .js .steps.in li:nth-child(5) { transition-delay: 0.32s; }
+}
 </style>
 </head>
 <body>
@@ -219,26 +258,26 @@ time { color: var(--dimmer); font-size: 14px; }
         <div class="eyebrow">How releases work</div>
         <h2 class="two-tone" id="policy-title">When a new version comes out. <span>And what it goes through first.</span></h2>
         <p class="lede">Focal's versions are numbered <code>major.minor.patch</code>. Which number goes up tells you what kind of release it is.</p>
-        <div class="kinds">
+        <div class="kinds rise">
           <div class="kind">
-            <div class="eg">1.1.<b>1</b></div>
+            <div class="eg">1.1.<b class="roll" aria-label="1"><i aria-hidden="true"><span>0</span><span>1</span></i></b></div>
             <h3>Patch: fixes</h3>
             <p>Bug fixes only, released soon after an important fix is ready: something broken, a crash or a security problem.</p>
           </div>
           <div class="kind">
-            <div class="eg">1.<b>2</b>.0</div>
+            <div class="eg">1.<b class="roll" aria-label="2"><i aria-hidden="true"><span>1</span><span>2</span></i></b>.0</div>
             <h3>Minor: new features</h3>
             <p>New features and improvements, released when a set of them is ready. There's no fixed schedule. Your settings carry over.</p>
           </div>
           <div class="kind">
-            <div class="eg"><b>2</b>.0.0</div>
+            <div class="eg"><b class="roll" aria-label="2"><i aria-hidden="true"><span>1</span><span>2</span></i></b>.0.0</div>
             <h3>Major: big changes</h3>
             <p>Rare. Only for a change you'd need to know about first, such as a new settings format or a newer minimum macOS.</p>
           </div>
         </div>
 
         <h3 class="sub">What every release goes through</h3>
-        <ol class="steps">
+        <ol class="steps rise">
           <li>The changes are merged into the main branch on GitHub, reviewed in a pull request.</li>
           <li>One app is built for Apple silicon and Intel Macs, signed with an Apple Developer ID.</li>
           <li>Apple notarizes it, checking it for malicious software, and the disk image around it too.</li>
@@ -285,6 +324,41 @@ time { color: var(--dimmer); font-size: 14px; }
 (() => {
   const nav = document.getElementById("nav");
   addEventListener("scroll", () => nav.classList.toggle("scrolled", scrollY > 8), { passive: true });
+
+  // Reading focus: the release crossing 45% of the window's height (or the
+  // first, above that) is in focus, the side card's list marks it, and the
+  // rail's iris line fills down to the same point.
+  {
+    const list = document.querySelector(".releases");
+    const releases = [...document.querySelectorAll(".release")];
+    const links = new Map(releases.map((r) => [r, document.querySelector(`.toc a[href="#${CSS.escape(r.id)}"]`)]));
+    let focused = null, queued = false;
+    const update = () => {
+      queued = false;
+      const line = innerHeight * 0.45;
+      let pick = releases[0];
+      for (const r of releases) if (r.getBoundingClientRect().top <= line) pick = r;
+      if (pick !== focused) {
+        focused?.classList.remove("in-focus");
+        links.get(focused)?.removeAttribute("aria-current");
+        pick.classList.add("in-focus");
+        links.get(pick)?.setAttribute("aria-current", "true");
+        focused = pick;
+      }
+      const box = list.getBoundingClientRect();
+      list.style.setProperty("--read", Math.min(1, Math.max(0, (line - box.top) / box.height)).toFixed(4));
+    };
+    const queue = () => { if (!queued) { queued = true; requestAnimationFrame(update); } };
+    addEventListener("scroll", queue, { passive: true });
+    addEventListener("resize", queue);
+    update();
+  }
+
+  // Parts further down rise in as they arrive.
+  const io = new IntersectionObserver((entries) => {
+    for (const en of entries) if (en.isIntersecting || en.boundingClientRect.top < 0) { en.target.classList.add("in"); io.unobserve(en.target); }
+  }, { rootMargin: "0px 0px -10% 0px" });
+  document.querySelectorAll(".rise").forEach((el) => io.observe(el));
 
   // The page marks the version it was last edited for as current. Once
   // /api/release (cached for an hour) names the latest release, the badge,
