@@ -235,9 +235,11 @@ time { color: var(--dimmer); font-size: 14px; }
 
   <div class="wrap layout">
     <div>
-      <!-- Newest first. For a release: add an <article> at the top with
-           data-version, and update the side card's fallback text. The
-           "Current" badge follows /api/release, so it moves on its own. -->
+      <!-- Newest first. For a release, once it's published on GitHub: add
+           an <article class="release is-current"> at the top with
+           data-version, hide the "Current" badge of the one below and take
+           is-current off it, and update the version in the intro, the side
+           card and the footer. -->
       <div class="releases">
         <article class="release is-current" id="v1.2.0" data-version="1.2.0" data-date="6 December 2026" aria-labelledby="v1.2.0-title">
           <div class="rel-head">
@@ -468,23 +470,18 @@ time { color: var(--dimmer); font-size: 14px; }
   };
   showYours(document.querySelector(".release.is-current")?.dataset.version);
 
-  // The page marks the version it was last edited for as current. Once
-  // /api/release (cached for an hour) names the latest release, the badge,
-  // the iris dot and the side card follow it, as long as that release has
-  // an entry here.
+  // The page marks its newest release as current: a release is added here
+  // only once it's published on GitHub (docs/releasing.md). /api/release is
+  // cached for an hour, so just after a release it can still name the one
+  // before; the page's own entry wins then. Only when /api/release names a
+  // release newer than any here (the page not updated yet) does the banner
+  // follow it.
   fetch("/api/release")
     .then((r) => (r.ok ? r.json() : null))
     .then((d) => {
-      if (d && typeof d.version === "string") showYours(d.version);
-      const entry = d && typeof d.version === "string" && document.querySelector(`.release[data-version="${CSS.escape(d.version)}"]`);
-      if (!entry) return;
-      document.querySelectorAll(".release").forEach((r) => {
-        const on = r === entry;
-        r.classList.toggle("is-current", on);
-        r.querySelector(".badge.current").hidden = !on;
-      });
-      document.querySelectorAll("[data-current-version]").forEach((el) => (el.textContent = d.version));
-      document.querySelectorAll("[data-current-date]").forEach((el) => (el.textContent = `Released ${entry.dataset.date}`));
+      const api = parse(d && typeof d.version === "string" ? d.version : "");
+      const page = parse(document.querySelector(".release")?.dataset.version);
+      if (api && (!page || cmp(api, page) > 0)) showYours(api.text);
     })
     .catch(() => {});
 })();
