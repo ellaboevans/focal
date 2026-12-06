@@ -1,0 +1,20 @@
+# Focal's landing page
+
+One static page, no build step: `index.html` with its CSS and script inline,
+and the icon and screenshot in `img/`. Type is Geist, with Geist Mono for
+code (SIL Open Font License, `fonts/OFL.txt`), hosted here so the page makes
+no third-party requests. A resized Arial stands in until Geist loads, so text
+doesn't move when it arrives. The demo windows and Focal's quick panel keep
+the macOS system font, since they show macOS.
+
+The demos are plain HTML: each `.scene` is a small desktop whose `.fx`
+overlay sits just below the front window with `backdrop-filter`, as Focal's
+overlay does, and the script applies Focal's rules to it (toggle, peek,
+desktop click, file drag, the sweep from the pointer).
+
+Preview it with `python3 -m http.server -d site` and open http://localhost:8000.
+
+It is hosted on Vercel at https://tryfocal.elabo.me. The Vercel project's
+Root Directory is `site`, with the "Other" preset and no build command, so
+`main` goes to production and every other branch gets a preview link.
+`vercel.json` keeps fonts and images cached and the page itself fresh.
