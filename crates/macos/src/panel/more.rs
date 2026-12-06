@@ -910,7 +910,7 @@ impl More {
             let on = swatch_name(i).is_some_and(|n| n == tint);
             if let Some(layer) = t.layer() {
                 layer.setBorderWidth(if on { 2.5 } else { 1.0 });
-                layer.setBorderColor(Some(if on { &p.selected } else { &p.tile_edge }));
+                layer.setBorderColor(Some(if on { &p.swatch_ring } else { &p.tile_edge }));
             }
         }
         let custom = tint.starts_with('#') && parse_tint(&tint).is_ok();

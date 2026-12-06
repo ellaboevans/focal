@@ -366,6 +366,13 @@ struct Palette {
     tile_edge: CFRetained<CGColor>,
     selected: CFRetained<CGColor>,
     selected_ink: Retained<NSColor>,
+    /// The glyph on a selected tile: the ink in dark mode, amber in light.
+    selected_glyph: Retained<NSColor>,
+    /// A selected tile's edge and lift: light mode raises it on a shadow.
+    selected_edge: CFRetained<CGColor>,
+    selected_shadow: f32,
+    /// The ring round the chosen tint swatch.
+    swatch_ring: CFRetained<CGColor>,
     /// The well a segmented control's thumb slides in.
     track: CFRetained<CGColor>,
     /// The part of the iris ring past the blur level.
@@ -390,17 +397,28 @@ impl Palette {
                 tile_edge: rgba(1.0, 1.0, 1.0, 0.12),
                 selected: rgba(1.0, 1.0, 1.0, 0.88),
                 selected_ink: ns(0.086, 0.078, 0.11, 1.0),
+                selected_glyph: ns(0.086, 0.078, 0.11, 1.0),
+                selected_edge: rgba(1.0, 1.0, 1.0, 0.12),
+                selected_shadow: 0.0,
+                swatch_ring: rgba(1.0, 1.0, 1.0, 0.88),
                 track: rgba(0.0, 0.0, 0.0, 0.22),
                 ring_rest: rgba(1.0, 1.0, 1.0, 0.14),
             }
         } else {
+            // Light: frosted tiles; a selected one is a raised white platter
+            // with an amber glyph, as Control Center shows an active toggle,
+            // rather than dark mode's inversion, which made black blocks.
             Self {
                 ink: ns(0.086, 0.078, 0.11, 1.0),
                 sub: ns(0.29, 0.275, 0.34, 1.0),
-                tile: rgba(1.0, 1.0, 1.0, 0.5),
+                tile: rgba(1.0, 1.0, 1.0, 0.34),
                 tile_edge: rgba(0.0, 0.0, 0.0, 0.06),
-                selected: rgba(0.086, 0.078, 0.11, 1.0),
-                selected_ink: ns(1.0, 1.0, 1.0, 1.0),
+                selected: rgba(1.0, 1.0, 1.0, 1.0),
+                selected_ink: ns(0.086, 0.078, 0.11, 1.0),
+                selected_glyph: ns(0.84, 0.5, 0.0, 1.0),
+                selected_edge: rgba(0.0, 0.0, 0.0, 0.04),
+                selected_shadow: 0.13,
+                swatch_ring: rgba(0.086, 0.078, 0.11, 0.85),
                 track: rgba(0.0, 0.0, 0.0, 0.07),
                 ring_rest: rgba(0.0, 0.0, 0.0, 0.10),
             }
@@ -461,6 +479,22 @@ fn tile(mtm: MainThreadMarker, frame: NSRect, target: &Target, action: Sel, name
         layer.setBorderWidth(1.0);
     }
     t
+}
+
+/// Paint a toggle tile on or off, returning the colours for its text and
+/// glyph.
+fn paint_tile<'p>(t: &NSView, on: bool, p: &'p Palette) -> (&'p NSColor, &'p NSColor) {
+    if on {
+        paint(t, &p.selected, &p.selected_edge);
+    } else {
+        paint(t, &p.tile, &p.tile_edge);
+    }
+    if let Some(layer) = t.layer() {
+        layer.setShadowOpacity(if on { p.selected_shadow } else { 0.0 });
+        layer.setShadowRadius(6.0);
+        layer.setShadowOffset(CGSize::new(0.0, -2.0));
+    }
+    if on { (&p.selected_ink, &p.selected_glyph) } else { (&p.ink, &p.ink) }
 }
 
 fn paint(t: &NSView, fill: &CGColor, edge: &CGColor) {
@@ -1195,8 +1229,7 @@ impl Panel {
             }
         }
 
-        let (fill, ink) = if state.shake { (&p.selected, &p.selected_ink) } else { (&p.tile, &p.ink) };
-        paint(&self.shake, fill, &p.tile_edge);
+        let (ink, _) = paint_tile(&self.shake, state.shake, &p);
         accessibility_value(&self.shake, if state.shake { "on" } else { "off" });
         for l in &self.shake_labels {
             l.setTextColor(Some(ink));
@@ -1234,22 +1267,19 @@ impl Panel {
 
         for ((t, g, l), (texture, _, _)) in self.textures.iter().zip(TEXTURES) {
             let on = state.texture == texture;
-            let (fill, ink) = if on { (&p.selected, &p.selected_ink) } else { (&p.tile, &p.ink) };
-            paint(t, fill, &p.tile_edge);
-            g.setContentTintColor(Some(ink));
+            let (ink, glyph) = paint_tile(t, on, &p);
+            g.setContentTintColor(Some(glyph));
             l.setTextColor(Some(ink));
         }
 
         let (t, g, l) = &self.mono;
-        let (fill, ink) = if state.mono { (&p.selected, &p.selected_ink) } else { (&p.tile, &p.ink) };
-        paint(t, fill, &p.tile_edge);
-        g.setContentTintColor(Some(ink));
+        let (ink, glyph) = paint_tile(t, state.mono, &p);
+        g.setContentTintColor(Some(glyph));
         l.setTextColor(Some(ink));
 
         let (t, g, title, sub) = &self.gradient;
-        let (fill, ink) = if state.gradient.is_some() { (&p.selected, &p.selected_ink) } else { (&p.tile, &p.ink) };
-        paint(t, fill, &p.tile_edge);
-        g.setContentTintColor(Some(ink));
+        let (ink, glyph) = paint_tile(t, state.gradient.is_some(), &p);
+        g.setContentTintColor(Some(glyph));
         title.setTextColor(Some(ink));
         sub.setTextColor(Some(ink));
         sub.setAlphaValue(0.75);
