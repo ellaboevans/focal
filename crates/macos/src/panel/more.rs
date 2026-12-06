@@ -229,6 +229,9 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
     }
 }
 
+/// Whether the About card shows "Edit as Text" and "Show Log".
+const SHOW_FILE_BUTTONS: bool = false;
+
 /// The cards with a Reset chip, by index: LOOK, GRADIENT and TEXTURE.
 const RESETTABLE: usize = 3;
 /// How long a Reset chip waits for its second press, in seconds.
@@ -798,7 +801,8 @@ impl More {
         subs.push(card.title.clone());
         cards.push(card);
 
-        // About: the settings file and the log.
+        // About: the version, and buttons for the settings file and the log
+        // (hidden for now; set this to show them again).
         let card = new_card("ABOUT");
         let h = CARD_PAD * 2.0 + 30.0;
         card.view.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
@@ -807,6 +811,8 @@ impl More {
         inks.push(name.clone());
         let edit_file = small_button(mtm, rect(CARD_W - CARD_PAD - 200.0, h - CARD_PAD - 28.0, 104.0, 28.0), "Edit as Text", target, sel!(editFile:));
         let show_log = small_button(mtm, rect(CARD_W - CARD_PAD - 88.0, h - CARD_PAD - 28.0, 88.0, 28.0), "Show Log", target, sel!(showLog:));
+        edit_file.0.setHidden(!SHOW_FILE_BUTTONS);
+        show_log.0.setHidden(!SHOW_FILE_BUTTONS);
         chips.push(edit_file.0.clone());
         chips.push(show_log.0.clone());
         add(&card.view, &[&name, &edit_file.0, &show_log.0]);
