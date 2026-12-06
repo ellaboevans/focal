@@ -131,7 +131,14 @@ h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.07; }
 @keyframes turn { to { rotate: 1turn; } }
 
 /* ---------- A scene: a small desktop running a small Focal. ---------- */
+/* Focal's settings as typed properties, so changing one eases. */
+@property --blur { syntax: "<number>"; inherits: true; initial-value: 40; }
+@property --tint { syntax: "<number>"; inherits: true; initial-value: 20; }
+@property --mono { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --gtop { syntax: "<number>"; inherits: true; initial-value: 1; }
+@property --tint-color { syntax: "<color>"; inherits: true; initial-value: #8b6cff; }
 .scene {
+  transition: --blur 0.35s var(--ease), --tint 0.35s var(--ease), --mono 0.45s var(--ease), --gtop 0.6s var(--ease), --tint-color 0.45s var(--ease);
   container-type: inline-size;
   position: relative;
   aspect-ratio: 16 / 10;
@@ -170,15 +177,22 @@ h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.07; }
   border-radius: 1.2cqw;
   overflow: hidden;
   background: #fbfaff; color: #2a2338;
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 2.6cqw 5cqw -1.4cqw rgb(20 10 40 / 0.6);
+  /* Inactive windows: a shallower shadow, as macOS draws them. */
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 1.4cqw 3cqw -1.2cqw rgb(20 10 40 / 0.45);
   font-size: 1.35cqw;
   cursor: pointer;
+  transition: box-shadow 0.5s var(--ease);
 }
+.win.front { box-shadow: 0 0 0 1px rgb(0 0 0 / 0.1), 0 3.2cqw 6.4cqw -1.4cqw rgb(20 10 40 / 0.7); }
 .win:focus-visible { outline: 0.35cqw solid var(--gold); outline-offset: 0.2cqw; }
 .tb { height: 3.6cqw; display: flex; align-items: center; gap: 0.7cqw; padding-inline: 1.3cqw; background: #f0edf7; border-bottom: 1px solid #e2ddec; font-size: 1.2cqw; color: #6b6480; }
-.tb i { width: 1.05cqw; height: 1.05cqw; border-radius: 50%; background: #ff5f57; }
+.tb i { width: 1.05cqw; height: 1.05cqw; border-radius: 50%; background: #ff5f57; transition: background-color 0.4s; }
 .tb i + i { background: #febc2e; } .tb i + i + i { background: #28c840; }
-.tb span { margin-left: 1cqw; }
+.tb span { margin-left: 1cqw; transition: color 0.4s; }
+/* Only the window in front shows its colours, as on a Mac. */
+.win:not(.front) .tb i { background: #d6d2df; }
+.win:not(.front) .tb span { color: #aaa4ba; }
+.win.term:not(.front) .tb i { background: #463f56; }
 .notes { padding: 2.4cqw 3cqw; }
 .notes h4 { margin: 0 0 1.2cqw; font-size: 2.4cqw; letter-spacing: -0.02em; }
 .notes p { margin: 0 0 1cqw; line-height: 1.55; }
@@ -217,7 +231,6 @@ h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.07; }
   background-color: color-mix(in srgb, var(--tint-color, #8b6cff) calc(var(--tint, 20) * 0.45%), transparent);
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
-  transition: background-color 0.3s;
 }
 .fx > div { position: absolute; inset: 0; opacity: 0; transition: opacity 0.4s; }
 .scene[data-texture="grain"] .t-grain,
@@ -609,7 +622,13 @@ footer .made img { width: 22px; height: 22px; }
     document.documentElement.style.setProperty("--drops", `url("data:image/svg+xml,${svg}")`);
   }
 
-  // ---------- A scene: windows, an overlay, and Focal's rules ----------
+  // ---------- A scene: windows, two overlays, and Focal's rules ----------
+  // Switching windows crossfades, as Focal does (ADR-023): the overlay under
+  // the new front window fades in while the old one fades out, so the old
+  // window softens as the new one sharpens.
+  const XFADE = 500;   // ms: Focal's default fade × 0.8
+  const GRADIENT = "linear-gradient(to top, #000 25%, rgb(0 0 0 / var(--gtop)) 80%)";
+
   class Scene {
     constructor(el, { app, windows, layout, menu = false }) {
       this.el = el;
@@ -617,6 +636,7 @@ footer .made img { width: 22px; height: 22px; }
       this.bypass = new Set();     // reasons the blur steps aside: desktop, peek, drag
       this.shown = true;
       this.raf = 0;
+      this.xfade = null;           // finishes a crossfade in progress
       this.listeners = [];
       el.insertAdjacentHTML("afterbegin", `<div class="mb"><b>${app}</b><span>File</span><span>Edit</span><span>View</span><span class="sp"></span>
         ${menu ? `<button class="iris" type="button" aria-label="Hide Focal's quick panel" aria-expanded="true"></button>` : `<span class="iris" aria-hidden="true"></span>`}
@@ -633,14 +653,20 @@ footer .made img { width: 22px; height: 22px; }
         el.appendChild(w);
         return w;
       });
-      this.fx = document.createElement("div");
-      this.fx.className = "fx";
-      this.fx.setAttribute("aria-hidden", "true");
-      this.fx.innerHTML = `<div class="t-grain"></div><div class="t-frost"></div><div class="t-mist"></div>`;
-      el.appendChild(this.fx);
+      this.slots = [0, 1].map((i) => {
+        const fx = document.createElement("div");
+        fx.className = "fx";
+        fx.setAttribute("aria-hidden", "true");
+        fx.innerHTML = `<div class="t-grain"></div><div class="t-frost"></div><div class="t-mist"></div>`;
+        fx.style.opacity = i ? "0" : "1";
+        el.appendChild(fx);
+        return fx;
+      });
+      this.cur = 0;
       this.order = windows.slice();       // back to front
       this.stack();
       this.apply();
+      this.mask();
       for (const w of this.wins) {
         w.addEventListener("pointerdown", (e) => { if (!e.target.closest("[data-file]")) this.focus(w.dataset.win, e.clientX, e.clientY); });
         w.addEventListener("keydown", (e) => {
@@ -653,46 +679,97 @@ footer .made img { width: 22px; height: 22px; }
     }
     on(fn) { this.listeners.push(fn); fn(this); }
     emit() { for (const fn of this.listeners) fn(this); }
-    // The front window sits above the overlay; the rest below it.
+    get fx() { return this.slots[this.cur]; }
+    get front() { return this.order[this.order.length - 1]; }
+    win(name) { return this.wins.find((w) => w.dataset.win === name); }
+    // At rest: the front window above the overlay in use, the rest below.
     stack() {
       this.order.forEach((name, i) => {
-        const w = this.wins.find((x) => x.dataset.win === name);
-        w.style.zIndex = i === this.order.length - 1 ? 20 : 1 + i;
+        const w = this.win(name), front = i === this.order.length - 1;
+        w.style.zIndex = front ? 20 : 1 + i;
+        w.classList.toggle("front", front);
       });
       this.fx.style.zIndex = 10;
+      this.slots[1 - this.cur].style.zIndex = 0;
     }
+    settle() { if (this.xfade) this.xfade(); }
     focus(name, x, y) {
-      this.order = this.order.filter((n) => n !== name).concat(name);
-      this.stack();
-      if (this.bypass.delete("desktop")) this.sync(x, y);
+      this.settle();
+      const old = this.front;
+      const fromDesktop = this.bypass.delete("desktop");
+      if (name !== old) this.order = this.order.filter((n) => n !== name).concat(name);
+      if (name !== old && this.shown && this.wanted) {
+        this.crossfade(old, name);
+      } else {
+        // Nothing to hand over: restack, and bring the blur back if a
+        // desktop click had cleared it.
+        this.stack();
+        if (fromDesktop) this.sync(x, y);
+      }
       this.emit();
     }
+    crossfade(oldName, newName) {
+      const from = this.fx, to = this.slots[1 - this.cur];
+      const O = this.win(oldName), N = this.win(newName);
+      // The rest stay under the old overlay; the old window keeps its place
+      // above it; the new overlay rises over that; the new window tops all.
+      this.order.forEach((name, i) => { if (name !== oldName && name !== newName) this.win(name).style.zIndex = 1 + i; });
+      from.style.zIndex = 10; O.style.zIndex = 20; to.style.zIndex = 30; N.style.zIndex = 40;
+      O.classList.remove("front");
+      N.classList.add("front");
+      // The new window was under the blur, so it starts blurred and sharpens.
+      const px = (this.state.blur * 0.04 * this.el.clientWidth) / 100;
+      for (const e of [to, N]) e.style.transition = "none";
+      to.style.opacity = "0";
+      N.style.filter = `blur(${px.toFixed(2)}px) grayscale(${this.state.mono ? 1 : 0})`;
+      void N.offsetWidth;
+      const t = `${XFADE}ms cubic-bezier(0.4, 0, 0.2, 1)`;
+      to.style.transition = from.style.transition = `opacity ${t}`;
+      N.style.transition = `filter ${t}`;
+      to.style.opacity = "1";
+      from.style.opacity = "0";
+      N.style.filter = "blur(0px) grayscale(0)";
+      const done = () => {
+        clearTimeout(timer);
+        this.xfade = null;
+        for (const e of [from, to, N]) e.style.transition = "none";
+        from.style.opacity = "0";
+        to.style.opacity = "1";
+        N.style.filter = "";
+        this.cur = 1 - this.cur;
+        this.stack();
+      };
+      const timer = setTimeout(done, XFADE + 40);
+      this.xfade = done;
+    }
     set(changes) { Object.assign(this.state, changes); this.apply(); this.emit(); }
+    // Values go to custom properties registered with @property, so the
+    // overlays ease to new settings instead of jumping.
     apply() {
       const s = this.state, st = this.el.style;
       st.setProperty("--blur", s.blur);
       st.setProperty("--tint", s.tint);
       st.setProperty("--tint-color", s.color);
       st.setProperty("--mono", s.mono ? 1 : 0);
+      st.setProperty("--gtop", s.gradient ? 0 : 1);
       this.el.dataset.texture = s.texture;
       this.el.dataset.on = String(s.on);
-      if (!this.raf) this.mask();
     }
     center() { const b = this.el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }
-    // The overlay's mask: the gradient (deepest at the bottom) and the
-    // circle of a sweep in progress, intersected.
+    // The overlays' masks: the gradient (a no-op while --gtop is 1), and on
+    // the overlay in use, the circle of a sweep in progress, intersected.
     mask(circle) {
-      const layers = [];
-      if (circle) layers.push(circle);
-      if (this.state.gradient) layers.push("linear-gradient(to top, #000 0%, #000 25%, transparent 80%)");
-      const m = layers.join(", ");
-      this.fx.style.webkitMaskImage = m;
-      this.fx.style.maskImage = m;
+      for (const fx of this.slots) {
+        const m = circle && fx === this.fx ? `${circle}, ${GRADIENT}` : GRADIENT;
+        fx.style.webkitMaskImage = m;
+        fx.style.maskImage = m;
+      }
     }
     get wanted() { return this.state.on && this.bypass.size === 0; }
     // Show or hide the overlay if it should change. Turning Focal on or off
     // sweeps from the pointer when the reveal is "cursor"; the rest fades.
     sync(x, y, toggle = false) {
+      this.settle();
       const show = this.wanted;
       if (show === this.shown && !this.raf) return;
       this.shown = show;
@@ -701,7 +778,7 @@ footer .made img { width: 22px; height: 22px; }
       const fx = this.fx;
       if (!toggle || this.state.reveal !== "cursor" || calm.matches) {
         this.mask();
-        fx.style.transition = "opacity 0.35s ease, background-color 0.3s";
+        fx.style.transition = "opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1)";
         fx.style.opacity = show ? "1" : "0";
         return;
       }
