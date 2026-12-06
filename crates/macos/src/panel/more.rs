@@ -7,17 +7,17 @@ use objc2::rc::Retained;
 use objc2::{MainThreadMarker, Message, msg_send, sel};
 use objc2_app_kit::{
     NSControlStateValueOff, NSControlStateValueOn, NSFontWeightRegular, NSFontWeightSemibold, NSImageView, NSPopUpButton,
-    NSScrollView, NSScrollerStyle, NSSegmentStyle, NSSegmentSwitchTracking, NSSegmentedControl, NSSwitch, NSTextAlignment,
-    NSTextField, NSView, NSWorkspace,
+    NSFont, NSFontWeightMedium, NSScrollView, NSScrollerStyle, NSSwitch, NSTextAlignment, NSTextField, NSView, NSWorkspace,
 };
-use objc2_core_foundation::CGFloat;
-use objc2_foundation::{NSBundle, NSString, ns_string};
+use objc2_core_foundation::{CGFloat, CGSize};
+use objc2_foundation::{NSBundle, NSRect, NSString, NSTimer, ns_string};
+use std::cell::{Cell, RefCell};
 
 use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
 use focal_core::settings::{ClickAction, DisplayMode, Edge, Settings, Texture};
 
-use super::{Content, Palette, Slider, Target, Tile, amber, label, rect, rgba, symbol, tile};
+use super::{Content, Palette, Slider, Target, Tile, amber, ease, label, rect, rgba, symbol, ticker, tile};
 
 /// A setting with a switch, slider or segmented control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +84,7 @@ const ROWS: [Row; 17] = [
         field: Field::FocusedOnly,
         title: "What stays sharp",
         detail: None,
-        kind: Kind::Segments(&["Each display's window", "Focused window"]),
+        kind: Kind::Segments(&["One per display", "Focused only"]),
     },
     Row { field: Field::Shake, title: "Shake to toggle", detail: Some("Shake the pointer to turn it on or off"), kind: Kind::Switch },
     Row { field: Field::Peek, title: "Hold ⇧ and shake to peek", detail: Some("See behind the blur while Shift is down"), kind: Kind::Switch },
@@ -216,7 +216,124 @@ pub const HEADER: CGFloat = 54.0;
 enum Control {
     Switch(Retained<NSSwitch>),
     Slider(Retained<Slider>, Retained<NSTextField>, fn(i64) -> String),
-    Segments(Retained<NSSegmentedControl>),
+    Segments(Segments),
+}
+
+/// A choice of a few: a soft well with a raised thumb that glides to the
+/// chosen label, like the quick panel's texture tiles.
+struct Segments {
+    track: Retained<NSView>,
+    thumb: Retained<NSView>,
+    labels: Vec<Retained<NSTextField>>,
+    chosen: Cell<Option<usize>>,
+    glide: RefCell<Option<Retained<NSTimer>>>,
+}
+
+/// The gap between the well's edge and the thumb.
+const INSET: CGFloat = 3.0;
+
+impl Segments {
+    /// For row `row`, `width` by `height`; choices act through `segment:`.
+    fn new(mtm: MainThreadMarker, choices: &[&str], row: usize, target: &Target, width: CGFloat, height: CGFloat) -> Self {
+        let track = NSView::initWithFrame(mtm.alloc(), rect(0.0, 0.0, width, height));
+        track.setWantsLayer(true);
+        if let Some(layer) = track.layer() {
+            layer.setCornerRadius(height / 2.0);
+        }
+        let thumb = NSView::initWithFrame(mtm.alloc(), rect(INSET, INSET, 10.0, height - 2.0 * INSET));
+        thumb.setWantsLayer(true);
+        if let Some(layer) = thumb.layer() {
+            layer.setCornerRadius((height - 2.0 * INSET) / 2.0);
+            layer.setShadowOpacity(0.18);
+            layer.setShadowRadius(3.0);
+            layer.setShadowOffset(CGSize::new(0.0, -1.0));
+        }
+        track.addSubview(&thumb);
+        let n = choices.len();
+        let w = (width - 2.0 * INSET) / n as CGFloat;
+        let mut labels = Vec::new();
+        for (j, text) in choices.iter().enumerate() {
+            let l = label(mtm, text, 12.0, unsafe { NSFontWeightMedium });
+            l.setAlignment(NSTextAlignment::Center);
+            l.setFrame(rect(INSET + j as CGFloat * w + 1.0, (height - 16.0) / 2.0, w - 2.0, 16.0));
+            track.addSubview(&l);
+            labels.push(l);
+        }
+        // Clear buttons over the labels take the clicks (and speak the
+        // choice to VoiceOver).
+        for (j, text) in choices.iter().enumerate() {
+            let b = tile(mtm, rect(INSET + j as CGFloat * w, 0.0, w, height), target, sel!(segment:), text);
+            b.setTag((row * 100 + j) as isize);
+            if let Some(layer) = b.layer() {
+                layer.setBorderWidth(0.0);
+            }
+            track.addSubview(&b);
+        }
+        Self { track, thumb, labels, chosen: Cell::new(None), glide: RefCell::new(None) }
+    }
+
+    fn slot(&self, j: usize) -> NSRect {
+        let f = self.track.frame();
+        let w = (f.size.width - 2.0 * INSET) / self.labels.len() as CGFloat;
+        rect(INSET + j as CGFloat * w, INSET, w, f.size.height - 2.0 * INSET)
+    }
+
+    fn paint(&self, p: &Palette) {
+        if let Some(layer) = self.track.layer() {
+            layer.setBackgroundColor(Some(&p.track));
+        }
+        if let Some(layer) = self.thumb.layer() {
+            layer.setBackgroundColor(Some(&p.selected));
+        }
+    }
+
+    /// Show choice `j`, gliding the thumb there if another was showing.
+    /// Each label takes the chosen colour as the thumb passes under it.
+    fn choose(&self, j: usize, p: &Palette) {
+        let j = j.min(self.labels.len().saturating_sub(1));
+        let before = self.chosen.replace(Some(j));
+        // Already gliding there: a redraw mid-way leaves it be.
+        let gliding = self.glide.borrow().as_ref().is_some_and(|t| t.isValid());
+        if before == Some(j) && gliding {
+            return;
+        }
+        if let Some(t) = self.glide.borrow_mut().take() {
+            t.invalidate();
+        }
+        let to = self.slot(j);
+        let slots: Vec<NSRect> = (0..self.labels.len()).map(|k| self.slot(k)).collect();
+        let labels = self.labels.clone();
+        let (sub, ink) = (p.sub.clone(), p.selected_ink.clone());
+        let shade = move |thumb: NSRect| {
+            for (l, slot) in labels.iter().zip(&slots) {
+                let left = thumb.origin.x.max(slot.origin.x);
+                let right = (thumb.origin.x + thumb.size.width).min(slot.origin.x + slot.size.width);
+                let under = ((right - left) / slot.size.width).clamp(0.0, 1.0);
+                let colour = sub.blendedColorWithFraction_ofColor(under, &ink).unwrap_or_else(|| sub.clone());
+                l.setTextColor(Some(&colour));
+                let weight = unsafe { if under > 0.5 { NSFontWeightSemibold } else { NSFontWeightMedium } };
+                l.setFont(Some(&NSFont::systemFontOfSize_weight(12.0, weight)));
+            }
+        };
+        let showing = before.is_some_and(|b| b != j) && self.track.window().is_some_and(|w| w.isVisible());
+        if !showing {
+            self.thumb.setFrame(to);
+            shade(to);
+            return;
+        }
+        let from = self.thumb.frame();
+        let thumb = self.thumb.clone();
+        let timer = ticker(0.26, move |t| {
+            let e = ease(t.clamp(0.0, 1.0));
+            let x = from.origin.x + (to.origin.x - from.origin.x) * e;
+            let w = from.size.width + (to.size.width - from.size.width) * e;
+            let f = rect(x, to.origin.y, w, to.size.height);
+            thumb.setFrame(f);
+            shade(f);
+            t >= 1.0
+        });
+        *self.glide.borrow_mut() = Some(timer);
+    }
 }
 
 /// A card: its view and how tall it is.
@@ -439,22 +556,10 @@ impl More {
                         controls.push(Control::Slider(s, v, fmt));
                     }
                     Kind::Segments(labels) => {
-                        let seg = NSSegmentedControl::new(mtm);
-                        seg.setSegmentCount(labels.len() as isize);
-                        for (j, t) in labels.iter().enumerate() {
-                            seg.setLabel_forSegment(&NSString::from_str(t), j as isize);
-                            seg.setWidth_forSegment((ROW_W - 4.0) / labels.len() as CGFloat, j as isize);
-                        }
-                        seg.setTrackingMode(NSSegmentSwitchTracking::SelectOne);
-                        seg.setSegmentStyle(NSSegmentStyle::Automatic);
-                        seg.setTag(i as isize);
-                        unsafe {
-                            seg.setTarget(Some(target));
-                            seg.setAction(Some(sel!(edit:)));
-                        }
+                        let seg = Segments::new(mtm, labels, i, target, ROW_W, 30.0);
                         put(
-                            50.0,
-                            vec![(l, rect(0.0, 0.0, ROW_W, 19.0)), (as_view(&seg.clone()), rect(0.0, 25.0, ROW_W, 24.0))],
+                            56.0,
+                            vec![(l, rect(0.0, 0.0, ROW_W, 19.0)), (seg.track.clone(), rect(0.0, 26.0, ROW_W, 30.0))],
                             &mut y,
                         );
                         controls.push(Control::Segments(seg));
@@ -668,6 +773,11 @@ impl More {
             for c in &self.chips {
                 super::paint(c, &p.tile, &p.tile_edge);
             }
+            for c in &self.controls {
+                if let Control::Segments(seg) = c {
+                    seg.paint(p);
+                }
+            }
             for (_, l) in self.keys.iter().chain([&self.edit_file, &self.show_log]) {
                 l.setTextColor(Some(&p.ink));
             }
@@ -682,7 +792,7 @@ impl More {
                     sl.setDoubleValue(v as f64);
                     l.setStringValue(&NSString::from_str(&fmt(v)));
                 }
-                Control::Segments(seg) => seg.setSelectedSegment(v as isize),
+                Control::Segments(seg) => seg.choose(v.max(0) as usize, p),
             }
         }
         // The sensitivity warning (S8).

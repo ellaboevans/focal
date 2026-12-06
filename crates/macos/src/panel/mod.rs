@@ -281,12 +281,17 @@ define_class!(
             let Some(field) = more::field(c.tag()) else { return };
             let v = if let Some(sw) = c.downcast_ref::<objc2_app_kit::NSSwitch>() {
                 i64::from(sw.state() == objc2_app_kit::NSControlStateValueOn)
-            } else if let Some(seg) = c.downcast_ref::<objc2_app_kit::NSSegmentedControl>() {
-                seg.selectedSegment() as i64
             } else {
                 c.doubleValue().round() as i64
             };
             app::panel_action(PanelAction::Edit(field, v));
+        }
+        #[unsafe(method(segment:))]
+        fn segment(&self, sender: Option<&NSButton>) {
+            let Some(b) = sender else { return };
+            // Tagged row * 100 + choice.
+            let Some(field) = more::field(b.tag() / 100) else { return };
+            app::panel_action(PanelAction::Edit(field, (b.tag() % 100) as i64));
         }
         #[unsafe(method(tint:))]
         fn tint(&self, sender: Option<&NSButton>) {
@@ -354,6 +359,8 @@ struct Palette {
     tile_edge: CFRetained<CGColor>,
     selected: CFRetained<CGColor>,
     selected_ink: Retained<NSColor>,
+    /// The well a segmented control's thumb slides in.
+    track: CFRetained<CGColor>,
     /// The part of the iris ring past the blur level.
     ring_rest: CFRetained<CGColor>,
 }
@@ -376,6 +383,7 @@ impl Palette {
                 tile_edge: rgba(1.0, 1.0, 1.0, 0.12),
                 selected: rgba(1.0, 1.0, 1.0, 0.88),
                 selected_ink: ns(0.086, 0.078, 0.11, 1.0),
+                track: rgba(0.0, 0.0, 0.0, 0.22),
                 ring_rest: rgba(1.0, 1.0, 1.0, 0.14),
             }
         } else {
@@ -386,6 +394,7 @@ impl Palette {
                 tile_edge: rgba(0.0, 0.0, 0.0, 0.06),
                 selected: rgba(0.086, 0.078, 0.11, 1.0),
                 selected_ink: ns(1.0, 1.0, 1.0, 1.0),
+                track: rgba(0.0, 0.0, 0.0, 0.07),
                 ring_rest: rgba(0.0, 0.0, 0.0, 0.10),
             }
         }
@@ -486,9 +495,6 @@ struct Slide {
     dir: CGFloat,
     from_height: CGFloat,
     to_height: CGFloat,
-    /// When the first step ran: redrawing the page right after the switch
-    /// starts can take a few frames, which would otherwise be skipped.
-    start: Cell<Option<Instant>>,
     done: Cell<bool>,
 }
 
@@ -510,6 +516,79 @@ fn ease(t: f64) -> f64 {
 fn smooth(x: f64) -> f64 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+/// Step an animation at display rate for `duration` seconds: `step` gets
+/// 0 to 1 and returns true once it is over. The clock starts on the first
+/// tick, so work done right after starting doesn't eat the opening frames.
+pub(super) fn ticker(duration: f64, step: impl Fn(f64) -> bool + 'static) -> Retained<NSTimer> {
+    let start: Cell<Option<Instant>> = Cell::new(None);
+    let block = RcBlock::new(move |timer: NonNull<NSTimer>| {
+        let t0 = start.get().unwrap_or_else(Instant::now);
+        start.set(Some(t0));
+        if step(t0.elapsed().as_secs_f64() / duration) {
+            unsafe { timer.as_ref() }.invalidate();
+        }
+    });
+    // Faster than any display; each step reads the clock, so a late tick
+    // costs nothing but smoothness.
+    let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(1.0 / 120.0, true, &block) };
+    unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+    timer
+}
+
+/// How long the panel takes to appear and to go, in seconds.
+const OPEN_TIME: f64 = 0.3;
+const CLOSE_TIME: f64 = 0.18;
+/// The glass's height as it first shows, unfolding from the menu bar.
+const FOLDED: CGFloat = 28.0;
+
+/// The panel appearing (`opening`) or going. Glass can't fade: below full
+/// opacity it loses its blur and pops back to it at the end. So the glass
+/// unfolds down from its top edge (or folds back up) while the controls
+/// fade. `from` is how far open it was when this began, 0 to 1.
+struct Fade {
+    window: Retained<NSPanel>,
+    glass: Retained<NSView>,
+    pages: Retained<NSView>,
+    opening: bool,
+    from: CGFloat,
+    done: Cell<bool>,
+}
+
+impl Fade {
+    fn step(&self, t: f64) -> bool {
+        if self.done.get() {
+            return true;
+        }
+        let t = t.clamp(0.0, 1.0);
+        let target = if self.opening { 1.0 } else { 0.0 };
+        // Opening glides and settles; going gathers speed as it leaves.
+        let e = if self.opening { ease(t) } else { t * t };
+        let open = self.from + (target - self.from) * e;
+        let full = self.window.frame().size.height - 2.0 * MARGIN;
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        self.glass.setFrame(rect(MARGIN, MARGIN, WIDTH, FOLDED + (full - FOLDED) * open));
+        // The controls show once there is room for them, and go first.
+        self.pages.setAlphaValue(if self.opening { smooth((open - 0.25) / 0.6) } else { smooth((open - 0.45) / 0.55) });
+        if t >= 1.0 {
+            if !self.opening {
+                self.window.orderOut(None);
+                self.glass.setFrame(rect(MARGIN, MARGIN, WIDTH, full));
+            }
+            self.pages.setAlphaValue(1.0);
+            self.done.set(true);
+        }
+        CATransaction::commit();
+        t >= 1.0
+    }
+
+    /// How far open the panel is now, 0 to 1.
+    fn openness(&self) -> CGFloat {
+        let full = self.window.frame().size.height - 2.0 * MARGIN;
+        ((self.glass.frame().size.height - FOLDED) / (full - FOLDED)).clamp(0.0, 1.0)
+    }
 }
 
 impl Slide {
@@ -575,12 +654,16 @@ pub struct Panel {
     key_monitor: Option<Retained<AnyObject>>,
     anchor: NSRect,
     /// The glass, holding both pages.
-    _glass: Retained<NSView>,
+    glass: Retained<NSView>,
+    /// Holds both pages inside the glass.
+    pages: Retained<NSView>,
     quick: Retained<NSView>,
     more: more::More,
     on_more: bool,
     /// A page switch in progress, and the timer stepping it.
     slide: Option<(Retained<NSTimer>, Rc<Slide>)>,
+    /// The panel appearing or going, and the timer stepping it.
+    fade: Option<(Retained<NSTimer>, Rc<Fade>)>,
     shown: Option<PanelState>,
     dark: Option<bool>,
 }
@@ -827,18 +910,48 @@ impl Panel {
             monitor: None,
             key_monitor: None,
             anchor: NSRect::ZERO,
-            _glass: glass,
+            glass,
+            pages: Retained::into_super(pages.clone()),
             quick: Retained::into_super(content.clone()),
             more,
             on_more: false,
             slide: None,
+            fade: None,
             shown: None,
             dark: None,
         }
     }
 
+    /// Open, and not on its way out.
     pub fn is_open(&self) -> bool {
-        self.window.isVisible()
+        self.window.isVisible() && !self.closing()
+    }
+
+    fn closing(&self) -> bool {
+        self.fade.as_ref().is_some_and(|(_, f)| !f.opening && !f.done.get())
+    }
+
+    /// Fade in or out from the window's current alpha.
+    fn start_fade(&mut self, opening: bool) {
+        let from = match self.fade.take() {
+            Some((timer, f)) if !f.done.get() => {
+                timer.invalidate();
+                f.openness()
+            }
+            _ if opening => 0.0,
+            _ => 1.0,
+        };
+        let fade = Rc::new(Fade {
+            window: self.window.clone(),
+            glass: self.glass.clone(),
+            pages: self.pages.clone(),
+            opening,
+            from,
+            done: Cell::new(false),
+        });
+        fade.step(0.0);
+        let f = fade.clone();
+        self.fade = Some((ticker(if opening { OPEN_TIME } else { CLOSE_TIME }, move |t| f.step(t)), fade));
     }
 
     /// Show the panel under the menu-bar item at `anchor` (screen
@@ -861,7 +974,14 @@ impl Panel {
     }
 
     fn open(&mut self, anchor: NSRect, state: &PanelState, more: bool) {
+        // Clicked again while going: turn round from where it is.
+        let returning = self.closing();
         self.set_page(more, false);
+        if !returning {
+            // Folded and blank, before the window shows.
+            self.pages.setAlphaValue(0.0);
+            self.glass.setFrameSize(NSSize::new(WIDTH, FOLDED));
+        }
         self.update(state);
         self.anchor = anchor;
         let size = self.window.frame().size;
@@ -884,6 +1004,7 @@ impl Panel {
         self.window.displayIfNeeded();
         CATransaction::flush();
         self.window.makeKeyAndOrderFront(None);
+        self.start_fade(true);
         // A click anywhere else closes it. Global monitors see other apps'
         // mouse events without any permission.
         let block = RcBlock::new(|_e: NonNull<NSEvent>| app::panel_outside_click());
@@ -936,7 +1057,6 @@ impl Panel {
             dir: if more { 1.0 } else { -1.0 },
             from_height: self.window.frame().size.height - 2.0 * MARGIN,
             to_height: if more { MORE_HEIGHT } else { self.quick.frame().size.height },
-            start: Cell::new(None),
             done: Cell::new(false),
         });
         if !(animate && self.is_open()) {
@@ -945,18 +1065,7 @@ impl Panel {
         }
         slide.step(0.0);
         let s = slide.clone();
-        let block = RcBlock::new(move |timer: NonNull<NSTimer>| {
-            let start = *s.start.get().get_or_insert_with(Instant::now);
-            s.start.set(Some(start));
-            if s.step(start.elapsed().as_secs_f64() / SLIDE_TIME) {
-                unsafe { timer.as_ref() }.invalidate();
-            }
-        });
-        // Faster than any display; each step reads the clock, so a late
-        // tick costs nothing but smoothness.
-        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(1.0 / 120.0, true, &block) };
-        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
-        self.slide = Some((timer, slide));
+        self.slide = Some((ticker(SLIDE_TIME, move |t| s.step(t)), slide));
     }
 
     /// Jump a page switch in progress to its end.
@@ -1017,19 +1126,18 @@ impl Panel {
         self.more.running.get(i.checked_sub(1)?).cloned()
     }
 
+    /// Fade out. The page is reset to the quick one as it next opens,
+    /// while it is still transparent.
     pub fn close(&mut self) {
         self.stop_recording();
-        self.window.orderOut(None);
         if let Some(m) = self.monitor.take() {
             unsafe { NSEvent::removeMonitor(&m) };
         }
-        // Next time it opens on the quick page: switch now, while hidden,
-        // rather than as it appears.
-        if self.on_more {
-            self.set_page(false, false);
-        } else {
-            self.end_slide();
+        if !self.is_open() {
+            return;
         }
+        self.end_slide();
+        self.start_fade(false);
     }
 
     /// Show `state`. Cheap when nothing changed.
