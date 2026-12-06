@@ -1,8 +1,9 @@
 # Focal's landing page
 
 One static page, no build step: `index.html` with its CSS and script inline,
-and the icon and screenshot in `img/`. Type is Geist, with Geist Mono for
-code (SIL Open Font License, `fonts/OFL.txt`), hosted here so the page makes
+and the icon and the 1200×630 share card (`img/og.jpg`) in `img/`. Type is
+Geist, with Geist Mono for code (SIL Open Font License, `fonts/OFL.txt`),
+hosted here so the page makes
 no third-party requests. A resized Arial stands in until Geist loads, so text
 doesn't move when it arrives. The demo windows and Focal's quick panel keep
 the macOS system font, since they show macOS.
