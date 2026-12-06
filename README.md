@@ -8,7 +8,7 @@ Blur everything but the window in use, on your Mac. Windows is coming soon. ("Fo
 
 To install on your Mac, run `./scripts/install-app.sh`, then `open /Applications/Focal.app`.
 
-![Focal: the Settings window over a graduated blur with film grain, sharp at the top and deepening towards the bottom](assets/screenshot.png)
+![Focal: the glass quick panel under the menu-bar iris, with System Settings sharp in front and everything behind it under a graduated blur with film grain, deepening towards the bottom](assets/screenshot.png)
 
 ## What it does
 
