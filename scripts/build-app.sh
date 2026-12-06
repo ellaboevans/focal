@@ -1,16 +1,34 @@
 #!/bin/sh
 # Builds build/Focal.app and signs it. FOCAL_BUILD_MODE=debug for a debug build.
 # Offers to install the Xcode Command Line Tools or Rust if they're missing
-# (FOCAL_YES=1 agrees without asking).
+# (FOCAL_YES=1 agrees without asking). For release.sh: FOCAL_UNIVERSAL=1 builds
+# one binary for Apple silicon and Intel Macs, and FOCAL_RELEASE=1 adds the
+# secure timestamp notarization requires.
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/ensure-toolchain.sh
 mode="${FOCAL_BUILD_MODE:-release}"
-case "$mode" in
-  debug) cargo build --locked -p focal ;;
-  release) cargo build --release --locked -p focal ;;
-  *) printf "Unknown build mode: %s\n" "$mode" >&2; exit 1 ;;
-esac
+if [ "${FOCAL_UNIVERSAL:-}" = 1 ]; then
+  [ "$mode" = release ] || { printf 'A universal build is a release build.\n' >&2; exit 1; }
+  targets="aarch64-apple-darwin x86_64-apple-darwin"
+  if command -v rustup >/dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    rustup target add $targets
+  fi
+  for target in $targets; do
+    cargo build --release --locked -p focal --target "$target"
+  done
+  binary="target/universal-apple-darwin/release/focal"
+  mkdir -p "$(dirname "$binary")"
+  lipo -create -output "$binary" target/aarch64-apple-darwin/release/focal target/x86_64-apple-darwin/release/focal
+else
+  case "$mode" in
+    debug) cargo build --locked -p focal ;;
+    release) cargo build --release --locked -p focal ;;
+    *) printf "Unknown build mode: %s\n" "$mode" >&2; exit 1 ;;
+  esac
+  binary="target/$mode/focal"
+fi
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 # A new build number every build: macOS caches app icons (the Dock, the
 # app launcher) by bundle ID and build, so with a fixed one a new icon
@@ -19,7 +37,7 @@ build="$(git rev-list --count HEAD 2>/dev/null || echo 0).$(date +%s)"
 app="build/Focal.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "target/$mode/focal" "$app/Contents/MacOS/focal"
+cp "$binary" "$app/Contents/MacOS/focal"
 icon_key=""
 if [ -f assets/AppIcon.icns ]; then
   cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
@@ -76,5 +94,12 @@ if [ -z "$identity" ]; then
   identity="-"
   printf 'No signing identity found: signing ad hoc, so Launch at Login may need re-approving after each update.\n' >&2
 fi
-codesign --force --sign "$identity" "$app"
+# The hardened runtime is required for notarization, and Focal needs none of
+# the exceptions it can grant (it only receives Apple Events, for focal://
+# links). Release builds also get a secure timestamp, which needs the network.
+if [ "${FOCAL_RELEASE:-}" = 1 ]; then
+  codesign --force --options runtime --timestamp --sign "$identity" "$app"
+else
+  codesign --force --options runtime --sign "$identity" "$app"
+fi
 printf 'Built %s (signed by %s)\n' "$app" "$identity"

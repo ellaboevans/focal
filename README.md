@@ -79,5 +79,6 @@ Focal for Windows 11 (22H2 or later) is planned but not built yet. Its design is
 - License: [MIT](LICENSE).
 - Research, architecture and the plan: [docs/](docs/README.md)
 - Decisions: [docs/adr/](docs/adr/README.md)
+- Releases: [docs/releasing.md](docs/releasing.md) explains how `scripts/release.sh` builds the signed, notarized Focal.dmg
 - Phase 0 prototypes: [spikes/](spikes/README.md)
 - Code: `crates/core` (platform-neutral: settings, engine, planner), `crates/macos` (the macOS adapter, including the glass panel), `src/` (the `focal` binary, which is also the command line)

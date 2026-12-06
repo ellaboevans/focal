@@ -1,0 +1,51 @@
+# Releasing a download
+
+`scripts/release.sh` makes `dist/Focal.dmg`, the file people download from the GitHub releases page. It contains one app for Apple silicon and Intel Macs. The app is signed with a Developer ID certificate, notarized by Apple and stapled, and the disk image is too. macOS then opens it without a Gatekeeper warning. This is for distributing outside the App Store; it needs no App Store review.
+
+## One-time setup
+
+You need two things from an Apple Developer Program membership. An individual membership works. Only the membership's Account Holder can create a Developer ID certificate.
+
+Apps signed this way show the certificate owner's name (and team ID) as the developer, and the owner is answerable to Apple for what is signed with it. Treat both files below like passwords: never commit them (`.gitignore` already ignores `*.p12` and `*.p8`) and don't send them over a channel that keeps copies.
+
+### 1. The Developer ID Application certificate (a .p12 file)
+
+The Account Holder creates it in Xcode (Settings › Accounts › the team › Manage Certificates › + › Developer ID Application). They then export it from Keychain Access with its private key (right-click the "Developer ID Application: …" certificate › Export, as a .p12 with a password).
+
+On the Mac that builds releases, double-click the .p12 and enter its password, or run:
+
+    security import Focal.p12 -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign
+
+`security find-identity -v -p codesigning` should now list "Developer ID Application: Name (TEAMID)".
+
+### 2. Notarization credentials
+
+An App Store Connect API key is best: it can be revoked on its own, and nobody shares an Apple ID password. In App Store Connect, under Users and Access › Integrations › App Store Connect API, the Account Holder creates a Team Key with the Developer role. Download the `AuthKey_XXXXXXXXXX.p8` file (it can be downloaded only once), and note the Key ID and the Issuer ID shown above the keys. Then save them in your keychain under the profile name the script uses:
+
+    xcrun notarytool store-credentials focal-notary --key AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --issuer <issuer-uuid>
+
+Alternatively, use an Apple ID with an app-specific password (made at account.apple.com) and the team ID:
+
+    xcrun notarytool store-credentials focal-notary --apple-id <apple-id> --team-id <team-id>
+
+After this the .p8 file isn't needed on disk; keep it somewhere safe or delete it.
+
+## Making a release
+
+1. Set the version in `Cargo.toml`, commit, and tag it (`git tag v1.2.3`).
+2. Run `./scripts/release.sh`. It checks the certificate and the credentials, builds the universal app with the hardened runtime and a secure timestamp, and checks the signature. It then sends the app to Apple and staples the ticket. Finally it builds the disk image, signs it, notarizes and staples that too, and checks both the way Gatekeeper will. Each notarization usually takes a few minutes.
+3. Try it as a downloader would: open `dist/Focal.dmg`, drag Focal to Applications and start it. `spctl -a -vv /Applications/Focal.app` should say `source=Notarized Developer ID`.
+4. Publish it, keeping the file name `Focal.dmg`:
+
+       gh release create v1.2.3 dist/Focal.dmg dist/Focal.dmg.sha256 --title "Focal 1.2.3" --notes "..."
+
+   The download link then always points at the newest release:
+   https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg
+
+`./scripts/release.sh --dry-run` runs the same build and packaging without the certificate or notarization, to check the steps. Its disk image is not for sharing.
+
+If Apple rejects a submission, the script prints Apple's log, which names each problem.
+
+## When the certificate expires
+
+A Developer ID certificate lasts five years. Downloads signed before it expires keep working, because each signature carries Apple's timestamp. For new releases, the Account Holder makes a new certificate and you import it the same way.

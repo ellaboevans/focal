@@ -4,3 +4,7 @@ build/
 .signing-identity
 spikes/*/target/
 __pycache__/
+dist/
+# Signing keys for releases: never commit them.
+*.p12
+*.p8
