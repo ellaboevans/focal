@@ -6,7 +6,7 @@
 
 Blur everything but the window in use, on your Mac. Windows is coming soon. ("Focal" is a working name.)
 
-To install on your Mac, run `./scripts/install-app.sh`, then `open /Applications/Focal.app`.
+**[Download Focal for Mac](https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg)** (macOS 14 or later, Apple silicon and Intel). Open Focal.dmg and drag Focal into Applications. It's signed and notarized, so it opens without a warning. To build it yourself instead, see [Run it on your Mac](#run-it-on-your-mac).
 
 ![Focal: the glass quick panel under the menu-bar iris, with System Settings sharp in front and everything behind it under a graduated blur with film grain, deepening towards the bottom](assets/screenshot.png)
 
