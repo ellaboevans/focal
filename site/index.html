@@ -520,7 +520,8 @@ section { padding-top: clamp(96px, 13vw, 160px); }
 .you { border-style: dashed; border-color: var(--line-2); background: none; }
 .you-ring { position: relative; display: grid; place-items: center; overflow: hidden; }
 .you-ring i { position: absolute; inset: 0; border-radius: 50%; background: var(--iris); filter: blur(7px); opacity: 0.55; transition: filter 0.5s var(--ease), opacity 0.5s var(--ease); }
-.you-ring::after { content: "+"; position: relative; font: 500 22px/1 var(--sans); color: var(--ink); }
+/* A plus drawn from two bars, so it sits exactly in the middle whatever the font. */
+.you-ring::after { content: ""; position: relative; width: 16px; height: 16px; background: linear-gradient(var(--ink), var(--ink)) center / 100% 2px no-repeat, linear-gradient(var(--ink), var(--ink)) center / 2px 100% no-repeat; }
 .you:hover .you-ring i, .you:focus-visible .you-ring i { filter: blur(0); opacity: 1; }
 .stargazers { color: var(--dim); margin: 22px 0 0; }
 .support { margin-top: 56px; }
@@ -769,7 +770,7 @@ footer .made img { width: 22px; height: 22px; }
     </div>
     <!-- The maintainer and the "you" card are fixed; contributors from /api/contributors go between them. -->
     <ul class="people rise" id="people" aria-label="People who build Focal">
-      <li><a class="person" href="https://github.com/ellaboevans"><img src="/avatars/74984305" width="44" height="44" alt="" loading="lazy" decoding="async"><span><b>ellaboevans</b><small>Created Focal</small></span></a></li>
+      <li><a class="person" href="https://github.com/ellaboevans"><img src="/avatars/74984305" data-id="74984305" width="44" height="44" alt="" loading="lazy" decoding="async"><span><b>ellaboevans</b><small>Created Focal</small></span></a></li>
       <li class="you-slot"><a class="person you" href="https://github.com/ellaboevans/focal/blob/main/CONTRIBUTING.md"><span class="you-ring" aria-hidden="true"><i></i></span><span><b>You, next?</b><small>Read the contributing guide</small></span></a></li>
     </ul>
     <p class="stargazers rise">And <span id="star-thanks">everyone</span> who starred Focal on GitHub. Thank you.</p>
@@ -1443,6 +1444,7 @@ footer .made img { width: 22px; height: 22px; }
         a.href = p.url;
         const img = new Image(44, 44);
         Object.assign(img, { src: `/avatars/${p.id}`, alt: "", loading: "lazy", decoding: "async" });
+        img.dataset.id = p.id;
         const text = document.createElement("span");
         const name = document.createElement("b");
         name.textContent = p.login;
@@ -1455,6 +1457,15 @@ footer .made img { width: 22px; height: 22px; }
         list.insertBefore(li, slot);
       }
     };
+    // Avatars come through the /avatars rewrite in vercel.json. Where that
+    // isn't there (a plain file server), load them from GitHub instead.
+    const direct = (img) => {
+      if (img.dataset.direct || !img.dataset.id) return;
+      img.dataset.direct = "1";
+      img.src = `https://avatars.githubusercontent.com/u/${img.dataset.id}?s=96&v=4`;
+    };
+    list.addEventListener("error", (e) => { if (e.target.tagName === "IMG") direct(e.target); }, true);
+    list.querySelectorAll("img").forEach((img) => { if (img.complete && !img.naturalWidth) direct(img); });
     try { render(JSON.parse(localStorage.getItem("focal-contributors"))); } catch {}
     fetch("/api/contributors")
       .then((r) => (r.ok ? r.json() : null))
