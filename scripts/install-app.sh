@@ -8,9 +8,12 @@ destination="$install_dir/Focal.app"
 
 usage() {
   cat <<USAGE
-Usage: $(basename "$0") [--choose-identity]
+Usage: $(basename "$0") [--yes] [--choose-identity]
 
 Builds Focal.app, signs it and installs it to \$FOCAL_INSTALL_DIR (default /Applications).
+If the Xcode Command Line Tools or Rust are missing, it offers to install them.
+
+  -y, --yes          Agree to installing Rust (or updating it) without asking.
 
   --choose-identity  List the code-signing identities in your keychain and pick
                      the one to sign with. The choice is saved to
@@ -26,6 +29,7 @@ choose_identity=false
 for arg in "$@"; do
   case "$arg" in
     --choose-identity) choose_identity=true ;;
+    -y|--yes) export FOCAL_YES=1 ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'Unknown option: %s\n\n' "$arg" >&2; usage >&2; exit 1 ;;
   esac

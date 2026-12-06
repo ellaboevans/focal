@@ -1,7 +1,10 @@
 #!/bin/sh
 # Builds build/Focal.app and signs it. FOCAL_BUILD_MODE=debug for a debug build.
+# Offers to install the Xcode Command Line Tools or Rust if they're missing
+# (FOCAL_YES=1 agrees without asking).
 set -eu
 cd "$(dirname "$0")/.."
+. scripts/ensure-toolchain.sh
 mode="${FOCAL_BUILD_MODE:-release}"
 case "$mode" in
   debug) cargo build --locked -p focal ;;
