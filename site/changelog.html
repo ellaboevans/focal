@@ -222,7 +222,7 @@ time { color: var(--dimmer); font-size: 14px; }
   <div class="wrap intro">
     <div class="eyebrow">Changelog</div>
     <h1 class="two-tone">What's new in Focal. <span>Every release, newest first.</span></h1>
-    <p class="lede">The current version is <b data-current-version>1.1.0</b>. Each release lists what changed and who helped, and the end of the page explains when and how releases are made.</p>
+    <p class="lede">The current version is <b data-current-version>1.2.0</b>. Each release lists what changed and who helped, and the end of the page explains when and how releases are made.</p>
     <section class="yours" id="yours" hidden aria-labelledby="yours-title">
       <span class="yours-dot" aria-hidden="true"></span>
       <div class="yours-text">
@@ -239,10 +239,25 @@ time { color: var(--dimmer); font-size: 14px; }
            data-version, and update the side card's fallback text. The
            "Current" badge follows /api/release, so it moves on its own. -->
       <div class="releases">
-        <article class="release is-current" id="v1.1.0" data-version="1.1.0" data-date="6 December 2026" aria-labelledby="v1.1.0-title">
+        <article class="release is-current" id="v1.2.0" data-version="1.2.0" data-date="6 December 2026" aria-labelledby="v1.2.0-title">
+          <div class="rel-head">
+            <a class="version" href="#v1.2.0">1.2.0</a>
+            <span class="badge current">Current</span>
+            <time datetime="2026-12-06">6 December 2026</time>
+          </div>
+          <h2 class="rel-title" id="v1.2.0-title">Check for updates</h2>
+          <p class="rel-summary">Focal can now tell you when a newer version is out, and it still never goes online.</p>
+          <h4>New</h4>
+          <ul>
+            <li><b>Check for Updates…</b> in the menu and in More settings › About. It opens this page in your browser with your version, and the page says whether a newer one is out, with a download button and the releases since yours marked. Focal itself still makes no network requests.</li>
+          </ul>
+          <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.2.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.1.0...v1.2.0">Every change since 1.1.0</a></p>
+        </article>
+
+        <article class="release" id="v1.1.0" data-version="1.1.0" data-date="6 December 2026" aria-labelledby="v1.1.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.1.0">1.1.0</a>
-            <span class="badge current">Current</span>
+            <span class="badge current" hidden>Current</span>
             <time datetime="2026-12-06">6 December 2026</time>
           </div>
           <h2 class="rel-title" id="v1.1.0-title">The first signed download</h2>
@@ -323,7 +338,7 @@ time { color: var(--dimmer); font-size: 14px; }
         </ol>
 
         <h3 class="sub">Updating</h3>
-        <p>Focal never contacts the network, so it doesn't check for updates itself. Instead, from the version after 1.1.0, <b>Check for Updates…</b> in Focal's menu or in More settings › About opens this page in your browser, and the page tells you whether a newer version is out. To update, download the newest version from the <a href="/#get">home page</a> and replace Focal in Applications; your settings stay where they are. To hear about new versions, choose Watch › Custom › Releases on <a href="https://github.com/ellaboevans/focal">GitHub</a>.</p>
+        <p>Focal never contacts the network, so it doesn't check for updates itself. Instead, from version 1.2.0, <b>Check for Updates…</b> in Focal's menu or in More settings › About opens this page in your browser, and the page tells you whether a newer version is out. To update, download the newest version from the <a href="/#get">home page</a> and replace Focal in Applications; your settings stay where they are. To hear about new versions, choose Watch › Custom › Releases on <a href="https://github.com/ellaboevans/focal">GitHub</a>.</p>
       </section>
     </div>
 
@@ -333,7 +348,7 @@ time { color: var(--dimmer); font-size: 14px; }
         <div class="now">
           <img src="img/icon-256.png" width="48" height="48" alt="">
           <div>
-            <div class="now-version" data-current-version>1.1.0</div>
+            <div class="now-version" data-current-version>1.2.0</div>
             <div class="now-date" data-current-date>Released 6 December 2026</div>
           </div>
         </div>
@@ -341,6 +356,7 @@ time { color: var(--dimmer); font-size: 14px; }
       <nav class="card" aria-label="Releases">
         <div class="card-label">Releases</div>
         <ul class="toc">
+          <li><a href="#v1.2.0"><span class="v">1.2.0</span><span>Check for updates</span></a></li>
           <li><a href="#v1.1.0"><span class="v">1.1.0</span><span>The first signed download</span></a></li>
           <li><a href="#v1.0.0"><span class="v">1.0.0</span><span>Focal for Mac</span></a></li>
           <li><a href="#how-releases-work"><span>How releases work</span><span aria-hidden="true">↓</span></a></li>
@@ -352,7 +368,7 @@ time { color: var(--dimmer); font-size: 14px; }
 
 <footer>
   <div class="wrap">
-    <p class="made"><img src="img/favicon-64.png" alt=""><span>Focal <span data-current-version>1.1.0</span> · Made by Evans Elabo ·</span><a href="https://www.linkedin.com/in/evanselabo">Follow on LinkedIn</a></p>
+    <p class="made"><img src="img/favicon-64.png" alt=""><span>Focal <span data-current-version>1.2.0</span> · Made by Evans Elabo ·</span><a href="https://www.linkedin.com/in/evanselabo">Follow on LinkedIn</a></p>
     <p><a href="https://github.com/ellaboevans/focal">GitHub</a> · <a href="https://github.com/ellaboevans/focal/blob/main/LICENSE">MIT licence</a></p>
   </div>
 </footer>
