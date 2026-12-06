@@ -411,13 +411,16 @@ impl Palette {
             Self {
                 ink: ns(0.086, 0.078, 0.11, 1.0),
                 sub: ns(0.29, 0.275, 0.34, 1.0),
-                tile: rgba(1.0, 1.0, 1.0, 0.34),
-                tile_edge: rgba(0.0, 0.0, 0.0, 0.06),
+                // A faint dark tint, not white: the glass takes the colour
+                // of what is behind it, and over a white window white tiles
+                // matched the selected ones.
+                tile: rgba(0.0, 0.0, 0.0, 0.045),
+                tile_edge: rgba(0.0, 0.0, 0.0, 0.05),
                 selected: rgba(1.0, 1.0, 1.0, 1.0),
                 selected_ink: ns(0.086, 0.078, 0.11, 1.0),
                 selected_glyph: ns(0.84, 0.5, 0.0, 1.0),
                 selected_edge: rgba(0.0, 0.0, 0.0, 0.04),
-                selected_shadow: 0.13,
+                selected_shadow: 0.16,
                 swatch_ring: rgba(0.086, 0.078, 0.11, 0.85),
                 track: rgba(0.0, 0.0, 0.0, 0.07),
                 ring_rest: rgba(0.0, 0.0, 0.0, 0.10),
