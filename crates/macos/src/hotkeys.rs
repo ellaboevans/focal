@@ -84,11 +84,12 @@ pub enum HotkeyAction {
     Toggle = 1,
     IgnoreApp = 2,
     Settings = 3,
+    Pin = 4,
 }
 
 impl HotkeyAction {
     fn from_id(id: u32) -> Option<Self> {
-        [Self::Toggle, Self::IgnoreApp, Self::Settings].into_iter().find(|a| *a as u32 == id)
+        [Self::Toggle, Self::IgnoreApp, Self::Settings, Self::Pin].into_iter().find(|a| *a as u32 == id)
     }
 }
 

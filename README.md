@@ -40,15 +40,17 @@ You need macOS 14 or later and Rust 1.89 or later (`rustup`), plus the Xcode Com
 
 Or, without installing: `./scripts/build-app.sh && open build/Focal.app`. For a build in the terminal, run `cargo run --release` (`FOCAL_LOG=debug` for detail).
 
-Focal never takes focus and needs no permissions. It has no Dock icon; use the **iris in the menu bar**. Click it for the quick panel: glass tiles to turn the blur on or off, ignore the app in front, set the blur, tint and texture, and switch shake, monochrome and the gradient. Changes apply as you make them; Escape or a click elsewhere closes it, and your app keeps focus throughout. Right-click (or Control-click) for the menu.
+Focal never takes focus and needs no permissions. It has no Dock icon; use the **iris in the menu bar**. Click it for the quick panel: glass tiles to turn the blur on or off, ignore the app in front, set the blur, tint and texture, and switch shake, monochrome and the gradient. The Pinned and Groups tiles show how many of each you have and open them in More settings. Changes apply as you make them; Escape or a click elsewhere closes it, and your app keeps focus throughout. Right-click (or Control-click) for the menu.
 
 | Shortcut | Action |
 |---|---|
 | ⌃⌥⌘F | Turn the blur on or off |
 | ⌃⌥⌘E | Ignore the app in front (or stop ignoring it) |
 | ⌃⌥⌘, | Open Settings |
+| ⌃⌥⌘P | Pin the window in front so it stays sharp (or unpin it) |
 
-- **Settings:** More settings… in the panel (or ⌃⌥⌘,, or Settings… in the menu) shows every option in the same glass: look and tint colour, gradient, texture, displays, gestures, general, ignored apps (add any running app), shortcuts (click one and type the new keys; Delete clears, Escape cancels), and the settings file and log. Everything is saved to `~/Library/Application Support/Focal/settings.toml`, which you can still edit by hand (comments are kept); saved changes apply within a second.
+- **Settings:** More settings… in the panel (or ⌃⌥⌘,, or Settings… in the menu) shows every option in the same glass: look and tint colour, gradient, texture, displays, gestures, general, ignored apps (add any running app), app groups, shortcuts (click one and type the new keys; Delete clears, Escape cancels), and the settings file and log. Everything is saved to `~/Library/Application Support/Focal/settings.toml`, which you can still edit by hand (comments are kept); saved changes apply within a second.
+- **Side by side:** to keep two windows sharp at once, put their apps in an **app group** (More settings › App groups): while one of them is in front, the others' front windows stay sharp too. Or **pin** one window (⌃⌥⌘P, or Pin This Window in the menu): it stays sharp whatever app you use, until you unpin it or quit Focal. More settings › Pinned windows lists them, each with Unpin, and **Pin a window…** picks any window on screen to pin.
 - **Log:** `~/Library/Logs/Focal/focal.log`.
 
 ### Automation
@@ -64,6 +66,7 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
     focal mode deep               # ambient (gradient) or deep (everywhere)
     focal peek 3                  # see behind the blur for 3 seconds
     focal app-wide on             # every window of the app in use stays sharp
+    focal pin                     # keep the window in front sharp (unpin, pin toggle, unpin all)
     focal help                    # everything else
 
 The same commands work as URLs, with `/` between words: `open focal://blur/40`, `open focal://tint/color/red`. A URL starts Focal if it isn't running. The paths match Monocle's, so launcher commands made for it work after you change the scheme.

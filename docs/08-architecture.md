@@ -123,6 +123,14 @@ Environment watcher → state `Suspended(rebuild)` → destroy overlays → enum
 **F. URL/CLI command**
 OS delivers the URL (or the CLI connects to the socket or pipe) → parse → command bus → state change → (CLI only) reply with a JSON state snapshot.
 
+**App groups and pinned windows (as built, ADR-015):** two more ways to keep a window sharp besides the focused one, both through the hole mask app-wide focus uses (`plan::hole_mask`, `OverlayPlan::mask`).
+- **Groups** (`rules.groups`): while an app in a group is in front, each other member's front window on each display stays sharp, or every window with app-wide focus on. Groups match windows by bundle ID, so `Snapshot::app_ids` maps processes to bundle IDs. The adapter looks each process up once with `NSRunningApplication`.
+- **Pins** are session-only and live in the engine as (window ID, process) pairs. They come from `Command::PinFocused`, `TogglePinFocused`, `Pin(id, pid)`, `Unpin(id)` and `UnpinAll`, so the shortcut (⌃⌥⌘P), the menu, the panel and `focal pin` all share them. Each observation also checks every pinned window by ID across all Spaces (`CGWindowListCopyWindowInfo` with `OptionIncludingWindow`) and unpins the ones that have closed.
+- **Panel**: a row of two tiles above the footer, Pinned (lit while any window is) and Groups, each with a count. Each opens More settings scrolled to its card.
+  - The App groups card shows one line per group: a name field, the apps' icons and an arrow. The open group lists its apps with Remove, plus "Add an app…" and Delete. "New group with…" starts a group.
+  - The Pinned windows card lists each window with Unpin, plus "Pin a window…" and "Unpin all". "Pin a window…" is a menu of the windows on this screen by app and size, with no slivers under 120 pt.
+  - Window titles and minimised windows would need Accessibility access, so the menu has neither, and Focal stays permission-free (ADR-009). When it can offer at most the window in front, it says other windows are on other Spaces.
+
 ## 8.8 Repository layout (proposal, as a folder description, not code)
 
 - `core/`: state machine, rules, planner, gestures, settings, protocol (no OS dependencies; fully unit-testable)

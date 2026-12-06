@@ -177,6 +177,23 @@ pub struct Rules {
     /// App-wide focus: every window of the app in use stays sharp, not
     /// just its front one (ADR-015).
     pub app_wide: bool,
+    /// App groups: while one member is in front, the others' front windows
+    /// stay sharp too (ADR-015).
+    pub groups: Vec<Group>,
+}
+
+/// Apps that share focus, by app identifier (bundle ID on macOS).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    pub name: String,
+    pub apps: Vec<String>,
+}
+
+impl Group {
+    pub fn contains(&self, app_id: &str) -> bool {
+        self.apps.iter().any(|a| a.eq_ignore_ascii_case(app_id))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -185,6 +202,8 @@ pub struct Hotkeys {
     pub toggle: String,
     pub ignore_app: String,
     pub settings: String,
+    /// Pin the window in front, so it stays sharp (or unpin it).
+    pub pin: String,
 }
 
 impl Default for Settings {
@@ -264,7 +283,7 @@ impl Default for Displays {
 impl Default for Rules {
     fn default() -> Self {
         // Finder owns the desktop; blurring "everything but Finder" is never wanted.
-        Self { ignored_apps: vec!["com.apple.finder".into()], app_wide: false }
+        Self { ignored_apps: vec!["com.apple.finder".into()], app_wide: false, groups: Vec::new() }
     }
 }
 
@@ -274,6 +293,7 @@ impl Default for Hotkeys {
             toggle: "ctrl+alt+cmd+f".into(),
             ignore_app: "ctrl+alt+cmd+e".into(),
             settings: "ctrl+alt+cmd+comma".into(),
+            pin: "ctrl+alt+cmd+p".into(),
         }
     }
 }
@@ -292,6 +312,7 @@ pub struct ResolvedHotkeys {
     pub toggle: Option<Hotkey>,
     pub ignore_app: Option<Hotkey>,
     pub settings: Option<Hotkey>,
+    pub pin: Option<Hotkey>,
 }
 
 impl Settings {
@@ -325,9 +346,12 @@ impl Settings {
             toggle: hotkey("toggle", &self.hotkeys.toggle),
             ignore_app: hotkey("ignore_app", &self.hotkeys.ignore_app),
             settings: hotkey("settings", &self.hotkeys.settings),
+            pin: hotkey("pin", &self.hotkeys.pin),
         };
         let mut seen = std::collections::HashSet::new();
-        for (name, hk) in [("toggle", hotkeys.toggle), ("ignore_app", hotkeys.ignore_app), ("settings", hotkeys.settings)] {
+        for (name, hk) in
+            [("toggle", hotkeys.toggle), ("ignore_app", hotkeys.ignore_app), ("settings", hotkeys.settings), ("pin", hotkeys.pin)]
+        {
             if let Some(hk) = hk
                 && !seen.insert(hk)
             {
@@ -335,6 +359,11 @@ impl Settings {
             }
         }
         self.rules.ignored_apps.retain(|a| !a.trim().is_empty());
+        for g in &mut self.rules.groups {
+            let mut seen = std::collections::HashSet::new();
+            g.apps.retain(|a| !a.trim().is_empty() && seen.insert(a.to_ascii_lowercase()));
+        }
+        self.rules.groups.retain(|g| !g.apps.is_empty());
         (Resolved { tint, dark_tint, hotkeys }, warnings)
     }
 
@@ -371,6 +400,20 @@ impl Settings {
             self.dark = self.effect.clone();
         }
         self.general.dark_look = on;
+    }
+
+    /// The apps that share focus with `app_id`: the other members of every
+    /// group it is in.
+    pub fn group_mates(&self, app_id: &str) -> Vec<&str> {
+        let mut mates: Vec<&str> = Vec::new();
+        for g in self.rules.groups.iter().filter(|g| g.contains(app_id)) {
+            for a in &g.apps {
+                if !a.eq_ignore_ascii_case(app_id) && !mates.iter().any(|m| m.eq_ignore_ascii_case(a)) {
+                    mates.push(a);
+                }
+            }
+        }
+        mates
     }
 
     pub fn is_ignored(&self, app_id: &str) -> bool {
@@ -430,12 +473,16 @@ corner_peek = "off"         # push the pointer into this corner to peek: "off", 
 # Apps that switch the blur off while they are in front (bundle IDs).
 ignored_apps = ["com.apple.finder"]
 app_wide = false            # true: every window of the app in use stays sharp, not just the front one
+# App groups: while one member is in front, the others' front windows stay sharp too. For example:
+# groups = [{ name = "Coding", apps = ["com.microsoft.VSCode", "com.google.Chrome"] }]
+groups = []
 
 [hotkeys]
 # Modifiers: ctrl, alt (option), shift, cmd. Use "" to disable.
 toggle = "ctrl+alt+cmd+f"
 ignore_app = "ctrl+alt+cmd+e"
 settings = "ctrl+alt+cmd+comma"
+pin = "ctrl+alt+cmd+p"          # pin the window in front so it stays sharp, or unpin it
 "##;
 
 /// Where the settings file lives: `~/Library/Application Support/Focal`
@@ -637,9 +684,22 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     }
     set("rules", "ignored_apps", Value::Array(apps))?;
     set("rules", "app_wide", s.rules.app_wide.into())?;
+    let mut groups = toml_edit::Array::new();
+    for g in &s.rules.groups {
+        let mut apps = toml_edit::Array::new();
+        for a in &g.apps {
+            apps.push(a.as_str());
+        }
+        let mut t = toml_edit::InlineTable::new();
+        t.insert("name", g.name.as_str().into());
+        t.insert("apps", Value::Array(apps));
+        groups.push(Value::InlineTable(t));
+    }
+    set("rules", "groups", Value::Array(groups))?;
     set("hotkeys", "toggle", s.hotkeys.toggle.as_str().into())?;
     set("hotkeys", "ignore_app", s.hotkeys.ignore_app.as_str().into())?;
     set("hotkeys", "settings", s.hotkeys.settings.as_str().into())?;
+    set("hotkeys", "pin", s.hotkeys.pin.as_str().into())?;
     Ok(out)
 }
 
@@ -768,12 +828,39 @@ mod tests {
         s.displays.mode = DisplayMode::Global;
         s.general.menu_bar_click = ClickAction::Menu;
         s.rules.ignored_apps.push("com.example.app".into());
+        s.rules.groups.push(Group { name: "Coding".into(), apps: vec!["com.example.editor".into(), "com.example.browser".into()] });
         s.hotkeys.toggle = String::new();
         let out = set_all(DEFAULT_FILE, &s).unwrap();
         assert!(out.contains("# Apps that switch the blur off"));
         assert!(out.contains("blur = 12                   # 0–100"), "{out}");
         assert_eq!(parse(&out).unwrap().0, s);
         assert_eq!(set_all(DEFAULT_FILE, &Settings::default()).unwrap(), DEFAULT_FILE, "no-op write changes nothing");
+    }
+
+    #[test]
+    fn groups_are_cleaned_and_matched_without_case() {
+        let (s, _, _) = parse(
+            "[rules]\ngroups = [{ name = \"Coding\", apps = [\"com.Example.Editor\", \"com.example.browser\", \"\", \"com.example.editor\"] },\n  { name = \"Empty\", apps = [] },\n  { name = \"Chat\", apps = [\"com.example.chat\", \"com.example.editor\"] }]\n",
+        )
+        .unwrap();
+        assert_eq!(s.rules.groups.len(), 2, "the empty group is dropped");
+        assert_eq!(s.rules.groups[0].apps, vec!["com.Example.Editor", "com.example.browser"], "blank and repeated apps dropped");
+        assert_eq!(s.group_mates("com.example.EDITOR"), vec!["com.example.browser", "com.example.chat"]);
+        assert_eq!(s.group_mates("com.example.chat"), vec!["com.example.editor"]);
+        assert!(s.group_mates("com.example.other").is_empty());
+    }
+
+    #[test]
+    fn hand_written_group_tables_are_read_and_rewritten() {
+        let text = format!("{DEFAULT_FILE}\n[[rules.groups]]\nname = \"Coding\"\napps = [\"a.b\", \"c.d\"]\n");
+        // The default file already has `groups = []` under [rules]; a
+        // second definition is a syntax error, so test on a file without it.
+        let text = text.replace("groups = []\n", "");
+        let (s, _, w) = parse(&text).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(s.rules.groups[0].apps, vec!["a.b", "c.d"]);
+        let out = set_all(&text, &s).unwrap();
+        assert_eq!(parse(&out).unwrap().0, s);
     }
 
     #[test]

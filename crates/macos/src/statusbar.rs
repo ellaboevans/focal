@@ -43,6 +43,16 @@ define_class!(
             app::dispatch(Command::ToggleIgnoreFrontmost);
         }
 
+        #[unsafe(method(pin:))]
+        fn pin(&self, _sender: Option<&AnyObject>) {
+            app::dispatch(Command::TogglePinFocused);
+        }
+
+        #[unsafe(method(unpinAll:))]
+        fn unpin_all(&self, _sender: Option<&AnyObject>) {
+            app::dispatch(Command::UnpinAll);
+        }
+
         #[unsafe(method(loginItem:))]
         fn login_item(&self, _sender: Option<&AnyObject>) {
             app::toggle_launch_at_login();
@@ -75,6 +85,8 @@ pub struct StatusBar {
     state: Retained<NSMenuItem>,
     toggle: Retained<NSMenuItem>,
     ignore: Retained<NSMenuItem>,
+    pin: Retained<NSMenuItem>,
+    unpin_all: Retained<NSMenuItem>,
     login: Retained<NSMenuItem>,
     /// The iris glyph: on, off, paused (`assets/icon/make_icons.py`).
     glyphs: [Option<Retained<NSImage>>; 3],
@@ -152,12 +164,14 @@ impl StatusBar {
         let state = item(mtm, "Blur is on", None, &target);
         let toggle = item(mtm, "Turn Blur Off", Some(sel!(toggle:)), &target);
         let ignore = item(mtm, "Ignore App", Some(sel!(ignore:)), &target);
+        let pin = item(mtm, "Pin This Window", Some(sel!(pin:)), &target);
+        let unpin_all = item(mtm, "Unpin All Windows", Some(sel!(unpinAll:)), &target);
         let login = item(mtm, "Launch at Login", Some(sel!(loginItem:)), &target);
         let settings = item(mtm, "Settings…", Some(sel!(settings:)), &target);
         let version = item(mtm, &format!("Focal {}", env!("CARGO_PKG_VERSION")), None, &target);
         let quit = item(mtm, "Quit Focal", Some(sel!(quit:)), &target);
-        for (i, mi) in [&state, &toggle, &ignore, &login, &settings, &version, &quit].into_iter().enumerate() {
-            if matches!(i, 1 | 2 | 3 | 5) {
+        for (i, mi) in [&state, &toggle, &ignore, &pin, &unpin_all, &login, &settings, &version, &quit].into_iter().enumerate() {
+            if matches!(i, 1 | 2 | 5 | 7) {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }
             menu.addItem(mi);
@@ -167,7 +181,7 @@ impl StatusBar {
             glyph(mtm, include_bytes!("../assets/menubar-off.png")),
             glyph(mtm, include_bytes!("../assets/menubar-paused.png")),
         ];
-        Self { item: status_item, menu, state, toggle, ignore, login, glyphs, _target: target }
+        Self { item: status_item, menu, state, toggle, ignore, pin, unpin_all, login, glyphs, _target: target }
     }
 
     /// Refresh the icon, tooltip and menu titles.
@@ -217,6 +231,21 @@ impl StatusBar {
         };
         self.ignore.setTitle(&NSString::from_str(&ignore));
         self.ignore.setEnabled(front.is_some_and(|a| a.id.is_some()));
+        // Pinned windows stay sharp whichever app is in front.
+        let pin = match front.and_then(|a| a.name.clone()) {
+            Some(name) if status.focused_pinned => format!("Unpin This “{name}” Window"),
+            Some(name) => format!("Pin This “{name}” Window"),
+            None if status.focused_pinned => "Unpin This Window".into(),
+            None => "Pin This Window".into(),
+        };
+        self.pin.setTitle(&NSString::from_str(&pin));
+        self.pin.setEnabled(front.is_some() && status.bypass.is_none());
+        let unpin_all = match status.pins {
+            0 | 1 => "Unpin All Windows".to_string(),
+            n => format!("Unpin All {n} Windows"),
+        };
+        self.unpin_all.setTitle(&NSString::from_str(&unpin_all));
+        self.unpin_all.setEnabled(status.pins > 0);
         self.login.setState(if launch_at_login { NSControlStateValueOn } else { NSControlStateValueOff });
     }
 

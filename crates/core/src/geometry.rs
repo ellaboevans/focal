@@ -104,6 +104,9 @@ pub struct Snapshot {
     pub frontmost: Option<App>,
     /// The desktop was clicked and may still have focus (F24).
     pub desktop_focus: Option<crate::desktop::DesktopFocus>,
+    /// App identifiers (bundle IDs on macOS) of the processes owning
+    /// `windows`, where known. App groups match windows by these.
+    pub app_ids: std::collections::BTreeMap<i32, String>,
 }
 
 impl Snapshot {
@@ -121,6 +124,14 @@ impl Snapshot {
     /// taken focus since.
     pub fn desktop_focused(&self) -> bool {
         self.desktop_focus.as_ref().is_some_and(|f| f.holds(self))
+    }
+
+    /// The app identifier of process `pid`, if known.
+    pub fn app_id(&self, pid: i32) -> Option<&str> {
+        self.app_ids
+            .get(&pid)
+            .map(String::as_str)
+            .or_else(|| self.frontmost.as_ref().filter(|a| a.pid == pid).and_then(|a| a.id.as_deref()))
     }
 
     /// The frontmost app's front window: the window that has focus.

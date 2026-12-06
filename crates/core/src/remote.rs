@@ -142,6 +142,10 @@ pub fn parse(input: &str) -> Result<Request, String> {
         // Bundle IDs keep their case: the list matches them as written.
         ["ignore", _] => Request::Command(Command::IgnoreApp(parts[1].to_string())),
         ["unignore", _] => Request::Command(Command::UnignoreApp(parts[1].to_string())),
+        ["pin"] => Request::Command(Command::PinFocused(true)),
+        ["unpin"] => Request::Command(Command::PinFocused(false)),
+        ["pin", "toggle"] => Request::Command(Command::TogglePinFocused),
+        ["unpin", "all"] => Request::Command(Command::UnpinAll),
         ["blur", v] => Request::Edit(Edit::Blur(percent(v)?)),
         ["blurfree" | "blur-free", s] => Request::Edit(Edit::BlurFree(switch(s)?)),
         ["grain", v] => Request::Edit(Edit::Grain(percent(v)?)),
@@ -260,6 +264,9 @@ The same commands work as URLs: open focal://blur/40
   ignore | unignore          ignore the app in front, or stop
   ignore toggle
   ignore <bundle-id>         ignore an app by its bundle ID (unignore too)
+  pin | unpin | pin toggle   keep the window in front sharp, whatever app
+                             is in use; or stop
+  unpin all
   blur <0-100>               blur strength
   blurfree on|off|toggle     tint and monochrome only, no blur
   tint color <name|rrggbb>   accent, blue, purple, pink, red, orange,
@@ -328,6 +335,10 @@ mod tests {
         assert_eq!(edit("reveal/cursor"), Edit::Reveal(Reveal::Cursor));
         assert_eq!(edit("reveal/fade"), Edit::Reveal(Reveal::Fade));
         assert_eq!(parse("peek/2.5"), Ok(Request::Peek(2.5)));
+        assert_eq!(parse("pin"), Ok(Request::Command(Command::PinFocused(true))));
+        assert_eq!(parse("focal://unpin"), Ok(Request::Command(Command::PinFocused(false))));
+        assert_eq!(parse("pin/toggle"), Ok(Request::Command(Command::TogglePinFocused)));
+        assert_eq!(parse("unpin/all"), Ok(Request::Command(Command::UnpinAll)));
         assert_eq!(parse("ignore/com.Apple.Safari"), Ok(Request::Command(Command::IgnoreApp("com.Apple.Safari".into()))));
     }
 

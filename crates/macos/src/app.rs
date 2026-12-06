@@ -76,7 +76,24 @@ pub fn settings_path() -> PathBuf {
     settings::default_path()
 }
 
+/// Windows smaller than this either way aren't offered by "Pin a window…".
+const PICK_MIN: f64 = 120.0;
+
+/// A window offered by "Pin a window…".
+#[derive(Clone, Debug)]
+struct WindowChoice {
+    id: u64,
+    pid: i32,
+    label: String,
+    /// The owning app's bundle ID, for its icon.
+    app: Option<String>,
+}
+
 struct Controller {
+    /// What the items of the last "Pin a window…" menu were.
+    picker: Vec<WindowChoice>,
+    /// Bundle IDs by process, for app groups (`None`: the process has none).
+    bundle_ids: std::collections::HashMap<i32, Option<String>>,
     mtm: MainThreadMarker,
     engine: Engine,
     file: SettingsFile,
@@ -183,6 +200,7 @@ pub fn hotkey_pressed(action: HotkeyAction) {
         HotkeyAction::Toggle => Command::Toggle,
         HotkeyAction::IgnoreApp => Command::ToggleIgnoreFrontmost,
         HotkeyAction::Settings => Command::OpenSettings,
+        HotkeyAction::Pin => Command::TogglePinFocused,
     };
     send(command, Source::Hotkey);
 }
@@ -209,6 +227,14 @@ pub fn status_item_clicked(secondary: bool) {
 
 /// Something was clicked or dragged in the panel.
 pub fn panel_action(action: PanelAction) {
+    // The window menu tracks the mouse, and picking runs while it does:
+    // build it with the app's state, show it without.
+    if action == PanelAction::PinPicker {
+        if let Some(Some((menu, view))) = with(|c| c.window_menu()) {
+            panel::pop_window_menu(&menu, &view);
+        }
+        return;
+    }
     let again = action.clone();
     if with(move |c| c.panel_action(action)).is_none() {
         DispatchQueue::main().exec_async(move || panel_action(again));
@@ -332,6 +358,7 @@ impl Controller {
                     (HotkeyAction::Toggle, h.toggle),
                     (HotkeyAction::IgnoreApp, h.ignore_app),
                     (HotkeyAction::Settings, h.settings),
+                    (HotkeyAction::Pin, h.pin),
                 ]);
             }
             Action::SetLaunchAtLogin(on) => login::set(on),
@@ -483,6 +510,7 @@ impl Controller {
             front_ignored: front.and_then(|a| a.id.as_deref()).is_some_and(|id| s.is_ignored(id)),
             shake: s.gestures.shake_toggle,
             peek: s.gestures.shake_peek,
+            pinned: self.pinned(),
             blur: s.effect.blur,
             tint: s.effect.tint_opacity,
             texture: s.effect.texture,
@@ -568,6 +596,25 @@ impl Controller {
         match action {
             PanelAction::Power => self.handle(Command::Toggle, Source::Menu),
             PanelAction::IgnoreFront => self.handle(Command::ToggleIgnoreFrontmost, Source::Menu),
+            PanelAction::ShowPins | PanelAction::ShowGroups => {
+                let section = if action == PanelAction::ShowPins { panel::Section::Pins } else { panel::Section::Groups };
+                let state = self.panel_state();
+                self.panel.show_section(&state, section);
+                return;
+            }
+            PanelAction::UnpinWindow(i) => {
+                if let Some((id, _)) = self.engine.pinned().get(i).copied() {
+                    self.handle(Command::Unpin(id), Source::Menu);
+                }
+            }
+            PanelAction::PickWindow(i) => {
+                let Some(w) = self.picker.get(i).cloned() else { return };
+                self.handle(Command::Pin(w.id, w.pid), Source::Menu);
+                self.request_observation();
+            }
+            // Shown outside the app's state: see `panel_action`.
+            PanelAction::PinPicker => return,
+            PanelAction::UnpinAll => self.handle(Command::UnpinAll, Source::Menu),
             PanelAction::More => {
                 let state = self.panel_state();
                 self.panel.show_more(&state);
@@ -587,6 +634,12 @@ impl Controller {
                 if let Some(id) = self.panel.running_app(i) {
                     self.handle(Command::IgnoreApp(id), Source::Menu);
                 }
+            }
+            PanelAction::ToggleGroup(g) => {
+                self.panel.toggle_group(g);
+                let state = self.panel_state();
+                self.panel.refresh(&state);
+                return;
             }
             PanelAction::Record(i) => {
                 let state = self.panel_state();
@@ -620,6 +673,45 @@ impl Controller {
                             return;
                         }
                         panel::reset_card(&mut s, i);
+                    }
+                    PanelAction::NewGroup(i) => {
+                        let Some(id) = self.panel.new_group_app(i) else { return };
+                        s.rules.groups.push(settings::Group { name: String::new(), apps: vec![id] });
+                        // Open it, ready for the next app.
+                        self.panel.open_group(Some(s.rules.groups.len() - 1));
+                    }
+                    PanelAction::AddToGroup(g, i) => {
+                        let Some(id) = self.panel.group_app(g, i) else { return };
+                        match s.rules.groups.get_mut(g) {
+                            Some(group) if !group.contains(&id) => group.apps.push(id),
+                            _ => return,
+                        }
+                    }
+                    PanelAction::RemoveFromGroup(g, j) => {
+                        // A group left empty is dropped as the settings are checked.
+                        match s.rules.groups.get_mut(g) {
+                            Some(group) if j < group.apps.len() => {
+                                group.apps.remove(j);
+                                if group.apps.is_empty() {
+                                    self.panel.open_group(None);
+                                }
+                            }
+                            _ => return,
+                        }
+                    }
+                    PanelAction::DeleteGroup(g) => {
+                        if g >= s.rules.groups.len() {
+                            return;
+                        }
+                        s.rules.groups.remove(g);
+                        self.panel.open_group(None);
+                    }
+                    PanelAction::RenameGroup(g, name) => {
+                        let name = name.trim().to_string();
+                        match s.rules.groups.get_mut(g) {
+                            Some(group) if group.name != name => group.name = name,
+                            _ => return,
+                        }
                     }
                     PanelAction::TintPreset(i) => {
                         if let Some(name) = panel::swatch_name(i) {
@@ -741,8 +833,11 @@ impl Controller {
         self.query_in_flight = true;
         let front = frontmost_app();
         let pid = self.own_pid;
+        let pins: Vec<u64> = self.engine.pinned().iter().map(|(id, _)| *id).collect();
         self.queue.exec_async(move || {
             let obs = windowlist::observe(pid);
+            // Pinned windows that have closed: forget them.
+            let closed: Vec<u64> = pins.into_iter().filter(|id| !windowlist::window_exists(*id)).collect();
             DispatchQueue::main().exec_async(move || {
                 let again = with(|c| {
                     c.query_in_flight = false;
@@ -758,11 +853,17 @@ impl Controller {
                         }
                     }
                     c.stack = obs.stack;
+                    for id in closed {
+                        log::debug!("pinned window {id} closed; unpinning it");
+                        c.engine.handle(Command::Unpin(id), Source::System);
+                    }
+                    let app_ids = c.app_ids(&obs.windows);
                     let mut snapshot = Snapshot {
                         displays: displays::as_displays(&c.screens),
                         windows: obs.windows,
                         frontmost: front,
                         desktop_focus: None,
+                        app_ids,
                     };
                     let now = c.now();
                     if c.desktop_focus.as_mut().is_some_and(|f| !f.keep(&snapshot, now)) {
@@ -778,6 +879,87 @@ impl Controller {
                 }
             });
         });
+    }
+
+    /// Build the menu of windows to pin, remembering what each item is.
+    fn window_menu(&mut self) -> Option<(Retained<objc2_app_kit::NSMenu>, Retained<objc2_app_kit::NSView>)> {
+        self.picker = self.window_choices();
+        let items: Vec<(String, Option<String>)> =
+            self.picker.iter().map(|w| (w.label.clone(), w.app.clone())).collect();
+        self.panel.window_menu(&items)
+    }
+
+    /// Windows that can be pinned, not pinned yet: the windows on screen,
+    /// by app and size. (Titles and minimised windows would need
+    /// Accessibility or Screen Recording access; Focal asks for neither.)
+    fn window_choices(&self) -> Vec<WindowChoice> {
+        let pinned: Vec<u64> = self.engine.pinned().iter().map(|(id, _)| *id).collect();
+        let apps: Vec<(i32, String, Option<String>)> = NSWorkspace::sharedWorkspace()
+            .runningApplications()
+            .iter()
+            .filter(|a| a.activationPolicy() == NSApplicationActivationPolicy::Regular && a.processIdentifier() != self.own_pid)
+            .map(|a| {
+                let bundle = a.bundleIdentifier().map(|s| s.to_string());
+                let name = a.localizedName().map(|s| s.to_string()).or_else(|| bundle.clone()).unwrap_or_default();
+                (a.processIdentifier(), name, bundle)
+            })
+            .collect();
+        let mut out = Vec::new();
+        for w in &self.engine.snapshot().windows {
+            // Slivers are parts of a window, not windows: a full-screen
+            // browser lists its toolbar as separate 41 and 81 pt high strips.
+            if pinned.contains(&w.id) || w.frame.w < PICK_MIN || w.frame.h < PICK_MIN {
+                continue;
+            }
+            let Some((pid, name, bundle)) = apps.iter().find(|(pid, _, _)| *pid == w.pid) else { continue };
+            let label = format!("{name} · {}×{}", w.frame.w.round(), w.frame.h.round());
+            out.push(WindowChoice { id: w.id, pid: *pid, label, app: bundle.clone() });
+        }
+        out.sort_by_key(|w| w.label.to_lowercase());
+        out
+    }
+
+    /// The pinned windows, with their apps' names and bundle IDs.
+    fn pinned(&self) -> Vec<panel::Pinned> {
+        let mut list: Vec<panel::Pinned> = self
+            .engine
+            .pinned()
+            .iter()
+            .map(|&(id, pid)| {
+                let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid);
+                let bundle = app.as_ref().and_then(|a| a.bundleIdentifier()).map(|s| s.to_string());
+                let name = app.as_ref().and_then(|a| a.localizedName()).map(|s| s.to_string());
+                let name = name.or_else(|| bundle.clone()).unwrap_or_else(|| "A window".into());
+                panel::Pinned { id, name, app: bundle }
+            })
+            .collect();
+        // Windows that read the same (an app's, without titles): number them.
+        let names: Vec<String> = list.iter().map(|p| p.name.clone()).collect();
+        for (i, p) in list.iter_mut().enumerate() {
+            if names.iter().filter(|n| **n == names[i]).count() > 1 {
+                let k = names[..=i].iter().filter(|n| **n == names[i]).count();
+                p.name = format!("{} · window {k}", names[i]);
+            }
+        }
+        list
+    }
+
+    /// The bundle IDs of the apps owning `windows`, for app groups. Each
+    /// process is looked up once, while it has windows on screen.
+    fn app_ids(&mut self, windows: &[focal_core::Window]) -> std::collections::BTreeMap<i32, String> {
+        self.bundle_ids.retain(|pid, _| windows.iter().any(|w| w.pid == *pid));
+        let mut ids = std::collections::BTreeMap::new();
+        for w in windows {
+            let id = self.bundle_ids.entry(w.pid).or_insert_with(|| {
+                NSRunningApplication::runningApplicationWithProcessIdentifier(w.pid)
+                    .and_then(|a| a.bundleIdentifier())
+                    .map(|s| s.to_string())
+            });
+            if let Some(id) = id {
+                ids.insert(w.pid, id.clone());
+            }
+        }
+        ids
     }
 
     /// A click: if it is on bare desktop, the desktop takes focus and the
@@ -1014,6 +1196,8 @@ pub fn run() {
     let screens = displays::screens(mtm);
     let overlays = screens.iter().map(|s| DisplaySpaces::new(mtm, s)).collect();
     let mut controller = Controller {
+        picker: Vec::new(),
+        bundle_ids: std::collections::HashMap::new(),
         mtm,
         engine: Engine::new(settings, resolved),
         file,
