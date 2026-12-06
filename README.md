@@ -32,7 +32,7 @@ Every concept is "something sharp in a blurred world", drawn by `assets/icon/mak
 
 ## Run it on your Mac
 
-You need macOS 14 or later and Rust 1.89 or later (`rustup`), plus the Xcode Command Line Tools (`xcode-select --install`).
+You need macOS 14 or later and Rust 1.89 or later (`rustup`), plus the Xcode Command Line Tools (`xcode-select --install`). The build scripts check for both: if either is missing or Rust is too old, they offer to install or update it (`--yes` to agree without being asked, for example in CI).
 
     git clone https://github.com/ellaboevans/focal.git && cd focal
     ./scripts/install-app.sh      # build, sign and copy Focal.app to /Applications (restarts it if running)
