@@ -21,7 +21,7 @@ Root Directory is `site`, with the "Other" preset and no build command, so
 `vercel.json` keeps fonts and images cached and the page itself fresh.
 
 The download buttons show a [Sileo](https://github.com/hiaaryan/sileo) toast
-(MIT) explaining that a signed download isn't ready yet. Sileo needs React,
+(MIT) saying what to do with the downloaded file. Sileo needs React,
 so `site-src/toast/` bundles both into `js/toast.js` and `js/toast.css`,
 which the page loads only when a download button is about to be used. To
 rebuild after changing `site-src/toast/toast.js`, run `npm ci && npm run build`
@@ -52,3 +52,11 @@ below that.
 Special thanks, for help that isn't code, is a hand-written list in the same
 section of `index.html`. Ransford Genesis is on it for signing and notarizing
 the Mac download.
+
+The download buttons link to `releases/latest/download/Focal.dmg`, so they
+always fetch the newest release, and a Sileo toast explains the next step.
+Away from a Mac, they ask before downloading. `api/release.js` gives the
+latest version, Focal.dmg's size and its downloads across all releases (cached
+for an hour), which keep the Get section and the footer current. The download
+count shows from 100 (`DOWNLOADS_FROM` in `index.html`). The version written
+into the page is only the fallback.
