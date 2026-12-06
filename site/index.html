@@ -174,6 +174,8 @@ h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.07; }
 .stage { position: relative; margin-top: clamp(40px, 5vw, 60px); }
 .stage::before {
   content: "";
+  /* Only a glow: it reaches up over the hero's buttons, so it must not take their clicks. */
+  pointer-events: none;
   position: absolute; left: 50%; top: 42%;
   width: min(1000px, 90vw); aspect-ratio: 1;
   translate: -50% -50%;
@@ -231,6 +233,8 @@ h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.07; }
 .mb .clock { display: inline-grid; justify-items: end; font-variant-numeric: tabular-nums; }
 .mb .clock > * { grid-area: 1 / 1; }
 .mb .clock-size { visibility: hidden; }
+/* Sileo's toasts (js/toast.js) expect links reset, as its own site does. */
+#toasts a { text-decoration: none; }
 .mb .iris { width: 2.9cqw; height: 2.9cqw; border: 0; padding: 0; border-radius: 50%; background: url(img/favicon-64.png) center / cover; transition: opacity 0.25s, filter 0.25s, box-shadow 0.25s; }
 .mb button.iris { cursor: pointer; }
 .mb button.iris[aria-expanded="true"] { box-shadow: 0 0 0 0.4cqw rgb(255 255 255 / 0.22); }
@@ -530,7 +534,7 @@ footer .made img { width: 22px; height: 22px; }
       <a href="#features">Features</a>
       <a href="#automation">Automation</a>
       <a href="#faq">FAQ</a>
-      <a class="pill" href="#get">Get Focal</a>
+      <a class="pill" href="#get" data-download>Get Focal</a>
     </nav>
   </div>
 </header>
@@ -541,7 +545,7 @@ footer .made img { width: 22px; height: 22px; }
     <h1 class="two-tone"><span class="l1">Your window, sharp.</span><br><span class="l2">Everything else can wait.</span></h1>
     <p class="lede">Focal is a free, open-source Mac app that keeps the window you're using in focus and softens everything behind it. Switch windows and the focus follows.</p>
     <div class="buttons">
-      <a class="btn btn-primary" href="#get">
+      <a class="btn btn-primary" href="#get" data-download>
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42L11 13.6V4a1 1 0 0 1 1-1ZM5 19a1 1 0 1 0 0 2h14a1 1 0 1 0 0-2H5Z"/></svg>
         Get Focal for Mac
       </a>
@@ -1305,6 +1309,38 @@ footer .made img { width: 22px; height: 22px; }
       });
       // Opened another way (find in page, or Reduce Motion): keep the card in step.
       d.addEventListener("toggle", () => { if (!anim) mark(d, d.open); });
+    });
+  }
+
+  // ---------- Download buttons: no signed build yet, so a toast says why ----------
+  {
+    // Sileo (with React) is bundled in js/toast.js and loads on first need:
+    // when the pointer or focus reaches a download button, or on its click.
+    let ready = null, last = null;
+    const load = () => (ready ??= (() => {
+      document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "js/toast.css" }));
+      return import("./js/toast.js");
+    })());
+    const toBuild = () => document.getElementById("get").scrollIntoView();
+    document.querySelectorAll("[data-download]").forEach((a) => {
+      a.addEventListener("pointerenter", load, { once: true });
+      a.addEventListener("focus", load, { once: true });
+      a.addEventListener("click", async (e) => {
+        e.preventDefault();
+        try {
+          const { sileo } = await load();
+          if (last) sileo.dismiss(last);
+          last = sileo.action({
+            position: "top-center", // the Toaster's own setting only applies after its first render
+            title: "Download coming soon",
+            description: "Focal needs Apple's signing and notarization before it can be downloaded. Until then, you can build it from source in a few minutes.",
+            button: { title: "Build from source", onClick: () => { sileo.dismiss(last); toBuild(); } },
+          });
+        } catch {
+          ready = null; // try again next time; for now, go to the build steps
+          toBuild();
+        }
+      });
     });
   }
 
