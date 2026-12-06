@@ -42,6 +42,8 @@ After this the .p8 file isn't needed on disk; keep it somewhere safe or delete i
    The download link then always points at the newest release:
    https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg
 
+The disk image's window (its background, the icon layout and the arrow) comes from `assets/dmg/`. `dmg-settings.py` places the icons, and `background.html` is the design, rendered to `background.png` and `background@2x.png` by `assets/dmg/render.sh`. Run that again after changing the design. The script installs [dmgbuild](https://github.com/dmgbuild/dmgbuild) into `build/dmgbuild-venv` the first time; it writes the layout without opening Finder.
+
 `./scripts/release.sh --dry-run` runs the same build and packaging without the certificate or notarization, to check the steps. Its disk image is not for sharing.
 
 If Apple rejects a submission, the script prints Apple's log, which names each problem.
