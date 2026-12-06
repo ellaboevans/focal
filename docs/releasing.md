@@ -41,6 +41,9 @@ After this the .p8 file isn't needed on disk; keep it somewhere safe or delete i
 
    The download link then always points at the newest release:
    https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg
+5. Add the release to the site's changelog, `site/changelog.html`: a new `<article class="release">` at the top of the list (copy the one below it), a line in the side card's Releases list, and the new version in the page's fallback text. Its "Current" badge moves to the newest release by itself once GitHub has it.
+
+Which number to raise is set out on that page, under "How releases work": patch for fixes, minor for new features, major only for breaking changes.
 
 The disk image's window (its background, the icon layout and the arrow) comes from `assets/dmg/`. `dmg-settings.py` places the icons, and `background.html` is the design, rendered to `background.png` and `background@2x.png` by `assets/dmg/render.sh`. Run that again after changing the design. The script installs [dmgbuild](https://github.com/dmgbuild/dmgbuild) into `build/dmgbuild-venv` the first time; it writes the layout without opening Finder.
 
