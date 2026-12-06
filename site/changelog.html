@@ -111,6 +111,24 @@ time { color: var(--dimmer); font-size: 14px; }
 .rel-links a::after { content: " ↗"; color: var(--dimmer); }
 .note { margin: 18px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); color: var(--dim); font-size: 14px; max-width: 46rem; }
 
+/* Your version. Focal's "Check for Updates…" opens this page as
+   /changelog?have=<the version running>; Focal itself never goes online
+   (ADR-026), so the page does the comparing. Without ?have it stays hidden. */
+.yours { margin-top: 34px; max-width: 46rem; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 22px; padding: 18px 20px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); }
+.yours[hidden], .yours a[hidden] { display: none; }
+.yours.is-behind { background: linear-gradient(#14121d, #14121d) padding-box, var(--iris-line) border-box; border-color: transparent; box-shadow: 0 18px 50px -24px rgb(139 108 255 / 0.7); }
+.yours-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--dimmer); }
+.is-behind .yours-dot { background: var(--iris); box-shadow: 0 0 0 4px rgb(139 108 255 / 0.18), 0 0 16px rgb(139 108 255 / 0.55); }
+.is-current-version .yours-dot { background: var(--green); box-shadow: 0 0 0 4px rgb(56 217 160 / 0.15); }
+.yours-text { flex: 1 1 18rem; min-width: 0; }
+.yours-title { font-size: 1.15rem; letter-spacing: -0.02em; line-height: 1.3; }
+.yours-sub { margin: 4px 0 0; color: var(--dim); font-size: 14.5px; }
+.yours-btn { flex: none; display: inline-flex; align-items: center; height: 42px; padding: 0 20px; border-radius: 999px; font: 600 14.5px/1 var(--sans); text-decoration: none; color: #0b0a12; background: var(--ink); box-shadow: 0 8px 30px -8px rgb(139 108 255 / 0.65); transition: translate 0.2s; }
+.yours-btn:hover { translate: 0 -1px; }
+.badge.mine { color: var(--dim); }
+.badge.new { background: linear-gradient(#17151f, #17151f) padding-box, var(--iris-line) border-box; border: 1px solid transparent; }
+@media (max-width: 560px) { .yours-btn { width: 100%; justify-content: center; } }
+
 /* The side card: the current version, and a way around the page. */
 .aside { position: sticky; top: 88px; display: grid; gap: 14px; }
 /* One column on narrow screens: the aside sits above the releases and scrolls
@@ -158,6 +176,7 @@ time { color: var(--dimmer); font-size: 14px; }
   .js .intro > * { animation: up 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
   .js .intro > :nth-child(2) { animation-delay: 0.08s; }
   .js .intro > :nth-child(3) { animation-delay: 0.18s; }
+  .js .intro > :nth-child(4) { animation-delay: 0.3s; }
   .js .aside { animation: up 0.9s 0.26s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 
   /* Opacity only: blurring whole articles made scrolling stutter. */
@@ -204,6 +223,14 @@ time { color: var(--dimmer); font-size: 14px; }
     <div class="eyebrow">Changelog</div>
     <h1 class="two-tone">What's new in Focal. <span>Every release, newest first.</span></h1>
     <p class="lede">The current version is <b data-current-version>1.1.0</b>. Each release lists what changed and who helped, and the end of the page explains when and how releases are made.</p>
+    <section class="yours" id="yours" hidden aria-labelledby="yours-title">
+      <span class="yours-dot" aria-hidden="true"></span>
+      <div class="yours-text">
+        <h2 class="yours-title" id="yours-title"></h2>
+        <p class="yours-sub"></p>
+      </div>
+      <a class="yours-btn" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg" hidden></a>
+    </section>
   </div>
 
   <div class="wrap layout">
@@ -296,7 +323,7 @@ time { color: var(--dimmer); font-size: 14px; }
         </ol>
 
         <h3 class="sub">Updating</h3>
-        <p>Focal never contacts the network, so it doesn't check for updates itself. To update, download the newest version from the <a href="/#get">home page</a> and replace Focal in Applications; your settings stay where they are. To hear about new versions, choose Watch › Custom › Releases on <a href="https://github.com/ellaboevans/focal">GitHub</a>.</p>
+        <p>Focal never contacts the network, so it doesn't check for updates itself. Instead, from the version after 1.1.0, <b>Check for Updates…</b> in Focal's menu or in More settings › About opens this page in your browser, and the page tells you whether a newer version is out. To update, download the newest version from the <a href="/#get">home page</a> and replace Focal in Applications; your settings stay where they are. To hear about new versions, choose Watch › Custom › Releases on <a href="https://github.com/ellaboevans/focal">GitHub</a>.</p>
       </section>
     </div>
 
@@ -370,6 +397,61 @@ time { color: var(--dimmer); font-size: 14px; }
   }, { rootMargin: "0px 0px -10% 0px" });
   document.querySelectorAll(".rise").forEach((el) => io.observe(el));
 
+  // Your version: "Check for Updates…" in Focal opens this page with
+  // ?have=<version>. The page compares it with the latest release, first
+  // the one this page marks current, then the one /api/release names, and
+  // marks the releases since yours. Anything that isn't a version is
+  // ignored.
+  const SEMVER = /^v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})(?:-([0-9A-Za-z.-]{1,40}))?$/;
+  const parse = (text) => {
+    const m = SEMVER.exec(text || "");
+    return m && { text: text.replace(/^v/, ""), nums: [+m[1], +m[2], +m[3]], pre: m[4] || "" };
+  };
+  // Semver order, simplified: a pre-release (1.2.0-beta) comes before its release.
+  const cmp = (a, b) => {
+    for (let i = 0; i < 3; i++) if (a.nums[i] !== b.nums[i]) return a.nums[i] - b.nums[i];
+    if (a.pre === b.pre) return 0;
+    return !a.pre ? 1 : !b.pre ? -1 : a.pre < b.pre ? -1 : 1;
+  };
+  const have = parse(new URLSearchParams(location.search).get("have"));
+  const showYours = (latestText) => {
+    const latest = parse(latestText);
+    if (!have || !latest) return;
+    const box = document.getElementById("yours");
+    const title = box.querySelector(".yours-title");
+    const sub = box.querySelector(".yours-sub");
+    const btn = box.querySelector(".yours-btn");
+    const order = cmp(have, latest);
+    let since = 0;
+    document.querySelectorAll(".release").forEach((r) => {
+      const v = parse(r.dataset.version);
+      r.querySelectorAll(".badge.mine, .badge.new").forEach((b) => b.remove());
+      if (!v || order >= 0) return;
+      const mark = cmp(v, have) === 0 ? ["mine", "Your version"] : cmp(v, have) > 0 && cmp(v, latest) <= 0 ? ["new", "New since yours"] : null;
+      if (!mark) return;
+      if (mark[0] === "new") since++;
+      const badge = Object.assign(document.createElement("span"), { className: `badge ${mark[0]}`, textContent: mark[1] });
+      r.querySelector(".rel-head time").before(badge);
+    });
+    box.classList.toggle("is-behind", order < 0);
+    box.classList.toggle("is-current-version", order === 0);
+    btn.hidden = order >= 0;
+    if (order < 0) {
+      title.textContent = `You have Focal ${have.text}. Focal ${latest.text} is out.`;
+      const marked = since === 1 ? "What's new is marked below. " : since > 1 ? `The ${since} releases since yours are marked below. ` : "";
+      sub.textContent = `${marked}Download it and replace Focal in Applications; your settings stay where they are.`;
+      btn.textContent = `Download ${latest.text}`;
+    } else if (order === 0) {
+      title.textContent = "You're up to date.";
+      sub.textContent = `Focal ${latest.text} is the latest version.`;
+    } else {
+      title.textContent = `You have Focal ${have.text}, newer than the latest release.`;
+      sub.textContent = `The latest release is ${latest.text}. Yours was probably built from source, so there's nothing to update.`;
+    }
+    box.hidden = false;
+  };
+  showYours(document.querySelector(".release.is-current")?.dataset.version);
+
   // The page marks the version it was last edited for as current. Once
   // /api/release (cached for an hour) names the latest release, the badge,
   // the iris dot and the side card follow it, as long as that release has
@@ -377,6 +459,7 @@ time { color: var(--dimmer); font-size: 14px; }
   fetch("/api/release")
     .then((r) => (r.ok ? r.json() : null))
     .then((d) => {
+      if (d && typeof d.version === "string") showYours(d.version);
       const entry = d && typeof d.version === "string" && document.querySelector(`.release[data-version="${CSS.escape(d.version)}"]`);
       if (!entry) return;
       document.querySelectorAll(".release").forEach((r) => {

@@ -51,6 +51,7 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
 
 - **Settings:** More settings… in the panel (or ⌃⌥⌘,, or Settings… in the menu) shows every option in the same glass: look and tint colour, gradient, texture, displays, gestures, general, ignored apps (add any running app), app groups, shortcuts (click one and type the new keys; Delete clears, Escape cancels), and the settings file and log. Everything is saved to `~/Library/Application Support/Focal/settings.toml`, which you can still edit by hand (comments are kept); saved changes apply within a second.
 - **Side by side:** to keep two windows sharp at once, put their apps in an **app group** (More settings › App groups): while one of them is in front, the others' front windows stay sharp too. Or **pin** one window (⌃⌥⌘P, or Pin This Window in the menu): it stays sharp whatever app you use, until you unpin it or quit Focal. More settings › Pinned windows lists them, each with Unpin, and **Pin a window…** picks any window on screen to pin.
+- **Updates:** Focal makes no network requests, so it never checks for updates itself. **Check for Updates…** in the menu, or in More settings › About, opens [the changelog](https://tryfocal.elabo.me/changelog) in your browser with your version, and the page says whether a newer one is out.
 - **Log:** `~/Library/Logs/Focal/focal.log`.
 
 ### Automation

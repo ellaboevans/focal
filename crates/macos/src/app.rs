@@ -191,6 +191,14 @@ fn run_remote(request: Request, source: Source) -> Option<Result<serde_json::Val
     with(|c| c.remote(request, source))
 }
 
+/// Open a web page in the default browser. Focal itself never goes online
+/// (ADR-026): the browser does.
+pub fn open_link(link: &str) {
+    if let Some(url) = objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(link)) {
+        NSWorkspace::sharedWorkspace().openURL(&url);
+    }
+}
+
 pub fn dispatch(command: Command) {
     send(command, Source::Menu);
 }
@@ -653,9 +661,12 @@ impl Controller {
             }
             PanelAction::FollowCreator => {
                 self.panel.close();
-                if let Some(url) = objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(panel::CREATOR_URL)) {
-                    NSWorkspace::sharedWorkspace().openURL(&url);
-                }
+                open_link(panel::CREATOR_URL);
+                return;
+            }
+            PanelAction::CheckUpdates => {
+                self.panel.close();
+                open_link(&panel::updates_url());
                 return;
             }
             PanelAction::ShowLog => {

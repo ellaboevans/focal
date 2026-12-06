@@ -67,6 +67,8 @@ pub enum PanelAction {
     ShowLog,
     /// Open the creator's LinkedIn profile.
     FollowCreator,
+    /// Open the changelog, which says whether a newer Focal is out.
+    CheckUpdates,
     /// "Reset" on a card of the More page (see `more::reset`): the first
     /// press asks, a second within a few seconds resets.
     Reset(usize),
@@ -141,6 +143,13 @@ pub fn pop_window_menu(menu: &objc2_app_kit::NSMenu, view: &NSView) {
 
 /// The creator's LinkedIn profile, linked from the About card.
 pub const CREATOR_URL: &str = "https://www.linkedin.com/in/evanselabo";
+
+/// The changelog, told which version is running. Focal makes no network
+/// requests (ADR-026), so it can't check for updates itself: the page, in
+/// the browser, compares this version with the latest release.
+pub fn updates_url() -> String {
+    format!("https://tryfocal.elabo.me/changelog?have={}", env!("CARGO_PKG_VERSION"))
+}
 
 const WIDTH: CGFloat = 344.0;
 const PAD: CGFloat = 14.0;
@@ -458,6 +467,10 @@ define_class!(
         #[unsafe(method(followCreator:))]
         fn follow_creator(&self, _s: Option<&AnyObject>) {
             app::panel_action(PanelAction::FollowCreator);
+        }
+        #[unsafe(method(checkUpdates:))]
+        fn check_updates(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::CheckUpdates);
         }
         #[unsafe(method(showLog:))]
         fn show_log(&self, _s: Option<&AnyObject>) {
