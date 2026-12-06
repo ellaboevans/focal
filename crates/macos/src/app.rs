@@ -19,11 +19,12 @@ use objc2_app_kit::{
     NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
     NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceSessionDidResignActiveNotification,
-    NSWorkspaceWillSleepNotification,
+    NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSTimer};
 
 use focal_core::color::Rgb;
+use focal_core::plan::Environment;
 use focal_core::settings::{self, Edge, SettingsFile, Texture};
 use focal_core::shake::{Gestures, Sample};
 use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
@@ -380,6 +381,7 @@ impl Controller {
             mono: s.effect.monochrome > 0,
             gradient: (s.gradient.edge != Edge::None).then_some(s.gradient.edge),
             toggle_hint: self.engine.resolved().hotkeys.toggle.map(|h| h.to_string()),
+            blur_unavailable: status.blur_unavailable,
             settings: s.clone(),
         }
     }
@@ -771,6 +773,7 @@ pub fn run() {
         rebuild_timer: None,
     };
     controller.update_sampler();
+    controller.engine.set_environment(display_environment());
     for action in controller.engine.startup_actions() {
         controller.run_action(action);
     }
@@ -811,6 +814,13 @@ pub fn run() {
             observe(&default, NSApplicationDidChangeScreenParametersNotification, || {
                 with(|c| c.schedule_rebuild("displays changed"));
             }),
+            observe(&ws, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification, || {
+                with(|c| {
+                    c.engine.set_environment(display_environment());
+                    c.render();
+                    c.update_status(true);
+                });
+            }),
             observe(&default, NSSystemColorsDidChangeNotification, || {
                 with(Controller::render);
             }),
@@ -822,4 +832,15 @@ pub fn run() {
     let _timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(TICK, true, &tick) };
     with(Controller::request_observation);
     app.run();
+}
+
+/// The display preferences that change what Focal can draw (ADR-032):
+/// Reduce Transparency and Increase Contrast in System Settings ›
+/// Accessibility › Display.
+fn display_environment() -> Environment {
+    let ws = NSWorkspace::sharedWorkspace();
+    Environment {
+        reduce_transparency: ws.accessibilityDisplayShouldReduceTransparency(),
+        increase_contrast: ws.accessibilityDisplayShouldIncreaseContrast(),
+    }
 }

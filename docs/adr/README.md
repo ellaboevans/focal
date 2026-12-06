@@ -4,7 +4,7 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 
 **Phase 0 status (2026-12-05):** the macOS spikes are complete.
 - **Accepted:** 26 ADRs. 14 were confirmed by spikes, with what changed recorded in a "Phase 0 outcome" section (or, for 019 and 033, an "Update after spike" section). 12 are design decisions that no spike tests.
-- **Proposed:** 7. Five wait on the Windows spikes (006, 007, 008, 024, 025). Two wait on manual macOS checks (028 Spaces/full-screen, 032 Reduce Transparency).
+- **Proposed:** 7. Five wait on the Windows spikes (006, 007, 008, 024, 025). Two wait on manual macOS checks (028 Spaces/full-screen, 032 Reduce Transparency, which is built and needs a check with the setting on).
 
 | # | Title | Area | Depends on spike | Status |
 |---|---|---|---|---|

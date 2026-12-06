@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::command::{Command, Source, Suspension};
 use crate::geometry::{App, Snapshot};
-use crate::plan::{Bypass, Plan, plan};
+use crate::plan::{Bypass, Environment, Plan, plan};
 use crate::settings::{Resolved, ResolvedHotkeys, Settings};
 
 /// Side effects the adapter must carry out.
@@ -27,6 +27,9 @@ pub struct Status {
     pub suspended: Vec<Suspension>,
     pub bypass: Option<Bypass>,
     pub frontmost: Option<App>,
+    /// The blur can't be drawn now (Reduce Transparency is on), so the
+    /// overlay is blur-free with a tint.
+    pub blur_unavailable: bool,
 }
 
 pub struct Engine {
@@ -35,12 +38,20 @@ pub struct Engine {
     enabled: bool,
     suspensions: BTreeSet<Suspension>,
     snapshot: Snapshot,
+    environment: Environment,
 }
 
 impl Engine {
     pub fn new(settings: Settings, resolved: Resolved) -> Self {
         let enabled = settings.general.start_enabled;
-        Self { settings, resolved, enabled, suspensions: BTreeSet::new(), snapshot: Snapshot::default() }
+        Self {
+            settings,
+            resolved,
+            enabled,
+            suspensions: BTreeSet::new(),
+            snapshot: Snapshot::default(),
+            environment: Environment::default(),
+        }
     }
 
     /// Actions to run once at start-up.
@@ -75,8 +86,22 @@ impl Engine {
         &self.snapshot
     }
 
+    /// The system display preferences, as the adapter last read them.
+    pub fn set_environment(&mut self, environment: Environment) {
+        if environment != self.environment {
+            log::info!("display preferences: {environment:?}");
+        }
+        self.environment = environment;
+    }
+
+    pub fn environment(&self) -> Environment {
+        self.environment
+    }
+
     pub fn plan(&self) -> Plan {
-        plan(&self.settings, &self.resolved, &self.snapshot, self.active())
+        let mut p = plan(&self.settings, &self.resolved, &self.snapshot, self.active());
+        p.effect = self.environment.adapt(p.effect);
+        p
     }
 
     pub fn status(&self) -> Status {
@@ -85,6 +110,7 @@ impl Engine {
             suspended: self.suspensions.iter().copied().collect(),
             bypass: self.plan().bypass,
             frontmost: self.snapshot.frontmost.clone(),
+            blur_unavailable: self.environment.blur_unavailable() && !self.settings.effect.blur_free,
         }
     }
 
@@ -178,6 +204,19 @@ mod tests {
         e.handle(Command::Toggle, Source::Gesture);
         e.handle(Command::Toggle, Source::Gesture);
         assert!(e.plan().overlays[0].visible);
+    }
+
+    #[test]
+    fn reduce_transparency_draws_a_tint_and_says_so() {
+        let mut e = engine();
+        assert!(!e.plan().effect.blur_free);
+        e.set_environment(Environment { reduce_transparency: true, increase_contrast: false });
+        assert!(e.plan().effect.blur_free);
+        assert!(e.status().blur_unavailable);
+        assert!(!e.settings().effect.blur_free, "the file is left alone");
+        e.set_environment(Environment::default());
+        assert!(!e.plan().effect.blur_free);
+        assert!(!e.status().blur_unavailable);
     }
 
     #[test]

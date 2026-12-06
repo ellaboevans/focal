@@ -117,6 +117,7 @@ pub fn describe(status: &Status) -> String {
         .into();
     }
     match &status.bypass {
+        None if status.blur_unavailable => "Tint is on: Reduce Transparency stops the blur".into(),
         None => "Blur is on".into(),
         Some(Bypass::IgnoredApp(_)) => format!("Paused: {} is ignored", app_name(status)),
         Some(Bypass::NoFocusedWindow) => format!("Paused: {} has no window", app_name(status)),

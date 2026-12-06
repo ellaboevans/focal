@@ -109,6 +109,46 @@ pub struct Plan {
     pub bypass: Option<Bypass>,
 }
 
+/// System display preferences that change how the effect can be drawn
+/// (ADR-032). The adapter reads them and keeps them current.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Environment {
+    /// macOS Reduce Transparency (Windows: transparency effects off). The
+    /// system then draws blur materials as flat grey, so there is no blur.
+    pub reduce_transparency: bool,
+    /// Increase Contrast (Windows: a high-contrast theme).
+    pub increase_contrast: bool,
+}
+
+/// With no blur, a tint at least this strong still sets the focused window
+/// apart (about half the strongest tint).
+const NO_BLUR_TINT_FLOOR: f64 = 0.3;
+/// Increase Contrast: a little tint always, so the focused window's edges
+/// stay clear against the blur.
+const CONTRAST_TINT_FLOOR: f64 = 0.12;
+
+impl Environment {
+    /// Whether the user's blur can't be drawn now (and blur-free stands in).
+    pub fn blur_unavailable(&self) -> bool {
+        self.reduce_transparency
+    }
+
+    /// `effect` as it can be drawn under these preferences.
+    pub fn adapt(&self, mut effect: EffectParams) -> EffectParams {
+        if self.reduce_transparency {
+            effect.blur_free = true;
+            effect.tint_alpha = effect.tint_alpha.max(NO_BLUR_TINT_FLOOR);
+        }
+        if self.increase_contrast {
+            effect.tint_alpha = effect.tint_alpha.max(CONTRAST_TINT_FLOOR);
+            // Grain and frost blur the line between window and background.
+            effect.texture = Texture::None;
+            effect.texture_alpha = 0.0;
+        }
+        effect
+    }
+}
+
 pub const MIN_RADIUS: f64 = 0.5;
 pub const MAX_RADIUS: f64 = 80.0;
 const MAX_TINT_ALPHA: f64 = 0.6;
@@ -382,5 +422,28 @@ mod tests {
         let e = effect_params(&s, &r);
         assert!((e.tint_alpha - 0.3).abs() < 1e-9);
         assert_eq!(e.desaturate, 1.0);
+    }
+
+    #[test]
+    fn environment_adapts_the_effect() {
+        let mut s = Settings::default();
+        s.effect.texture = Texture::Grain;
+        s.effect.tint_opacity = 0;
+        let r = resolved(&mut s);
+        let base = effect_params(&s, &r);
+        assert_eq!(Environment::default().adapt(base), base, "no preferences, no change");
+
+        let reduced = Environment { reduce_transparency: true, ..Default::default() };
+        let e = reduced.adapt(base);
+        assert!(e.blur_free, "no blur can be drawn");
+        assert!(e.tint_alpha >= NO_BLUR_TINT_FLOOR, "a tint still marks the focused window");
+        assert!(reduced.blur_unavailable());
+
+        let contrast = Environment { increase_contrast: true, ..Default::default() };
+        let e = contrast.adapt(base);
+        assert!(!e.blur_free);
+        assert!(e.tint_alpha >= CONTRAST_TINT_FLOOR);
+        assert_eq!((e.texture, e.texture_alpha), (Texture::None, 0.0));
+        assert!(!contrast.blur_unavailable());
     }
 }

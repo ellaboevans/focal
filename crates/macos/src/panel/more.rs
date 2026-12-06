@@ -441,7 +441,15 @@ pub struct More {
     target: Retained<Target>,
     /// The look last painted: dark mode, more contrast.
     palette_look: Option<(bool, bool)>,
+    /// The Blur-free row's caption, which says why the switch is locked on
+    /// while Reduce Transparency is on.
+    blur_free_detail: Option<Retained<NSTextField>>,
+    /// Whether the blur could be drawn when the Blur-free row was last shown.
+    blur_unavailable: Option<bool>,
 }
+
+/// The Blur-free caption while macOS draws no blur (ADR-032).
+const BLUR_FREE_FORCED: &str = "On while Reduce Transparency is on";
 
 /// Views and their frames within a row.
 type Placed = Vec<(Retained<NSView>, objc2_foundation::NSRect)>;
@@ -500,6 +508,7 @@ impl More {
 
         let mut inks = vec![header_title.clone()];
         let mut subs = vec![header_sub.clone()];
+        let mut blur_free_detail = None;
         let mut icons = vec![];
         let mut chips = vec![back.clone()];
         let mut controls = Vec::new();
@@ -612,6 +621,9 @@ impl More {
                             let dl = label(mtm, d, 12.0, unsafe { NSFontWeightRegular });
                             ax::decorative(&dl);
                             subs.push(dl.clone());
+                            if row.field == Field::BlurFree {
+                                blur_free_detail = Some(dl.clone());
+                            }
                             items.push((as_view(&dl), rect(0.0, 20.0, ROW_W - 52.0, 17.0)));
                         }
                         items.push((as_view(&sw), rect(ROW_W - sw_w, (h - sw_h) / 2.0, sw_w, sw_h)));
@@ -750,6 +762,8 @@ impl More {
             cards,
             inks,
             subs,
+            blur_free_detail,
+            blur_unavailable: None,
             icons,
             chips,
             swatches,
@@ -911,7 +925,7 @@ impl More {
     }
 
     /// Show `s`. Controls being dragged are left alone by AppKit.
-    pub fn update(&mut self, s: &Settings, look: (bool, bool), p: &Palette) {
+    pub fn update(&mut self, s: &Settings, blur_unavailable: bool, look: (bool, bool), p: &Palette) {
         let recolour = self.palette_look != Some(look);
         if recolour {
             for l in &self.inks {
@@ -950,7 +964,21 @@ impl More {
         for (row, control) in ROWS.iter().zip(&self.controls) {
             let v = value(s, row.field);
             match control {
-                Control::Switch(sw) => sw.setState(if v != 0 { NSControlStateValueOn } else { NSControlStateValueOff }),
+                Control::Switch(sw) => {
+                    // With Reduce Transparency on there is no blur to draw, so
+                    // Blur-free is on whatever the file says, and locked.
+                    let forced = row.field == Field::BlurFree && blur_unavailable;
+                    sw.setState(if v != 0 || forced { NSControlStateValueOn } else { NSControlStateValueOff });
+                    if row.field == Field::BlurFree && self.blur_unavailable != Some(blur_unavailable) {
+                        sw.setEnabled(!blur_unavailable);
+                        let detail = if blur_unavailable { BLUR_FREE_FORCED } else { row.detail.unwrap_or_default() };
+                        sw.setAccessibilityHelp(Some(&NSString::from_str(detail)));
+                        if let Some(l) = &self.blur_free_detail {
+                            l.setStringValue(&NSString::from_str(detail));
+                        }
+                        self.blur_unavailable = Some(blur_unavailable);
+                    }
+                }
                 Control::Slider(sl, l, fmt) => {
                     sl.setDoubleValue(v as f64);
                     let text = fmt(v);

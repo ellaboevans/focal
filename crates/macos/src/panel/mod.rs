@@ -85,6 +85,9 @@ pub struct PanelState {
     pub mono: bool,
     pub gradient: Option<Edge>,
     pub toggle_hint: Option<String>,
+    /// macOS draws no blur now (Reduce Transparency is on): the overlay is
+    /// a tint, so the blur controls are locked.
+    pub blur_unavailable: bool,
     pub settings: Settings,
 }
 
@@ -1287,7 +1290,7 @@ impl Panel {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if self.on_more {
-            self.more.update(&state.settings, look, &p);
+            self.more.update(&state.settings, state.blur_unavailable, look, &p);
         }
 
         self.iris.show(state.enabled, state.blur, &p);
@@ -1342,8 +1345,12 @@ impl Panel {
 
         paint(&self.card, &p.tile, &p.tile_edge);
         self.target.ivars().updating.set(true);
-        for (row, value) in self.sliders.iter().zip([state.blur, state.tint, state.texture_strength]) {
+        for (i, (row, value)) in self.sliders.iter().zip([state.blur, state.tint, state.texture_strength]).enumerate() {
             row.slider.setDoubleValue(value as f64);
+            if i == 0 {
+                // Reduce Transparency: there is no blur to set.
+                row.slider.setEnabled(!state.blur_unavailable);
+            }
             row.value.setStringValue(&NSString::from_str(&value.to_string()));
             row.value.setTextColor(Some(&p.sub));
             for l in &row.labels {
