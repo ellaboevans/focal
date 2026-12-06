@@ -19,7 +19,7 @@ use objc2_app_kit::{
     NSEventMask, NSFont, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold, NSGlassEffectView, NSImage,
     NSImageScaling, NSImageView, NSLineBreakMode, NSPanel, NSRunningApplication, NSScreen, NSSlider, NSStatusWindowLevel,
     NSTextAlignment, NSTextField, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-    NSVisualEffectView, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSVisualEffectView, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFRetained, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGColor, CGMutablePath};
@@ -144,6 +144,13 @@ define_class!(
     struct Margin;
 
     impl Margin {
+        /// Measured from the top, so the glass keeps its top edge when the
+        /// window grows or shrinks for the other page.
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, _event: &NSEvent) {
             app::close_panel();
@@ -527,6 +534,9 @@ impl Panel {
                 | NSWindowCollectionBehavior::FullScreenAuxiliary
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
+        // Appear and disappear at once: AppKit's own fade showed the
+        // last page's frame for a moment before the new one.
+        window.setAnimationBehavior(NSWindowAnimationBehavior::None);
 
         let margin: Retained<Margin> =
             unsafe { msg_send![super(mtm.alloc::<Margin>().set_ivars(())), initWithFrame: window_frame] };
@@ -755,7 +765,7 @@ impl Panel {
     }
 
     fn open(&mut self, anchor: NSRect, state: &PanelState, more: bool) {
-        self.set_page(more, false);
+        self.set_page(more);
         self.update(state);
         self.anchor = anchor;
         let size = self.window.frame().size;
@@ -773,6 +783,10 @@ impl Panel {
         }
         let y = anchor.origin.y - 6.0 - size.height;
         self.window.setFrameOrigin(NSPoint::new(x - MARGIN, y - MARGIN));
+        // Draw the new page before the window server shows the window, so
+        // no stale frame from last time flashes up first.
+        self.window.displayIfNeeded();
+        CATransaction::flush();
         self.window.makeKeyAndOrderFront(None);
         // A click anywhere else closes it. Global monitors see other apps'
         // mouse events without any permission.
@@ -790,7 +804,7 @@ impl Panel {
     }
 
     pub fn show_more(&mut self, state: &PanelState) {
-        self.set_page(true, true);
+        self.set_page(true);
         self.shown = None;
         self.update(state);
         self.more.scroll_to_top();
@@ -804,13 +818,14 @@ impl Panel {
 
     pub fn show_quick(&mut self, state: &PanelState) {
         self.stop_recording();
-        self.set_page(false, true);
+        self.set_page(false);
         self.shown = None;
         self.update(state);
     }
 
-    /// Swap the glass's content and resize, keeping the top edge.
-    fn set_page(&mut self, more: bool, animate: bool) {
+    /// Swap the glass's content and resize at once, keeping the top edge.
+    /// An animated resize looked like the page sliding in from the top.
+    fn set_page(&mut self, more: bool) {
         self.on_more = more;
         let height = if more { MORE_HEIGHT } else { self.quick.frame().size.height };
         let view: &NSView = if more { &self.more.view } else { &self.quick };
@@ -827,8 +842,11 @@ impl Panel {
         let top = old.origin.y + old.size.height;
         let size = NSSize::new(WIDTH + 2.0 * MARGIN, height + 2.0 * MARGIN);
         let frame = NSRect::new(NSPoint::new(old.origin.x, top - size.height), size);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
         self.glass.setFrame(rect(MARGIN, MARGIN, WIDTH, height));
-        self.window.setFrame_display_animate(frame, true, animate && self.is_open());
+        self.window.setFrame_display(frame, true);
+        CATransaction::commit();
     }
 
     /// Wait for a shortcut for row `i`: the next key press with modifiers
@@ -886,6 +904,11 @@ impl Panel {
         self.window.orderOut(None);
         if let Some(m) = self.monitor.take() {
             unsafe { NSEvent::removeMonitor(&m) };
+        }
+        // Next time it opens on the quick page: switch now, while hidden,
+        // rather than as it appears.
+        if self.on_more {
+            self.set_page(false);
         }
     }
 
