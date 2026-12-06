@@ -91,6 +91,11 @@ pub fn observe(own_pid: i32) -> Observation {
     obs
 }
 
+/// Whether window `id` still exists, on any Space. Safe from any thread.
+pub fn window_exists(id: u64) -> bool {
+    CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, id as u32).is_some_and(|list| list.count() > 0)
+}
+
 /// What a mouse click landed on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {

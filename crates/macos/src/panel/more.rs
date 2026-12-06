@@ -1,7 +1,7 @@
 //! "More settings": every option, in the panel's glass, scrolling under a
 //! header with a back arrow. Controls are built once and updated in place,
-//! so a redraw never interrupts a drag. Only the ignored-apps card is
-//! rebuilt, when its list changes.
+//! so a redraw never interrupts a drag. Only the ignored-apps, app-groups
+//! and pinned-windows cards are rebuilt, when their lists change.
 
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, Message, msg_send, sel};
@@ -16,9 +16,9 @@ use std::rc::Rc;
 
 use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
-use focal_core::settings::{ClickAction, DisplayMode, Edge, Reveal, ScreenCorner, Settings, Texture};
+use focal_core::settings::{ClickAction, DisplayMode, Edge, Group, Reveal, ScreenCorner, Settings, Texture};
 
-use super::{Content, Palette, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
+use super::{Content, Palette, Pinned, Section, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
 
 /// A setting with a switch, slider or segmented control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,14 +287,54 @@ pub fn swatch_name(i: usize) -> Option<String> {
     PRESETS.get(i - 1).map(|(name, _)| (*name).to_string())
 }
 
-pub const SHORTCUTS: [&str; 3] = ["Turn the blur on or off", "Ignore the app in front", "Open settings"];
+pub const SHORTCUTS: [&str; 4] = ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front"];
 
 pub fn shortcut_spec(s: &Settings, i: usize) -> &str {
-    [&s.hotkeys.toggle, &s.hotkeys.ignore_app, &s.hotkeys.settings][i]
+    [&s.hotkeys.toggle, &s.hotkeys.ignore_app, &s.hotkeys.settings, &s.hotkeys.pin][i]
 }
 
 pub fn set_shortcut(s: &mut Settings, i: usize, spec: String) {
-    *[&mut s.hotkeys.toggle, &mut s.hotkeys.ignore_app, &mut s.hotkeys.settings][i] = spec;
+    *[&mut s.hotkeys.toggle, &mut s.hotkeys.ignore_app, &mut s.hotkeys.settings, &mut s.hotkeys.pin][i] = spec;
+}
+
+/// A group's title: its name, or its apps' names joined.
+fn group_title(g: &Group) -> String {
+    if !g.name.trim().is_empty() {
+        return g.name.trim().to_string();
+    }
+    g.apps.iter().map(|id| app_name(id)).collect::<Vec<_>>().join(" + ")
+}
+
+/// Running regular apps other than Focal, as (bundle ID, name), by name.
+fn running_apps() -> Vec<(String, String)> {
+    let own = std::process::id() as i32;
+    let mut apps: Vec<(String, String)> = NSWorkspace::sharedWorkspace()
+        .runningApplications()
+        .iter()
+        .filter(|a| a.activationPolicy() == objc2_app_kit::NSApplicationActivationPolicy::Regular && a.processIdentifier() != own)
+        .filter_map(|a| {
+            let id = a.bundleIdentifier()?.to_string();
+            let name = a.localizedName().map(|n| n.to_string()).unwrap_or_else(|| id.clone());
+            Some((id, name))
+        })
+        .collect();
+    apps.sort_by_key(|(_, name)| name.to_lowercase());
+    apps.dedup_by(|a, b| a.0 == b.0);
+    apps
+}
+
+/// Fill a pull-down with `title` (shown on the button) and `apps`.
+fn fill_pull_down(popup: &NSPopUpButton, title: &str, apps: &[(String, String)]) {
+    popup.removeAllItems();
+    popup.addItemWithTitle(&NSString::from_str(title));
+    for (_, name) in apps {
+        popup.addItemWithTitle(&NSString::from_str(name));
+    }
+}
+
+/// The tag of app `j`'s Remove button in group `g`.
+pub fn group_app_tag(g: usize, j: usize) -> isize {
+    (g * 1000 + j) as isize
 }
 
 fn shortcut_text(spec: &str) -> String {
@@ -320,7 +360,7 @@ pub fn app_name(id: &str) -> String {
     named().unwrap_or_else(|| id.rsplit('.').next().unwrap_or(id).to_string())
 }
 
-fn app_icon(id: &str) -> Option<Retained<objc2_app_kit::NSImage>> {
+pub fn app_icon(id: &str) -> Option<Retained<objc2_app_kit::NSImage>> {
     let ws = NSWorkspace::sharedWorkspace();
     let url = ws.URLForApplicationWithBundleIdentifier(&NSString::from_str(id))?;
     let path = url.path()?;
@@ -512,6 +552,24 @@ pub struct More {
     add_app: Retained<NSPopUpButton>,
     /// Bundle IDs behind the "Add a running app" items, after the title.
     pub running: Vec<String>,
+    /// The app-groups card is rebuilt when the groups or running apps change.
+    groups_card: Card,
+    groups_shown: Option<(Vec<Group>, Vec<String>, Option<usize>)>,
+    group_rows: Vec<Retained<NSView>>,
+    /// Each group's name field, in order.
+    name_fields: Vec<Retained<NSTextField>>,
+    /// The group showing its apps and buttons, if any.
+    pub open_group: Option<usize>,
+    /// The pinned-windows card is rebuilt when the pins change.
+    pins_card: Card,
+    pins_shown: Option<(Vec<Pinned>, String)>,
+    pin_rows: Vec<Retained<NSView>>,
+    /// "Pin a window…": the window menu drops from it.
+    pub picker: Option<Retained<Tile>>,
+    /// Bundle IDs behind each group's "Add an app" items, after the title.
+    pub group_choices: Vec<Vec<String>>,
+    /// Bundle IDs behind the "New group with" items, after the title.
+    pub new_group_choices: Vec<String>,
     recording: Option<usize>,
     target: Retained<Target>,
     /// The look last painted: dark mode, more contrast.
@@ -782,7 +840,8 @@ impl More {
         // Shortcuts: click to record.
         let card = new_card("SHORTCUTS");
         let mut keys = Vec::new();
-        let h = CARD_PAD * 2.0 + 3.0 * 28.0 + 2.0 * 10.0;
+        let n = SHORTCUTS.len() as CGFloat;
+        let h = CARD_PAD * 2.0 + n * 28.0 + (n - 1.0) * 10.0;
         card.view.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
         for (i, name) in SHORTCUTS.iter().enumerate() {
             let top = CARD_PAD + i as CGFloat * 38.0;
@@ -838,12 +897,23 @@ impl More {
             add_app.setAction(Some(sel!(addIgnored:)));
         }
 
+        // App groups: rows built in `show_groups`.
+        let groups_card = new_card("APP GROUPS");
+        subs.push(groups_card.title.clone());
+        // Pinned windows: rows built in `show_pins`.
+        let pins_card = new_card("PINNED WINDOWS");
+        subs.push(pins_card.title.clone());
+
         // In the order they show (see `layout`), which is the order
         // VoiceOver reads them: each heading, its Reset, then its card.
         for (i, c) in cards.iter().enumerate() {
             if i == 6 {
                 doc.addSubview(&ignored_card.title);
                 doc.addSubview(&ignored_card.view);
+                doc.addSubview(&groups_card.title);
+                doc.addSubview(&groups_card.view);
+                doc.addSubview(&pins_card.title);
+                doc.addSubview(&pins_card.view);
             }
             doc.addSubview(&c.title);
             if let Some((t, _)) = resets.get(i) {
@@ -889,6 +959,17 @@ impl More {
             ignored_rows: Vec::new(),
             add_app,
             running: Vec::new(),
+            groups_card,
+            groups_shown: None,
+            group_rows: Vec::new(),
+            name_fields: Vec::new(),
+            open_group: None,
+            pins_card,
+            pins_shown: None,
+            pin_rows: Vec::new(),
+            picker: None,
+            group_choices: Vec::new(),
+            new_group_choices: Vec::new(),
             recording: None,
             target: target.retain(),
             palette_look: None,
@@ -897,12 +978,14 @@ impl More {
         more
     }
 
-    /// Stack the cards top to bottom, the ignored apps last.
+    /// Stack the cards top to bottom: the settings cards, then ignored
+    /// apps, app groups and pinned windows, then shortcuts and about.
     fn layout(&self) {
         // Room above the first heading for its Reset chip, which stands a
         // little taller than the heading.
         let mut y = 10.0;
-        for c in self.cards.iter().take(6).chain(std::iter::once(&self.ignored_card)).chain(self.cards.iter().skip(6)) {
+        let lists = [&self.ignored_card, &self.groups_card, &self.pins_card];
+        for c in self.cards.iter().take(6).chain(lists).chain(self.cards.iter().skip(6)) {
             c.title.setFrame(rect(PAD + 14.0, y, CARD_W - 28.0, 15.0));
             if let Some((t, _)) = self.cards.iter().position(|k| std::ptr::eq(k, c)).and_then(|i| self.resets.get(i)) {
                 t.setFrame(rect(PAD + CARD_W - 6.0 - 64.0, y - 5.0, 64.0, 22.0));
@@ -958,6 +1041,87 @@ impl More {
         self.doc.scrollPoint(objc2_foundation::NSPoint::new(0.0, 0.0));
     }
 
+    /// Scroll so `section`'s card heading is at the top.
+    pub fn scroll_to(&self, section: Section) {
+        let card = match section {
+            Section::Groups => &self.groups_card,
+            Section::Pins => &self.pins_card,
+        };
+        let y = (card.title.frame().origin.y - 10.0).max(0.0);
+        self.doc.scrollPoint(objc2_foundation::NSPoint::new(0.0, y));
+    }
+
+    /// Rebuild the pinned-windows card: each window with Unpin, then "Pin a
+    /// window…" (a menu of the windows on screen) and, with more than one,
+    /// "Unpin all".
+    fn show_pins(&mut self, pinned: &[Pinned], shortcut: &str, p: &Palette) {
+        for v in self.pin_rows.drain(..) {
+            v.removeFromSuperview();
+        }
+        let mtm = self.mtm;
+        let target = self.target.clone();
+        let card = self.pins_card.view.clone();
+        const ROW: CGFloat = 36.0;
+        const HINT: CGFloat = 52.0;
+        let list = if pinned.is_empty() { HINT } else { pinned.len() as CGFloat * ROW + 6.0 };
+        let h = CARD_PAD * 2.0 + list + 28.0;
+        card.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
+        let at = |top: CGFloat, height: CGFloat| h - top - height;
+        let mut top = CARD_PAD;
+        let mut rows: Vec<Retained<NSView>> = Vec::new();
+        let wrapped = |text: &str, frame: NSRect| {
+            let l = label(mtm, text, 12.0, unsafe { NSFontWeightRegular });
+            l.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByWordWrapping);
+            l.setMaximumNumberOfLines(3);
+            l.setFrame(frame);
+            l.setTextColor(Some(&p.sub));
+            l
+        };
+        if pinned.is_empty() {
+            let text = format!("A pinned window stays sharp whatever app you use. Pick one below, or pin the one in front with {shortcut}.");
+            let l = wrapped(&text, rect(CARD_PAD, at(top, 44.0), ROW_W, 44.0));
+            card.addSubview(&l);
+            rows.push(as_view(&l));
+            top += HINT;
+        }
+        for (i, pin) in pinned.iter().enumerate() {
+            let icon = NSImageView::initWithFrame(mtm.alloc(), rect(CARD_PAD, at(top, 26.0), 26.0, 26.0));
+            icon.setImage(pin.app.as_deref().and_then(app_icon).as_deref());
+            ax::decorative(&icon);
+            let l = label(mtm, &pin.name, 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+            l.setFrame(rect(CARD_PAD + 36.0, at(top, 19.0) - 3.0, ROW_W - 36.0 - 90.0, 19.0));
+            l.setTextColor(Some(&p.ink));
+            l.setToolTip(Some(&NSString::from_str(&pin.name)));
+            let (t, tl) = small_button(mtm, rect(CARD_PAD + ROW_W - 80.0, at(top, 26.0), 80.0, 26.0), "Unpin", &target, sel!(unpinWindow:));
+            t.setTag(i as isize);
+            t.setAccessibilityLabel(Some(&NSString::from_str(&format!("Unpin {}", pin.name))));
+            super::paint(&t, &p.tile, &p.tile_edge);
+            tl.setTextColor(Some(&p.ink));
+            add(&card, &[&icon, &l, &t]);
+            rows.extend([as_view(&icon), as_view(&l), as_view(&t)]);
+            top += ROW;
+        }
+        if !pinned.is_empty() {
+            top += 6.0;
+        }
+        let (t, tl) = small_button(mtm, rect(CARD_PAD, at(top, 26.0), 150.0, 26.0), "Pin a window…", &target, sel!(pinPicker:));
+        t.setAccessibilityHelp(Some(ns_string!("Shows a menu of windows to pin")));
+        super::paint(&t, &p.tile, &p.tile_edge);
+        tl.setTextColor(Some(&p.ink));
+        card.addSubview(&t);
+        rows.push(as_view(&t));
+        self.picker = Some(t);
+        if pinned.len() > 1 {
+            let (t, tl) = small_button(mtm, rect(CARD_PAD + ROW_W - 80.0, at(top, 26.0), 80.0, 26.0), "Unpin all", &target, sel!(unpinAll:));
+            super::paint(&t, &p.tile, &p.tile_edge);
+            tl.setTextColor(Some(&p.ink));
+            card.addSubview(&t);
+            rows.push(as_view(&t));
+        }
+        self.pin_rows = rows;
+        self.layout();
+    }
+
     /// Rebuild the ignored-apps card for `ids`.
     fn show_ignored(&mut self, ids: &[String], p: &Palette) {
         for v in self.ignored_rows.drain(..) {
@@ -1000,22 +1164,163 @@ impl More {
         self.layout();
     }
 
+    /// Rebuild the app-groups card. Each group is one line: its name (type
+    /// to rename), its apps' icons and an arrow. The open group (one at a
+    /// time) also lists its apps with Remove, and "Add an app…" and Delete.
+    /// Then "New group with…" starts another.
+    fn show_groups(&mut self, groups: &[Group], running: &[(String, String)], p: &Palette) {
+        for v in self.group_rows.drain(..) {
+            v.removeFromSuperview();
+        }
+        self.name_fields.clear();
+        let mtm = self.mtm;
+        let target = self.target.clone();
+        let card = self.groups_card.view.clone();
+        const LINE: CGFloat = 36.0;
+        const APP: CGFloat = 34.0;
+        const ADD: CGFloat = 36.0;
+        const GAP: CGFloat = 6.0;
+        const HINT: CGFloat = 52.0;
+        const ICON: CGFloat = 22.0;
+        const MAX_ICONS: usize = 5;
+        let open = self.open_group.filter(|g| *g < groups.len());
+        let block = |g: usize, group: &Group| {
+            LINE + if open == Some(g) { group.apps.len() as CGFloat * APP + ADD } else { 0.0 } + GAP
+        };
+        let blocks: CGFloat = groups.iter().enumerate().map(|(g, group)| block(g, group)).sum();
+        let h = CARD_PAD * 2.0 + if groups.is_empty() { HINT } else { blocks } + 26.0;
+        card.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
+        // Rows go top-down; the card is not flipped.
+        let at = |top: CGFloat, height: CGFloat| h - top - height;
+        let mut top = CARD_PAD;
+        let mut rows: Vec<Retained<NSView>> = Vec::new();
+        if groups.is_empty() {
+            let l = label(mtm, "Apps in a group stay sharp together: use one and the others' front windows stay clear too.", 12.0, unsafe { NSFontWeightRegular });
+            l.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByWordWrapping);
+            l.setMaximumNumberOfLines(3);
+            l.setFrame(rect(CARD_PAD, at(top, 44.0), ROW_W, 44.0));
+            l.setTextColor(Some(&p.sub));
+            card.addSubview(&l);
+            rows.push(as_view(&l));
+            top += HINT;
+        }
+        self.group_choices.clear();
+        for (g, group) in groups.iter().enumerate() {
+            let is_open = open == Some(g);
+            let title = group_title(group);
+            // The name: type to rename; Return or clicking away saves it.
+            let name = NSTextField::initWithFrame(mtm.alloc(), rect(CARD_PAD, at(top, 26.0) - 4.0, 140.0, 26.0));
+            name.setStringValue(&NSString::from_str(group.name.trim()));
+            name.setPlaceholderString(Some(ns_string!("Name this group")));
+            name.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold })));
+            name.setBezeled(true);
+            name.setBezelStyle(objc2_app_kit::NSTextFieldBezelStyle::RoundedBezel);
+            name.setTag(g as isize);
+            name.setAccessibilityLabel(Some(&NSString::from_str(&format!("Name of the group {title}"))));
+            if let Some(c) = name.cell() {
+                c.setSendsActionOnEndEditing(true);
+            }
+            unsafe {
+                name.setTarget(Some(&target));
+                name.setAction(Some(sel!(renameGroup:)));
+            }
+            card.addSubview(&name);
+            rows.push(as_view(&name));
+            self.name_fields.push(name);
+            // Its apps, as icons.
+            let mut x = CARD_PAD + 150.0;
+            for id in group.apps.iter().take(MAX_ICONS) {
+                let icon = NSImageView::initWithFrame(mtm.alloc(), rect(x, at(top, ICON) - 2.0, ICON, ICON));
+                icon.setImage(app_icon(id).as_deref());
+                icon.setToolTip(Some(&NSString::from_str(&app_name(id))));
+                ax::decorative(&icon);
+                card.addSubview(&icon);
+                rows.push(as_view(&icon));
+                x += ICON + 3.0;
+            }
+            if group.apps.len() > MAX_ICONS {
+                let more = label(mtm, &format!("+{}", group.apps.len() - MAX_ICONS), 12.0, unsafe { NSFontWeightRegular });
+                more.setFrame(rect(x + 2.0, at(top, 17.0) - 4.0, 30.0, 17.0));
+                more.setTextColor(Some(&p.sub));
+                card.addSubview(&more);
+                rows.push(as_view(&more));
+            }
+            // Open or close it.
+            let arrow = tile(mtm, rect(CARD_PAD + ROW_W - 28.0, at(top, 26.0) - 4.0, 28.0, 26.0), &target, sel!(toggleGroup:), "");
+            arrow.setTag(g as isize);
+            let glyph = symbol(mtm, if is_open { "chevron.up" } else { "chevron.down" }, 12.0);
+            glyph.setFrame(rect(7.0, 6.0, 14.0, 14.0));
+            glyph.setContentTintColor(Some(&p.ink));
+            arrow.addSubview(&glyph);
+            let spoken = format!("{} the group {title}", if is_open { "Close" } else { "Open" });
+            arrow.setAccessibilityLabel(Some(&NSString::from_str(&spoken)));
+            super::paint(&arrow, &p.tile, &p.tile_edge);
+            card.addSubview(&arrow);
+            rows.push(as_view(&arrow));
+            top += LINE;
+
+            let choices: Vec<(String, String)> = running.iter().filter(|(id, _)| !group.contains(id)).cloned().collect();
+            if is_open {
+                for (j, id) in group.apps.iter().enumerate() {
+                    let icon = NSImageView::initWithFrame(mtm.alloc(), rect(CARD_PAD + 8.0, at(top, 24.0), 24.0, 24.0));
+                    icon.setImage(app_icon(id).as_deref());
+                    ax::decorative(&icon);
+                    let app = app_name(id);
+                    let l = label(mtm, &app, 13.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+                    l.setFrame(rect(CARD_PAD + 40.0, at(top, 19.0) - 3.0, ROW_W - 40.0 - 90.0, 19.0));
+                    l.setTextColor(Some(&p.ink));
+                    let (t, tl) = small_button(mtm, rect(CARD_PAD + ROW_W - 80.0, at(top, 26.0), 80.0, 26.0), "Remove", &target, sel!(removeFromGroup:));
+                    t.setTag(group_app_tag(g, j));
+                    t.setAccessibilityLabel(Some(&NSString::from_str(&format!("Remove {app} from {title}"))));
+                    super::paint(&t, &p.tile, &p.tile_edge);
+                    tl.setTextColor(Some(&p.ink));
+                    add(&card, &[&icon, &l, &t]);
+                    rows.extend([as_view(&icon), as_view(&l), as_view(&t)]);
+                    top += APP;
+                }
+                let popup = NSPopUpButton::initWithFrame_pullsDown(mtm.alloc(), rect(CARD_PAD + 1.0, at(top, 26.0), 180.0, 26.0), true);
+                fill_pull_down(&popup, "Add an app…", &choices);
+                popup.setTag(g as isize);
+                popup.setAccessibilityLabel(Some(&NSString::from_str(&format!("Add a running app to {title}"))));
+                unsafe {
+                    popup.setTarget(Some(&target));
+                    popup.setAction(Some(sel!(addToGroup:)));
+                }
+                let (t, tl) = small_button(mtm, rect(CARD_PAD + ROW_W - 80.0, at(top, 26.0), 80.0, 26.0), "Delete", &target, sel!(deleteGroup:));
+                t.setTag(g as isize);
+                t.setAccessibilityLabel(Some(&NSString::from_str(&format!("Delete the group {title}"))));
+                super::paint(&t, &p.tile, &p.tile_edge);
+                tl.setTextColor(Some(&super::ns(0.95, 0.35, 0.3, 1.0)));
+                add(&card, &[&popup, &t]);
+                rows.extend([as_view(&popup), as_view(&t)]);
+                top += ADD;
+            }
+            self.group_choices.push(choices.into_iter().map(|(id, _)| id).collect());
+            top += GAP;
+        }
+        let popup = NSPopUpButton::initWithFrame_pullsDown(mtm.alloc(), rect(CARD_PAD + 1.0, at(top, 26.0), 200.0, 26.0), true);
+        fill_pull_down(&popup, "New group with…", running);
+        popup.setAccessibilityLabel(Some(ns_string!("Start a new app group with a running app")));
+        unsafe {
+            popup.setTarget(Some(&target));
+            popup.setAction(Some(sel!(newGroup:)));
+        }
+        card.addSubview(&popup);
+        rows.push(as_view(&popup));
+        self.new_group_choices = running.iter().map(|(id, _)| id.clone()).collect();
+        self.group_rows = rows;
+        self.layout();
+    }
+
+    /// Whether a group's name is being typed: the card must not be rebuilt
+    /// under it.
+    fn renaming(&self) -> bool {
+        self.name_fields.iter().any(|f| f.currentEditor().is_some())
+    }
+
     /// Refill "Add a running app" with regular apps not yet ignored.
-    fn refresh_running(&mut self, s: &Settings) {
-        let own = std::process::id() as i32;
-        let mut apps: Vec<(String, String)> = NSWorkspace::sharedWorkspace()
-            .runningApplications()
-            .iter()
-            .filter(|a| a.activationPolicy() == objc2_app_kit::NSApplicationActivationPolicy::Regular && a.processIdentifier() != own)
-            .filter_map(|a| {
-                let id = a.bundleIdentifier()?.to_string();
-                let name = a.localizedName().map(|n| n.to_string()).unwrap_or_else(|| id.clone());
-                Some((id, name))
-            })
-            .filter(|(id, _)| !s.is_ignored(id))
-            .collect();
-        apps.sort_by_key(|(_, name)| name.to_lowercase());
-        apps.dedup_by(|a, b| a.0 == b.0);
+    fn refresh_running(&mut self, s: &Settings, running: &[(String, String)]) {
+        let apps: Vec<(String, String)> = running.iter().filter(|(id, _)| !s.is_ignored(id)).cloned().collect();
         let ids: Vec<String> = apps.iter().map(|(id, _)| id.clone()).collect();
         if ids == self.running && self.add_app.numberOfItems() > 0 {
             return;
@@ -1034,7 +1339,7 @@ impl More {
     }
 
     /// Show `s`. Controls being dragged are left alone by AppKit.
-    pub fn update(&mut self, s: &Settings, blur_unavailable: bool, look: (bool, bool), p: &Palette) {
+    pub fn update(&mut self, s: &Settings, blur_unavailable: bool, pinned: &[Pinned], look: (bool, bool), p: &Palette) {
         let recolour = self.palette_look != Some(look);
         if recolour {
             for l in &self.inks {
@@ -1046,7 +1351,7 @@ impl More {
             for i in &self.icons {
                 i.setContentTintColor(Some(&p.ink));
             }
-            for c in self.cards.iter().chain(std::iter::once(&self.ignored_card)) {
+            for c in self.cards.iter().chain([&self.ignored_card, &self.groups_card, &self.pins_card]) {
                 super::paint(&c.view, &p.tile, &p.tile_edge);
             }
             for c in &self.chips {
@@ -1068,6 +1373,8 @@ impl More {
                 l.setTextColor(Some(&p.ink));
             }
             self.ignored_shown = None;
+            self.groups_shown = None;
+            self.pins_shown = None;
             self.palette_look = Some(look);
         }
         for (row, control) in ROWS.iter().zip(&self.controls) {
@@ -1162,7 +1469,20 @@ impl More {
             self.show_ignored(&s.rules.ignored_apps.clone(), p);
             self.ignored_shown = Some(s.rules.ignored_apps.clone());
         }
-        self.refresh_running(s);
+        let running = running_apps();
+        self.refresh_running(s, &running);
+        let ids: Vec<String> = running.iter().map(|(id, _)| id.clone()).collect();
+        let shortcut = shortcut_text(&s.hotkeys.pin);
+        let pins = (pinned.to_vec(), shortcut.clone());
+        if self.pins_shown.as_ref() != Some(&pins) {
+            self.show_pins(pinned, if shortcut == "None" { "a shortcut" } else { &shortcut }, p);
+            self.pins_shown = Some(pins);
+        }
+        let shown = (s.rules.groups.clone(), ids, self.open_group);
+        if self.groups_shown.as_ref() != Some(&shown) && !self.renaming() {
+            self.show_groups(&s.rules.groups.clone(), &running, p);
+            self.groups_shown = Some(shown);
+        }
         let _ = (&self.header_title, &self.header_sub, &self.back, &self.back_icon, &self.scroll);
     }
 }
@@ -1229,6 +1549,8 @@ mod tests {
         let mut s = Settings::default();
         set_shortcut(&mut s, 1, "ctrl+alt+cmd+j".into());
         assert_eq!(shortcut_spec(&s, 1), "ctrl+alt+cmd+j");
+        set_shortcut(&mut s, 3, "ctrl+alt+cmd+k".into());
+        assert_eq!(s.hotkeys.pin, "ctrl+alt+cmd+k");
         assert_eq!(shortcut_text(""), "None");
     }
 }

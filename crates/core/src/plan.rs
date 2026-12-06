@@ -3,7 +3,9 @@
 //! ADR-003 (order directly below a window) and ADR-013 (per-screen/global).
 
 use crate::color::TintColor;
-use crate::geometry::{DisplayId, Rect, Snapshot, WindowId};
+use std::collections::BTreeSet;
+
+use crate::geometry::{DisplayId, Rect, Snapshot, Window, WindowId};
 use crate::settings::{DisplayMode, Edge, Resolved, Settings, Texture};
 
 /// Why there is no overlay even though Focal is on.
@@ -27,7 +29,8 @@ pub struct OverlayPlan {
     /// window (the display has none), so only the desktop is covered.
     pub below: Option<WindowId>,
     /// Holes for windows under the overlay that stay sharp (app-wide
-    /// focus), as steps to paint bottom to top. Empty: no holes.
+    /// focus, app groups, pinned windows), as steps to paint bottom to
+    /// top. Empty: no holes.
     pub mask: Vec<MaskStep>,
 }
 
@@ -197,8 +200,13 @@ pub fn effect_params(settings: &Settings, resolved: &Resolved) -> EffectParams {
     }
 }
 
-/// `active`: Focal is on and not suspended.
+/// `active`: Focal is on and not suspended. No pinned windows.
 pub fn plan(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, active: bool) -> Plan {
+    plan_with_pins(settings, resolved, snapshot, &[], active)
+}
+
+/// The plan, with `pins` (windows the user pinned) kept sharp as well.
+pub fn plan_with_pins(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, pins: &[WindowId], active: bool) -> Plan {
     let effect = effect_params(settings, resolved);
     let hidden = |bypass: Option<Bypass>| Plan {
         overlays: snapshot
@@ -223,6 +231,9 @@ pub fn plan(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, activ
     }
     let Some(focused) = snapshot.focused_window() else { return hidden(Some(Bypass::NoFocusedWindow)) };
     let focused_display = snapshot.display_of(focused);
+    // App groups (ADR-015): the apps that share focus with the one in front.
+    let mates = snapshot.app_id(focused.pid).map(|id| settings.group_mates(id)).unwrap_or_default();
+    let is_mate = |w: &Window| snapshot.app_id(w.pid).is_some_and(|id| mates.iter().any(|m| m.eq_ignore_ascii_case(id)));
 
     let overlays = snapshot
         .displays
@@ -237,18 +248,30 @@ pub fn plan(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, activ
                 }
             };
             let filled = below.is_some_and(|id| app_fills_display(snapshot, d, id));
-            let mask = if settings.rules.app_wide { app_wide_mask(snapshot, d, below, focused.pid) } else { Vec::new() };
+            // Each group mate's front window on this display stays sharp.
+            let mut seen = BTreeSet::new();
+            let mates_front: BTreeSet<WindowId> = snapshot
+                .windows
+                .iter()
+                .filter(|w| snapshot.display_of(w) == Some(d.id) && is_mate(w) && seen.insert(w.pid))
+                .map(|w| w.id)
+                .collect();
+            let app_wide = settings.rules.app_wide;
+            let keep = |w: &Window| {
+                pins.contains(&w.id) || mates_front.contains(&w.id) || (app_wide && (w.pid == focused.pid || is_mate(w)))
+            };
+            let mask = hole_mask(snapshot, d, below, keep);
             OverlayPlan { display: d.id, visible: !filled, below, mask }
         })
         .collect();
     Plan { overlays, effect, bypass: None }
 }
 
-/// App-wide focus on display `d`: holes in the overlay (which sits below
-/// window `below`) for the windows of process `pid` under it. From the
-/// lowest such window up to the overlay, each window on the display is a
-/// step: cut out if it is the app's, filled back in if not.
-fn app_wide_mask(snapshot: &Snapshot, d: &crate::geometry::Display, below: Option<WindowId>, pid: i32) -> Vec<MaskStep> {
+/// Holes in display `d`'s overlay (which sits below window `below`) for
+/// the windows under it that `keep` says stay sharp. From the lowest such
+/// window up to the overlay, each window on the display is a step: cut out
+/// if it is kept, filled back in if not.
+fn hole_mask(snapshot: &Snapshot, d: &crate::geometry::Display, below: Option<WindowId>, keep: impl Fn(&Window) -> bool) -> Vec<MaskStep> {
     // Windows under the overlay, front to back.
     let under = match below {
         Some(id) => match snapshot.windows.iter().position(|w| w.id == id) {
@@ -258,8 +281,8 @@ fn app_wide_mask(snapshot: &Snapshot, d: &crate::geometry::Display, below: Optio
         None => &snapshot.windows[..],
     };
     let on_display: Vec<_> = under.iter().filter(|w| w.frame.intersection_area(&d.frame) > 0.0).collect();
-    let Some(lowest) = on_display.iter().rposition(|w| w.pid == pid) else { return Vec::new() };
-    on_display[..=lowest].iter().rev().map(|w| MaskStep { frame: w.frame, clear: w.pid == pid }).collect()
+    let Some(lowest) = on_display.iter().rposition(|w| keep(w)) else { return Vec::new() };
+    on_display[..=lowest].iter().rev().map(|w| MaskStep { frame: w.frame, clear: keep(w) }).collect()
 }
 
 /// Whether the app owning window `target` fills display `d`, i.e. is full
@@ -312,6 +335,7 @@ mod tests {
             ],
             frontmost: Some(App { pid: front_pid, id: Some(front_id.into()), name: None }),
             desktop_focus: None,
+            app_ids: Default::default(),
         }
     }
 
@@ -455,6 +479,81 @@ mod tests {
         let r = resolved(&mut s);
         let p = plan(&s, &r, &snapshot(300, "com.example.terminal"), true);
         assert!(p.overlays.iter().all(|o| o.mask.is_empty()));
+    }
+
+    /// The snapshot with each pid's bundle ID known, as the adapter fills it.
+    fn with_ids(mut snap: Snapshot) -> Snapshot {
+        snap.app_ids = [(100, "com.example.editor"), (200, "com.example.browser"), (300, "com.example.terminal")]
+            .into_iter()
+            .map(|(pid, id)| (pid, id.to_string()))
+            .collect();
+        snap
+    }
+
+    fn group(apps: &[&str]) -> crate::settings::Group {
+        crate::settings::Group { name: "Coding".into(), apps: apps.iter().map(|a| a.to_string()).collect() }
+    }
+
+    #[test]
+    fn a_group_keeps_its_members_front_windows_sharp() {
+        let mut s = Settings::default();
+        s.rules.groups.push(group(&["com.example.editor", "com.example.terminal"]));
+        let r = resolved(&mut s);
+        // The editor in front: the terminal (window 30, under it on
+        // display 1) gets a hole.
+        let p = plan(&s, &r, &with_ids(snapshot(100, "com.example.editor")), true);
+        assert_eq!(p.overlays[0].below, Some(10));
+        assert_eq!(p.overlays[0].mask, vec![MaskStep { frame: Rect::new(200.0, 300.0, 600.0, 500.0), clear: true }]);
+        // The editor's own other window (11, display 2) stays blurred
+        // without app-wide focus.
+        assert!(p.overlays[1].mask.is_empty());
+
+        // The browser is in no group: nothing extra stays sharp.
+        let p = plan(&s, &r, &with_ids(snapshot(200, "com.example.browser")), true);
+        assert!(p.overlays.iter().all(|o| o.mask.is_empty()));
+
+        // Without bundle IDs for other apps' windows, groups can't match them.
+        let p = plan(&s, &r, &snapshot(100, "com.example.editor"), true);
+        assert!(p.overlays.iter().all(|o| o.mask.is_empty()));
+    }
+
+    #[test]
+    fn only_each_members_front_window_unless_app_wide() {
+        let mut s = Settings::default();
+        s.rules.groups.push(group(&["com.example.terminal", "com.example.editor"]));
+        let r = resolved(&mut s);
+        let mut snap = with_ids(snapshot(300, "com.example.terminal"));
+        // Terminal in front on display 1, then the editor's windows 10 and
+        // 12 under it.
+        snap.windows = vec![
+            Window { id: 30, pid: 300, frame: Rect::new(200.0, 300.0, 600.0, 500.0) },
+            Window { id: 10, pid: 100, frame: Rect::new(900.0, 100.0, 700.0, 600.0) },
+            Window { id: 12, pid: 100, frame: Rect::new(100.0, 100.0, 300.0, 300.0) },
+        ];
+        let p = plan(&s, &r, &snap, true);
+        assert_eq!(p.overlays[0].mask, vec![
+            MaskStep { frame: Rect::new(900.0, 100.0, 700.0, 600.0), clear: true },
+        ]);
+        s.rules.app_wide = true;
+        let p = plan(&s, &r, &snap, true);
+        assert_eq!(p.overlays[0].mask, vec![
+            MaskStep { frame: Rect::new(100.0, 100.0, 300.0, 300.0), clear: true },
+            MaskStep { frame: Rect::new(900.0, 100.0, 700.0, 600.0), clear: true },
+        ]);
+    }
+
+    #[test]
+    fn pinned_windows_stay_sharp_whatever_is_in_front() {
+        let mut s = Settings::default();
+        let r = resolved(&mut s);
+        let snap = snapshot(100, "com.example.editor");
+        // Pin the terminal's window 30 (display 1, under the editor) and the
+        // editor's second window 11 (display 2, under the browser).
+        let p = plan_with_pins(&s, &r, &snap, &[30, 11], true);
+        assert_eq!(p.overlays[0].mask, vec![MaskStep { frame: Rect::new(200.0, 300.0, 600.0, 500.0), clear: true }]);
+        assert_eq!(p.overlays[1].mask, vec![MaskStep { frame: Rect::new(1900.0, 200.0, 500.0, 400.0), clear: true }]);
+        // A pinned window in front needs no hole: it is above the overlay.
+        assert!(plan_with_pins(&s, &r, &snap, &[10], true).overlays.iter().all(|o| o.mask.is_empty()));
     }
 
     #[test]

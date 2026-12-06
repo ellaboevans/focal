@@ -48,6 +48,17 @@ pub enum PanelAction {
     Unignore(usize),
     /// An item of "Add a running app" (1 is the first app).
     AddIgnored(usize),
+    /// An item of "New group with…" (1 is the first app).
+    NewGroup(usize),
+    /// Group, and an item of its "Add an app…" (1 is the first app).
+    AddToGroup(usize, usize),
+    /// Group, and the app's place in it.
+    RemoveFromGroup(usize, usize),
+    DeleteGroup(usize),
+    /// Show or hide a group's apps and buttons.
+    ToggleGroup(usize),
+    /// A group's name was typed.
+    RenameGroup(usize, String),
     Record(usize),
     /// A shortcut was typed (`Some("")` clears it), or recording was
     /// cancelled (`None`).
@@ -62,6 +73,16 @@ pub enum PanelAction {
     Power,
     IgnoreFront,
     Shake,
+    /// The footer's pin and groups buttons: open More settings at that card.
+    ShowPins,
+    ShowGroups,
+    /// Unpin the window at this place in the pinned list.
+    UnpinWindow(usize),
+    /// "Pin a window…": show the menu of windows.
+    PinPicker,
+    /// An item of that menu (0 is the first window).
+    PickWindow(usize),
+    UnpinAll,
     Blur(i64),
     Tint(i64),
     TextureStrength(i64),
@@ -80,6 +101,8 @@ pub struct PanelState {
     pub front_ignored: bool,
     pub shake: bool,
     pub peek: bool,
+    /// The pinned windows, in the order pinned.
+    pub pinned: Vec<Pinned>,
     pub blur: i64,
     pub tint: i64,
     pub texture: Texture,
@@ -91,6 +114,29 @@ pub struct PanelState {
     /// a tint, so the blur controls are locked.
     pub blur_unavailable: bool,
     pub settings: Settings,
+}
+
+/// A pinned window, as the panel lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pinned {
+    pub id: u64,
+    /// The owning app's bundle ID, for its icon.
+    pub app: Option<String>,
+    pub name: String,
+}
+
+/// A card of More settings the panel can open at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Groups,
+    Pins,
+}
+
+/// Show `menu` under `view`. Must be called without holding the app's
+/// state: picking an item runs while the menu tracks.
+pub fn pop_window_menu(menu: &objc2_app_kit::NSMenu, view: &NSView) {
+    let below = NSPoint::new(0.0, view.frame().size.height + 4.0);
+    menu.popUpMenuPositioningItem_atLocation_inView(None, below, Some(view));
 }
 
 /// The creator's LinkedIn profile, linked from the About card.
@@ -277,6 +323,30 @@ define_class!(
         fn shake(&self, _s: Option<&AnyObject>) {
             app::panel_action(PanelAction::Shake);
         }
+        #[unsafe(method(showPins:))]
+        fn show_pins(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::ShowPins);
+        }
+        #[unsafe(method(showGroups:))]
+        fn show_groups(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::ShowGroups);
+        }
+        #[unsafe(method(unpinWindow:))]
+        fn unpin_window(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::UnpinWindow(sender.map_or(0, |b| b.tag()) as usize));
+        }
+        #[unsafe(method(pinPicker:))]
+        fn pin_picker(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::PinPicker);
+        }
+        #[unsafe(method(pickWindow:))]
+        fn pick_window(&self, sender: Option<&objc2_app_kit::NSMenuItem>) {
+            app::panel_action(PanelAction::PickWindow(sender.map_or(0, |m| m.tag()) as usize));
+        }
+        #[unsafe(method(unpinAll:))]
+        fn unpin_all(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::UnpinAll);
+        }
         #[unsafe(method(mono:))]
         fn mono(&self, _s: Option<&AnyObject>) {
             app::panel_action(PanelAction::Mono);
@@ -338,6 +408,40 @@ define_class!(
             if i > 0 {
                 app::panel_action(PanelAction::AddIgnored(i as usize));
             }
+        }
+        #[unsafe(method(newGroup:))]
+        fn new_group(&self, sender: Option<&objc2_app_kit::NSPopUpButton>) {
+            let i = sender.map_or(0, |p| p.indexOfSelectedItem());
+            if i > 0 {
+                app::panel_action(PanelAction::NewGroup(i as usize));
+            }
+        }
+        #[unsafe(method(addToGroup:))]
+        fn add_to_group(&self, sender: Option<&objc2_app_kit::NSPopUpButton>) {
+            let Some(p) = sender else { return };
+            let i = p.indexOfSelectedItem();
+            if i > 0 {
+                app::panel_action(PanelAction::AddToGroup(p.tag() as usize, i as usize));
+            }
+        }
+        #[unsafe(method(removeFromGroup:))]
+        fn remove_from_group(&self, sender: Option<&NSButton>) {
+            let tag = sender.map_or(0, |b| b.tag()) as usize;
+            app::panel_action(PanelAction::RemoveFromGroup(tag / 1000, tag % 1000));
+        }
+        #[unsafe(method(toggleGroup:))]
+        fn toggle_group(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::ToggleGroup(sender.map_or(0, |b| b.tag()) as usize));
+        }
+        #[unsafe(method(renameGroup:))]
+        fn rename_group(&self, sender: Option<&NSTextField>) {
+            if let Some(f) = sender {
+                app::panel_action(PanelAction::RenameGroup(f.tag() as usize, f.stringValue().to_string()));
+            }
+        }
+        #[unsafe(method(deleteGroup:))]
+        fn delete_group(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::DeleteGroup(sender.map_or(0, |b| b.tag()) as usize));
         }
         #[unsafe(method(record:))]
         fn record(&self, sender: Option<&NSButton>) {
@@ -731,6 +835,9 @@ pub struct Panel {
     shake_labels: Vec<Retained<NSTextField>>,
     shake_icons: Vec<Retained<NSImageView>>,
     shake_dot: Retained<NSView>,
+    /// Pinned windows and app groups: icon, title and count.
+    pins_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
+    groups_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
     card: Retained<NSView>,
     sliders: Vec<SliderRow>,
     textures: Vec<(Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>)>,
@@ -760,7 +867,7 @@ pub struct Panel {
 impl Panel {
     pub fn new(mtm: MainThreadMarker) -> Self {
         let target = Target::new(mtm);
-        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 22.0 + PAD;
+        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 46.0 + GAP + 22.0 + PAD;
         let frame = rect(0.0, 0.0, WIDTH, height);
         let window_frame = rect(0.0, 0.0, WIDTH + 2.0 * MARGIN, height + 2.0 * MARGIN);
         let window: Retained<KeyPanel> = unsafe {
@@ -960,8 +1067,36 @@ impl Panel {
         }
         content.addSubview(&grad_tile);
 
-        // Footer.
+        // Row 6: pinned windows and app groups; each opens its card in More
+        // settings. Pinned is lit while any window is.
         y += 64.0 + GAP;
+        let half = (INNER - GAP) / 2.0;
+        let shortcut_tile = |x: CGFloat, action: Sel, name: &str, icon: &str| {
+            let t = tile(mtm, rect(x, y, half, 46.0), &target, action, name);
+            if let Some(layer) = t.layer() {
+                layer.setCornerRadius(23.0);
+            }
+            let g = symbol(mtm, icon, 15.0);
+            g.setFrame(rect(14.0, 12.0, 22.0, 22.0));
+            let title = label(mtm, name, 13.0, unsafe { NSFontWeightSemibold });
+            title.setFrame(rect(42.0, 14.0, half - 42.0 - 34.0, 18.0));
+            let count = label(mtm, "", 13.0, unsafe { NSFontWeightRegular });
+            count.setAlignment(NSTextAlignment::Right);
+            count.setFrame(rect(half - 14.0 - 24.0, 14.0, 24.0, 18.0));
+            for v in [&*g as &NSView, &title, &count] {
+                t.addSubview(v);
+            }
+            content.addSubview(&t);
+            ax::quiet_children(&t);
+            (t, g, title, count)
+        };
+        let pins_button = shortcut_tile(PAD, sel!(showPins:), "Pinned", "pin.fill");
+        let groups_button = shortcut_tile(PAD + half + GAP, sel!(showGroups:), "Groups", "rectangle.3.group");
+        pins_button.0.setAccessibilityHelp(Some(ns_string!("Opens the pinned windows in More settings")));
+        groups_button.0.setAccessibilityHelp(Some(ns_string!("Opens the app groups in More settings")));
+
+        // Footer.
+        y += 46.0 + GAP;
         let more_btn = unsafe {
             NSButton::buttonWithTitle_target_action(&NSString::from_str("More settings…"), Some(&target), Some(sel!(more:)), mtm)
         };
@@ -1014,6 +1149,8 @@ impl Panel {
             shake_labels: vec![shake_title, shake_sub],
             shake_icons: vec![dot],
             shake_dot,
+            pins_button,
+            groups_button,
             card,
             sliders,
             textures,
@@ -1158,6 +1295,55 @@ impl Panel {
         self.more.scroll_to_top();
     }
 
+    /// The menu of windows to pin, one item per `(label, app bundle ID)`,
+    /// and the button to show it under. Shown with
+    /// [`pop_window_menu`], outside the app's state: it tracks the mouse.
+    pub fn window_menu(&self, items: &[(String, Option<String>)]) -> Option<(Retained<objc2_app_kit::NSMenu>, Retained<NSView>)> {
+        let button = self.more.picker.clone()?;
+        let menu = objc2_app_kit::NSMenu::new(self.mtm);
+        menu.setAutoenablesItems(false);
+        if items.is_empty() {
+            let none = objc2_app_kit::NSMenuItem::new(self.mtm);
+            none.setTitle(ns_string!("No windows to pin"));
+            none.setEnabled(false);
+            menu.addItem(&none);
+        }
+        // With at most the window in front to offer, say why: the others
+        // are on other Spaces (full-screen apps), minimised or hidden.
+        if items.len() <= 1 {
+            for line in ["Only windows on this screen can be pinned.", "Full-screen apps each have their own Space."] {
+                let note = objc2_app_kit::NSMenuItem::new(self.mtm);
+                note.setTitle(&NSString::from_str(line));
+                note.setEnabled(false);
+                menu.addItem(&note);
+            }
+            if !items.is_empty() {
+                menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(self.mtm));
+            }
+        }
+        for (i, (text, app)) in items.iter().enumerate() {
+            let item = objc2_app_kit::NSMenuItem::new(self.mtm);
+            item.setTitle(&NSString::from_str(text));
+            item.setTag(i as isize);
+            unsafe {
+                item.setTarget(Some(&self.target));
+                item.setAction(Some(sel!(pickWindow:)));
+            }
+            if let Some(icon) = app.as_deref().and_then(more::app_icon) {
+                icon.setSize(NSSize::new(16.0, 16.0));
+                item.setImage(Some(&icon));
+            }
+            menu.addItem(&item);
+        }
+        Some((menu, Retained::into_super(Retained::into_super(Retained::into_super(button)))))
+    }
+
+    /// Open More settings at `section`'s card.
+    pub fn show_section(&mut self, state: &PanelState, section: Section) {
+        self.show_more(state);
+        self.more.scroll_to(section);
+    }
+
     /// Redraw everything, e.g. after recording a shortcut stops.
     pub fn refresh(&mut self, state: &PanelState) {
         self.shown = None;
@@ -1259,6 +1445,26 @@ impl Panel {
         self.more.running.get(i.checked_sub(1)?).cloned()
     }
 
+    /// Open group `g` in the app-groups card, closing any other; or close it
+    /// if it is open.
+    pub fn toggle_group(&mut self, g: usize) {
+        self.more.open_group = if self.more.open_group == Some(g) { None } else { Some(g) };
+    }
+
+    pub fn open_group(&mut self, g: Option<usize>) {
+        self.more.open_group = g;
+    }
+
+    /// The bundle ID behind item `i` of "New group with…".
+    pub fn new_group_app(&self, i: usize) -> Option<String> {
+        self.more.new_group_choices.get(i.checked_sub(1)?).cloned()
+    }
+
+    /// The bundle ID behind item `i` of group `g`'s "Add an app…".
+    pub fn group_app(&self, g: usize, i: usize) -> Option<String> {
+        self.more.group_choices.get(g)?.get(i.checked_sub(1)?).cloned()
+    }
+
     /// Fade out. The page is reset to the quick one as it next opens,
     /// while it is still transparent.
     /// A press of card `i`'s Reset: true when it was already asking, so
@@ -1303,7 +1509,7 @@ impl Panel {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if self.on_more {
-            self.more.update(&state.settings, state.blur_unavailable, look, &p);
+            self.more.update(&state.settings, state.blur_unavailable, &state.pinned, look, &p);
         }
 
         self.iris.show(state.enabled, state.blur, &p);
@@ -1354,6 +1560,27 @@ impl Panel {
         let dot = if state.shake { rgba(1.0, 0.773, 0.239, 1.0) } else { p.ring_rest.clone() };
         if let Some(layer) = self.shake_dot.layer() {
             layer.setBackgroundColor(Some(&dot));
+        }
+
+        // Pinned windows, lit while any are, and app groups, with counts.
+        let groups = state.settings.rules.groups.len();
+        for ((t, g, title, count), n, lit, (one, many)) in [
+            (&self.pins_button, state.pinned.len(), !state.pinned.is_empty(), ("pinned window", "pinned windows")),
+            (&self.groups_button, groups, false, ("app group", "app groups")),
+        ] {
+            let (ink, glyph) = paint_tile(t, lit, &p);
+            g.setContentTintColor(Some(glyph));
+            title.setTextColor(Some(ink));
+            count.setTextColor(Some(ink));
+            count.setAlphaValue(0.7);
+            count.setStringValue(&NSString::from_str(&if n > 0 { n.to_string() } else { String::new() }));
+            let spoken = match n {
+                0 => format!("No {many}"),
+                1 => format!("1 {one}"),
+                n => format!("{n} {many}"),
+            };
+            t.setToolTip(Some(&NSString::from_str(&spoken)));
+            t.setAccessibilityValueDescription(Some(&NSString::from_str(&spoken)));
         }
 
         paint(&self.card, &p.tile, &p.tile_edge);

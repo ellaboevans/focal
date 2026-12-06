@@ -40,6 +40,14 @@ pub enum Command {
     ToggleIgnoreFrontmost,
     IgnoreApp(String),
     UnignoreApp(String),
+    /// Pin the focused window so it stays sharp (`true`), or unpin it.
+    PinFocused(bool),
+    TogglePinFocused,
+    /// Pin a window chosen by ID, owned by this process.
+    Pin(crate::geometry::WindowId, i32),
+    /// Unpin one window, e.g. from the list of pinned windows.
+    Unpin(crate::geometry::WindowId),
+    UnpinAll,
     /// A new, already validated settings file.
     ApplySettings(Box<(Settings, Resolved)>),
     Suspend(Suspension),

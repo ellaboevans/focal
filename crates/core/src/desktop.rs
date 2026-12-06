@@ -57,6 +57,7 @@ mod tests {
             windows: windows.iter().map(|&(id, pid)| Window { id, pid, frame: Rect::new(0.0, 0.0, 500.0, 500.0) }).collect(),
             frontmost: Some(App { pid: front_pid, id: None, name: None }),
             desktop_focus: None,
+            app_ids: Default::default(),
         }
     }
 

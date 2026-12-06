@@ -5,8 +5,8 @@
 use std::collections::BTreeSet;
 
 use crate::command::{Command, Source, Suspension};
-use crate::geometry::{App, Snapshot};
-use crate::plan::{Bypass, Environment, Plan, plan};
+use crate::geometry::{App, Snapshot, WindowId};
+use crate::plan::{Bypass, Environment, Plan, plan_with_pins};
 use crate::settings::{Resolved, ResolvedHotkeys, Settings};
 
 /// Side effects the adapter must carry out.
@@ -30,6 +30,10 @@ pub struct Status {
     /// The blur can't be drawn now (Reduce Transparency is on), so the
     /// overlay is blur-free with a tint.
     pub blur_unavailable: bool,
+    /// The focused window is pinned.
+    pub focused_pinned: bool,
+    /// How many windows are pinned.
+    pub pins: usize,
 }
 
 pub struct Engine {
@@ -39,6 +43,10 @@ pub struct Engine {
     suspensions: BTreeSet<Suspension>,
     snapshot: Snapshot,
     environment: Environment,
+    /// Windows the user pinned, in the order pinned, with their process:
+    /// they stay sharp whatever is in front. Kept for this session only;
+    /// window IDs don't outlive it.
+    pins: Vec<(WindowId, i32)>,
 }
 
 impl Engine {
@@ -51,6 +59,7 @@ impl Engine {
             suspensions: BTreeSet::new(),
             snapshot: Snapshot::default(),
             environment: Environment::default(),
+            pins: Vec::new(),
         }
     }
 
@@ -98,13 +107,23 @@ impl Engine {
         self.environment
     }
 
+    /// The pinned windows and their processes, in the order pinned.
+    pub fn pinned(&self) -> &[(WindowId, i32)] {
+        &self.pins
+    }
+
+    fn is_pinned(&self, id: WindowId) -> bool {
+        self.pins.iter().any(|(p, _)| *p == id)
+    }
+
     pub fn plan(&self) -> Plan {
+        let pins: Vec<WindowId> = self.pins.iter().map(|(id, _)| *id).collect();
         let mut p = if self.settings.dark_look_in_use(self.environment.dark) {
             let view = self.settings.editing_view(true);
             let resolved = Resolved { tint: self.resolved.dark_tint, ..self.resolved.clone() };
-            plan(&view, &resolved, &self.snapshot, self.active())
+            plan_with_pins(&view, &resolved, &self.snapshot, &pins, self.active())
         } else {
-            plan(&self.settings, &self.resolved, &self.snapshot, self.active())
+            plan_with_pins(&self.settings, &self.resolved, &self.snapshot, &pins, self.active())
         };
         p.effect = self.environment.adapt(p.effect);
         p
@@ -117,6 +136,8 @@ impl Engine {
             bypass: self.plan().bypass,
             frontmost: self.snapshot.frontmost.clone(),
             blur_unavailable: self.environment.blur_unavailable() && !self.settings.effect.blur_free,
+            focused_pinned: self.snapshot.focused_window().is_some_and(|w| self.is_pinned(w.id)),
+            pins: self.pins.len(),
         }
     }
 
@@ -146,6 +167,28 @@ impl Engine {
             }
             Command::IgnoreApp(id) => return self.ignore(id),
             Command::UnignoreApp(id) => return self.unignore(&id),
+            Command::PinFocused(_) | Command::TogglePinFocused => {
+                let Some((id, pid)) = self.snapshot.focused_window().map(|w| (w.id, w.pid)) else {
+                    log::info!("pin: no window has focus");
+                    return Vec::new();
+                };
+                let pin = match command {
+                    Command::PinFocused(on) => on,
+                    _ => !self.is_pinned(id),
+                };
+                if pin && !self.is_pinned(id) {
+                    self.pins.push((id, pid));
+                } else if !pin {
+                    self.pins.retain(|(p, _)| *p != id);
+                }
+            }
+            Command::Pin(id, pid) => {
+                if !self.is_pinned(id) {
+                    self.pins.push((id, pid));
+                }
+            }
+            Command::Unpin(id) => self.pins.retain(|(p, _)| *p != id),
+            Command::UnpinAll => self.pins.clear(),
             Command::ApplySettings(new) => {
                 let (settings, resolved) = *new;
                 let mut actions = Vec::new();
@@ -268,8 +311,50 @@ mod tests {
             windows: vec![Window { id: 7, pid: 42, frame: Rect::new(10.0, 10.0, 300.0, 200.0) }],
             frontmost: Some(App { pid: 42, id: Some("com.example.editor".into()), name: Some("Editor".into()) }),
             desktop_focus: None,
+            app_ids: Default::default(),
         });
         e
+    }
+
+    #[test]
+    fn pinning_the_focused_window() {
+        let mut e = engine();
+        // A second app's window, under the editor's.
+        let mut snap = e.snapshot().clone();
+        snap.windows.push(Window { id: 8, pid: 43, frame: Rect::new(400.0, 300.0, 300.0, 200.0) });
+        e.observe(snap.clone());
+        assert!(e.plan().overlays[0].mask.is_empty());
+        e.handle(Command::TogglePinFocused, Source::Hotkey);
+        assert!(e.status().focused_pinned);
+        // The other app comes to the front: the pinned editor window stays sharp.
+        snap.windows.swap(0, 1);
+        snap.frontmost = Some(App { pid: 43, id: Some("com.example.browser".into()), name: None });
+        e.observe(snap.clone());
+        assert!(!e.status().focused_pinned);
+        assert_eq!(e.status().pins, 1);
+        assert_eq!(e.plan().overlays[0].mask.len(), 1);
+        assert_eq!(e.pinned(), &[(7, 42)]);
+        e.handle(Command::Pin(8, 43), Source::Menu);
+        e.handle(Command::Pin(8, 43), Source::Menu);
+        assert_eq!(e.pinned(), &[(7, 42), (8, 43)], "a chosen window, once");
+        e.handle(Command::Unpin(8), Source::Menu);
+        e.handle(Command::Unpin(99), Source::Menu);
+        assert_eq!(e.status().pins, 1, "unpinning another window changes nothing");
+        e.handle(Command::Unpin(7), Source::Menu);
+        assert!(e.plan().overlays[0].mask.is_empty());
+        snap.windows.swap(0, 1);
+        snap.frontmost = Some(App { pid: 42, id: Some("com.example.editor".into()), name: None });
+        e.observe(snap);
+        e.handle(Command::TogglePinFocused, Source::Hotkey);
+        e.handle(Command::UnpinAll, Source::Menu);
+        assert_eq!(e.status().pins, 0);
+        // Pinning twice is still pinned; unpinning something unpinned is fine.
+        e.handle(Command::PinFocused(true), Source::Url);
+        e.handle(Command::PinFocused(true), Source::Url);
+        assert_eq!(e.status().pins, 1);
+        e.handle(Command::PinFocused(false), Source::Url);
+        e.handle(Command::PinFocused(false), Source::Url);
+        assert_eq!(e.status().pins, 0);
     }
 
     #[test]

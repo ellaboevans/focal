@@ -52,3 +52,15 @@ Without Accessibility access, Focal can't ask Finder whether its desktop has foc
   - A slot fading out keeps its old mask.
 - **Limits**: holes follow windows at the observation rate, so a window being dragged can lead its hole slightly.
   - Raising the app's windows above other apps' windows would need Accessibility access, so other apps' windows on top keep their blur, as ADR-006 allows.
+
+## App groups and pins, built on macOS (2026-12-06)
+- **Groups**: `rules.groups`, a list of `{ name, apps }` with apps as bundle IDs, e.g. `groups = [{ name = "Coding", apps = ["com.microsoft.VSCode", "com.google.Chrome"] }]`. A hand-written `[[rules.groups]]` table is read too, and written back in the inline form.
+  - While a member is in front, the front window of each other member on each display stays sharp; with app-wide focus, all their windows do.
+  - Validation drops blank and repeated apps and empty groups. A group with one app is kept, so the panel can build a group one app at a time.
+  - Panel: More › App groups. Each group is one line: a name field (Return or clicking away saves it), its apps' icons and an arrow. The open group (one at a time) lists its apps with Remove, plus "Add an app…" and Delete. "New group with…" starts a group from a running app and opens it. An unnamed group is titled by its apps ("Code + Chrome") in spoken labels.
+- **Pins** (session-scoped, as planned): the engine keeps a set of window IDs. `Command::PinFocused(bool)`, `TogglePinFocused`, `UnpinAll`.
+  - Shortcut `hotkeys.pin`, ⌃⌥⌘P by default. Menu: Pin This Window and Unpin All Windows. `Command::Unpin(id)` unpins one window. URL and CLI: `pin`, `unpin`, `pin/toggle`, `unpin/all`.
+  - A pinned window that closes is unpinned: each observation also asks the window server about each pinned window by ID (`CGWindowListCopyWindowInfo` with `OptionIncludingWindow`, which covers every Space), and drops the ones that are gone. A window on another Space or minimised stays pinned.
+  - Panel: a row of two tiles above the footer, Pinned (lit while any window is) and Groups, each with its count, opens More settings at its card. More › Pinned windows lists each window's app (numbered when an app has several), each with Unpin, plus "Pin a window…" (a menu of the windows on screen by app and size, `Command::Pin(id, pid)`) and "Unpin all". Titles and minimised windows would need Accessibility access; an opt-in for them was tried and dropped, to keep pinning permission-free (ADR-009).
+- **How**: both add to the windows `plan::hole_mask` cuts out, the same mask app-wide focus uses. Groups match windows by bundle ID, so the snapshot carries `app_ids` (pid → bundle ID), which the adapter looks up once per process with `NSRunningApplication`.
+- **Precedence**: as above. Ignoring the app in front still bypasses everything, pins included.
