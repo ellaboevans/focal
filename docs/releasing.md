@@ -48,4 +48,6 @@ If Apple rejects a submission, the script prints Apple's log, which names each p
 
 ## When the certificate expires
 
-A Developer ID certificate lasts five years. Downloads signed before it expires keep working, because each signature carries Apple's timestamp. For new releases, the Account Holder makes a new certificate and you import it the same way.
+Check when the certificate runs out with `security find-certificate -c "Developer ID Application" -p | openssl x509 -noout -enddate`. Downloads signed before then keep working, because each signature carries Apple's timestamp. For new releases after it, the Account Holder makes a new certificate and you import it the same way.
+
+If `security find-identity -v -p codesigning` lists the certificate as not valid ("0 valid identities"), the Mac is missing Apple's intermediate certificate, which Xcode would normally install. Download "Developer ID - G2" from https://www.apple.com/certificateauthority/ and add it with `security add-certificates -k ~/Library/Keychains/login.keychain-db DeveloperIDG2CA.cer`.
