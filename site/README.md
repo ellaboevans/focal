@@ -48,3 +48,7 @@ Avatars load from `/avatars/<id>`, which `vercel.json` rewrites to GitHub's
 avatar server, so visitors don't contact GitHub for those either. The thanks
 to stargazers gives the count from `SHOW_FROM` stars up, and says "everyone"
 below that.
+
+Special thanks, for help that isn't code, is a hand-written list in the same
+section of `index.html`. Ransford Genesis is on it for signing and notarizing
+the Mac download.
