@@ -1,0 +1,348 @@
+//! The parts of the app controller that are the same on every platform:
+//! timings, what the panel and commands remember to turn back on, how
+//! requests from URLs and the command line become commands, the no-window
+//! grace period, and loading and saving settings. The adapter keeps only
+//! what needs the OS: timers, windows, drawing and menus.
+
+use crate::command::{Command, Suspension};
+use crate::engine::{Engine, Status};
+use crate::remote::{Edit, Last, Switch};
+use crate::settings::{self, Edge, Effect, Resolved, Settings, SettingsFile};
+
+/// Safety re-check of focus and order (S4), and settings-file poll (s).
+pub const TICK: f64 = 0.25;
+/// Wait for displays to settle before rebuilding (ADR-021), in seconds.
+pub const REBUILD_DELAY: f64 = 0.5;
+/// Settings changed in the panel are saved this long after the last
+/// change, so dragging a slider writes the file once (s).
+pub const SAVE_DELAY: f64 = 0.3;
+/// Frame interval while a fade runs (fast enough for 120 Hz displays).
+pub const FRAME: f64 = 1.0 / 120.0;
+/// An app that has just come to the front often has no window on screen
+/// for a moment (it is launching, or still ordering its window in). Wait
+/// this long (s) before treating "no window" as real, or every launch
+/// flickers.
+pub const NO_WINDOW_GRACE: f64 = 0.3;
+/// The cursor reveal takes at least this long (s), so the sweep shows.
+pub const REVEAL_TIME: f64 = 0.55;
+
+/// The gradient edge and monochrome amount to restore when the panel or a
+/// command turns them back on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Memory {
+    pub edge: Edge,
+    pub mono: i64,
+}
+
+impl Memory {
+    /// Start from the settings in use: their edge and amount if on, else
+    /// the bottom edge and full monochrome.
+    pub fn new(s: &Settings) -> Self {
+        Self {
+            edge: match s.gradient.edge {
+                Edge::None => Edge::Bottom,
+                edge => edge,
+            },
+            mono: if s.effect.monochrome > 0 { s.effect.monochrome } else { 100 },
+        }
+    }
+
+    pub fn last(&self) -> Last {
+        Last { edge: self.edge, monochrome: self.mono }
+    }
+
+    /// Apply a URL or command-line edit to `current` (the editable view),
+    /// remembering what it turned off. `None`: nothing changed.
+    pub fn apply_edit(&mut self, edit: &Edit, current: &Settings) -> Option<Settings> {
+        let mut s = current.clone();
+        edit.apply(&mut s, self.last());
+        if current.gradient.edge != Edge::None && s.gradient.edge == Edge::None {
+            self.edge = current.gradient.edge;
+        }
+        if current.effect.monochrome > 0 && s.effect.monochrome == 0 {
+            self.mono = current.effect.monochrome;
+        }
+        (s != *current).then_some(s)
+    }
+
+    /// The panel's monochrome switch: off remembers a partial value for
+    /// the next on.
+    pub fn toggle_mono(&mut self, e: &mut Effect) {
+        e.monochrome = match e.monochrome {
+            0 => self.mono,
+            v => {
+                self.mono = v;
+                0
+            }
+        };
+    }
+
+    /// The panel's gradient switch: off remembers the edge for the next on.
+    pub fn toggle_gradient(&mut self, s: &mut Settings) {
+        s.gradient.edge = match s.gradient.edge {
+            Edge::None => self.edge,
+            edge => {
+                self.edge = edge;
+                Edge::None
+            }
+        };
+    }
+}
+
+/// The command for "ignore the app in front" (on, off or toggle), or
+/// `None` when it is already as asked.
+pub fn ignore_frontmost(status: &Status, settings: &Settings, switch: Switch) -> Result<Option<Command>, String> {
+    let Some(id) = status.frontmost.as_ref().and_then(|a| a.id.clone()) else {
+        return Err("no app in front to ignore".into());
+    };
+    let ignored = settings.is_ignored(&id);
+    Ok(match (ignored, switch.resolve(ignored)) {
+        (false, true) => Some(Command::IgnoreApp(id)),
+        (true, false) => Some(Command::UnignoreApp(id)),
+        _ => None,
+    })
+}
+
+/// A peek asked for by URL or command line: the command to start it. The
+/// adapter ends it after the requested time with `Resume(Peek)`.
+pub fn start_peek(engine: &Engine) -> Result<Command, String> {
+    if !engine.enabled() {
+        return Err("the blur is off, so there is nothing to peek behind".into());
+    }
+    Ok(Command::Suspend(Suspension::Peek))
+}
+
+/// Holds off "the front app has no window" for [`NO_WINDOW_GRACE`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NoWindowGrace {
+    since: Option<f64>,
+}
+
+impl NoWindowGrace {
+    /// `no_window`: the plan says the front app has no window. Returns how
+    /// long (s) to keep what is on screen before looking again, or `None`
+    /// to draw the plan now.
+    pub fn wait(&mut self, no_window: bool, now: f64) -> Option<f64> {
+        if !no_window {
+            self.since = None;
+            return None;
+        }
+        let left = *self.since.get_or_insert(now) + NO_WINDOW_GRACE - now;
+        (left > 0.0).then_some(left)
+    }
+}
+
+/// The text of our last save. The file watcher reads it back a moment
+/// later, maybe after newer changes: applying it then would undo them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SaveEcho {
+    written: Option<String>,
+}
+
+impl SaveEcho {
+    pub fn saved(&mut self, text: String) {
+        self.written = Some(text);
+    }
+
+    /// Whether `text`, just read from the file, is our own last save.
+    pub fn is_echo(&self, text: &str) -> bool {
+        self.written.as_deref() == Some(text)
+    }
+}
+
+/// Read the settings file (writing the defaults if there is none). A file
+/// with errors is reported and the defaults are used until it is fixed.
+pub fn load(file: &SettingsFile) -> (Settings, Resolved) {
+    let text = file.load_or_create().unwrap_or_else(|e| {
+        log::error!("cannot read {}: {e}; using defaults", file.path.display());
+        settings::DEFAULT_FILE.to_string()
+    });
+    match settings::parse(&text) {
+        Ok((s, r, warnings)) => {
+            for w in warnings {
+                log::warn!("settings: {w}");
+            }
+            (s, r)
+        }
+        Err(e) => {
+            log::error!("settings file has an error, using defaults until it is fixed: {e}");
+            let mut s = Settings::default();
+            let (r, _) = s.validate();
+            (s, r)
+        }
+    }
+}
+
+/// The settings file's new text: the settings to apply, or `None` if it
+/// has an error or changes nothing.
+pub fn reload(engine: &Engine, text: &str) -> Option<(Settings, Resolved)> {
+    match settings::parse(text) {
+        Ok((s, r, warnings)) => {
+            for w in warnings {
+                log::warn!("settings: {w}");
+            }
+            if &s != engine.settings() || &r != engine.resolved() {
+                log::info!("settings reloaded");
+                Some((s, r))
+            } else {
+                None
+            }
+        }
+        Err(e) => {
+            log::error!("settings file not applied, fix it and save again: {e}");
+            None
+        }
+    }
+}
+
+/// The settings after an edit to the editable view (light or dark look),
+/// validated, ready for `Command::ApplySettings`.
+pub fn from_view(engine: &Engine, view: Settings) -> (Settings, Resolved) {
+    let mut s = engine.settings().from_view(view, engine.environment().dark);
+    let (r, warnings) = s.validate();
+    for w in warnings {
+        log::warn!("settings: {w}");
+    }
+    (s, r)
+}
+
+/// Number items that read the same: "Safari", "Safari" become
+/// "Safari · window 1", "Safari · window 2" (windows have no titles to
+/// tell them apart without extra permissions).
+pub fn number_duplicates(names: &mut [String]) {
+    let original = names.to_vec();
+    for (i, name) in names.iter_mut().enumerate() {
+        if original.iter().filter(|n| **n == original[i]).count() > 1 {
+            let k = original[..=i].iter().filter(|n| **n == original[i]).count();
+            *name = format!("{} · window {k}", original[i]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::App;
+    use crate::settings::Texture;
+
+    fn status_with(id: Option<&str>) -> Status {
+        Status {
+            enabled: true,
+            suspended: Vec::new(),
+            bypass: None,
+            frontmost: Some(App { pid: 7, id: id.map(String::from), name: None }),
+            blur_unavailable: false,
+            focused_pinned: false,
+            pins: 0,
+        }
+    }
+
+    #[test]
+    fn memory_starts_from_the_settings() {
+        let mut s = Settings::default();
+        s.gradient.edge = Edge::None;
+        s.effect.monochrome = 0;
+        assert_eq!(Memory::new(&s), Memory { edge: Edge::Bottom, mono: 100 });
+        s.gradient.edge = Edge::Left;
+        s.effect.monochrome = 40;
+        assert_eq!(Memory::new(&s), Memory { edge: Edge::Left, mono: 40 });
+    }
+
+    #[test]
+    fn edits_remember_what_they_turn_off() {
+        let mut s = Settings::default();
+        s.gradient.edge = Edge::Top;
+        s.effect.monochrome = 60;
+        let mut m = Memory::new(&s);
+        let off = m.apply_edit(&Edit::Ambient(Switch::Off), &s).unwrap();
+        assert_eq!(off.gradient.edge, Edge::None);
+        let off = m.apply_edit(&Edit::Monochrome(Switch::Off), &off).unwrap();
+        assert_eq!(off.effect.monochrome, 0);
+        assert_eq!(m, Memory { edge: Edge::Top, mono: 60 });
+        let on = m.apply_edit(&Edit::Ambient(Switch::On), &off).unwrap();
+        assert_eq!(on.gradient.edge, Edge::Top);
+        let on = m.apply_edit(&Edit::Monochrome(Switch::Toggle), &on).unwrap();
+        assert_eq!(on.effect.monochrome, 60);
+        assert_eq!(m.apply_edit(&Edit::Ambient(Switch::On), &on), None, "no change");
+        let grain = m.apply_edit(&Edit::Grain(30), &on).unwrap();
+        assert_eq!(grain.effect.texture, Texture::Grain);
+    }
+
+    #[test]
+    fn panel_switches_remember_partial_values() {
+        let mut s = Settings::default();
+        s.effect.monochrome = 35;
+        s.gradient.edge = Edge::Right;
+        let mut m = Memory::new(&s);
+        m.toggle_mono(&mut s.effect);
+        assert_eq!(s.effect.monochrome, 0);
+        m.toggle_mono(&mut s.effect);
+        assert_eq!(s.effect.monochrome, 35);
+        m.toggle_gradient(&mut s);
+        assert_eq!(s.gradient.edge, Edge::None);
+        m.toggle_gradient(&mut s);
+        assert_eq!(s.gradient.edge, Edge::Right);
+    }
+
+    #[test]
+    fn ignore_frontmost_by_switch() {
+        let mut settings = Settings::default();
+        settings.rules.ignored_apps = vec!["a.b".into()];
+        let ignored = status_with(Some("a.b"));
+        let other = status_with(Some("c.d"));
+        assert_eq!(ignore_frontmost(&other, &settings, Switch::On), Ok(Some(Command::IgnoreApp("c.d".into()))));
+        assert_eq!(ignore_frontmost(&ignored, &settings, Switch::On), Ok(None));
+        assert_eq!(ignore_frontmost(&ignored, &settings, Switch::Toggle), Ok(Some(Command::UnignoreApp("a.b".into()))));
+        assert_eq!(ignore_frontmost(&other, &settings, Switch::Off), Ok(None));
+        assert!(ignore_frontmost(&status_with(None), &settings, Switch::On).is_err());
+    }
+
+    #[test]
+    fn no_window_grace() {
+        let mut g = NoWindowGrace::default();
+        assert_eq!(g.wait(false, 1.0), None);
+        let close = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-9);
+        assert!(close(g.wait(true, 1.0), NO_WINDOW_GRACE));
+        let left = g.wait(true, 1.1).unwrap();
+        assert!((left - (NO_WINDOW_GRACE - 0.1)).abs() < 1e-9);
+        assert_eq!(g.wait(true, 1.0 + NO_WINDOW_GRACE), None, "grace over: draw it");
+        assert_eq!(g.wait(false, 2.0), None);
+        assert!(close(g.wait(true, 2.0), NO_WINDOW_GRACE), "a new grace after a window showed");
+    }
+
+    #[test]
+    fn save_echo() {
+        let mut e = SaveEcho::default();
+        assert!(!e.is_echo("x"));
+        e.saved("x".into());
+        assert!(e.is_echo("x"));
+        assert!(!e.is_echo("y"));
+    }
+
+    #[test]
+    fn numbers_duplicates() {
+        let mut names: Vec<String> = ["Safari", "Notes", "Safari", "Safari"].map(String::from).to_vec();
+        number_duplicates(&mut names);
+        assert_eq!(names, ["Safari · window 1", "Notes", "Safari · window 2", "Safari · window 3"]);
+    }
+
+    #[test]
+    fn reload_ignores_unchanged_and_broken_files() {
+        let (s, r, _) = settings::parse(settings::DEFAULT_FILE).unwrap();
+        let engine = Engine::new(s, r);
+        assert_eq!(reload(&engine, settings::DEFAULT_FILE), None);
+        assert_eq!(reload(&engine, "blur = ["), None);
+        let (s, _) = reload(&engine, "[effect]\nblur = 12\n").unwrap();
+        assert_eq!(s.effect.blur, 12);
+    }
+
+    #[test]
+    fn peek_needs_the_blur_on() {
+        let (s, r, _) = settings::parse(settings::DEFAULT_FILE).unwrap();
+        let mut engine = Engine::new(s, r);
+        engine.handle(Command::On, crate::command::Source::Cli);
+        assert_eq!(start_peek(&engine), Ok(Command::Suspend(Suspension::Peek)));
+        engine.handle(Command::Off, crate::command::Source::Cli);
+        assert!(start_peek(&engine).is_err());
+    }
+}
