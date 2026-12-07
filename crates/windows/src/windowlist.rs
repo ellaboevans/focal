@@ -112,6 +112,29 @@ pub fn app_windows(skip: &[HWND]) -> Vec<Window> {
     out
 }
 
+/// The foreground window, when it is always on top and covers a whole
+/// monitor: a full-screen game, video player or slideshow (many set
+/// `WS_EX_TOPMOST`). `app_windows` leaves topmost windows out, as they are
+/// above the overlay anyway; this one goes in front of the list, so the
+/// plan sees an app filling that display and hides its blur instead of
+/// drawing it unseen. Other displays keep theirs.
+pub fn full_screen_topmost(fg: HWND, monitors: &[RECT]) -> Option<Window> {
+    unsafe {
+        if !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() || cloaked(fg) {
+            return None;
+        }
+        if GetWindowLongW(fg, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+            return None;
+        }
+    }
+    if kind(fg) != Kind::Normal {
+        return None;
+    }
+    let f = frame(fg);
+    let covers = |m: &RECT| f.left <= m.left && f.top <= m.top && f.right >= m.right && f.bottom >= m.bottom;
+    monitors.iter().any(covers).then(|| Window { id: fg.0 as u64, pid: pid_of(fg), frame: to_rect(f) })
+}
+
 /// The program's file name (`chrome.exe`): the app ID on Windows.
 pub fn exe_name(pid: i32) -> Option<String> {
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32) }.ok()?;

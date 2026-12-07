@@ -267,8 +267,12 @@ impl Controller {
     /// Read the screen into the engine and draw the plan.
     fn observe(&mut self) {
         let ours = self.ours();
-        let windows = windowlist::app_windows(&ours);
+        let mut windows = windowlist::app_windows(&ours);
         let fg = unsafe { GetForegroundWindow() };
+        let monitors: Vec<_> = self.screens.iter().map(|s| s.rect).collect();
+        if let Some(full) = windowlist::full_screen_topmost(fg, &monitors) {
+            windows.insert(0, full);
+        }
         let previous = self.engine.snapshot().frontmost.clone();
         let frontmost = if fg.is_invalid() || windowlist::pid_of(fg) == self.own_pid || windowlist::kind(fg) == Kind::Shell {
             // The shell in front (Start, Alt-Tab, the taskbar), or our own
