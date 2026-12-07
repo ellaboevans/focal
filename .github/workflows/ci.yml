@@ -6,13 +6,20 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Run it by hand from the Actions tab (or `gh workflow run CI`), for
+  # example when a run was lost in a GitHub outage.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run. On main a running
+# check is never cancelled: a merge that lands meanwhile waits its turn
+# (GitHub keeps only the newest waiting run). The event is part of the
+# group, so main's pushes and manual runs don't queue behind each other.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
