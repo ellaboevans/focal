@@ -12,7 +12,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSData, NSObjectProtocol, NSRect, NSSize, NSString, ns_string};
 
 use focal_core::settings::ClickAction;
-use focal_core::{Bypass, Command, Status, Suspension};
+use focal_core::status::describe;
+use focal_core::{Bypass, Command, Status};
 
 use crate::app;
 
@@ -117,40 +118,6 @@ fn item(mtm: MainThreadMarker, title: &str, action: Option<Sel>, target: &Target
         mi.setEnabled(false);
     }
     mi
-}
-
-/// Status text for the first menu line and the tooltip.
-pub fn describe(status: &Status) -> String {
-    if !status.enabled {
-        return "Blur is off".into();
-    }
-    if let Some(s) = status.suspended.first() {
-        return match s {
-            Suspension::DisplayRebuild => "Paused: displays are changing",
-            Suspension::Sleep => "Paused: asleep",
-            Suspension::SessionInactive => "Paused: session inactive",
-            Suspension::Peek => "Peeking: release Shift to blur again",
-            Suspension::FileDrag => "Paused: dragging a file",
-            Suspension::CornerPeek => "Peeking: move out of the corner to blur again",
-        }
-        .into();
-    }
-    match &status.bypass {
-        None if status.blur_unavailable => "Tint is on: Reduce Transparency stops the blur".into(),
-        None => "Blur is on".into(),
-        Some(Bypass::IgnoredApp(_)) => format!("Paused: {} is ignored", app_name(status)),
-        Some(Bypass::NoFocusedWindow) => format!("Paused: {} has no window", app_name(status)),
-        Some(Bypass::NoFrontmostApp) => "Paused: no app in front".into(),
-        Some(Bypass::Desktop) => "Paused: showing the desktop".into(),
-    }
-}
-
-fn app_name(status: &Status) -> String {
-    status
-        .frontmost
-        .as_ref()
-        .and_then(|a| a.name.clone().or_else(|| a.id.clone()))
-        .unwrap_or_else(|| "this app".into())
 }
 
 impl StatusBar {

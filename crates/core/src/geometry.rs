@@ -90,7 +90,8 @@ pub struct Window {
 #[derive(Clone, Debug, PartialEq)]
 pub struct App {
     pub pid: i32,
-    /// Bundle identifier (macOS) or executable path (Windows), when known.
+    /// Bundle identifier (macOS) or program file name, e.g. `chrome.exe`
+    /// (Windows), when known.
     pub id: Option<String>,
     pub name: Option<String>,
 }

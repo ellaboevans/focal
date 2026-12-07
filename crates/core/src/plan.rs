@@ -591,8 +591,9 @@ mod tests {
     fn ignored_app_hides_everything() {
         let mut s = Settings::default();
         let r = resolved(&mut s);
-        let p = plan(&s, &r, &snapshot(300, "com.apple.finder"), true);
-        assert_eq!(p.bypass, Some(Bypass::IgnoredApp("com.apple.finder".into())));
+        let ignored = crate::platform::DEFAULT_IGNORED_APP;
+        let p = plan(&s, &r, &snapshot(300, ignored), true);
+        assert_eq!(p.bypass, Some(Bypass::IgnoredApp(ignored.into())));
         assert!(p.overlays.iter().all(|o| !o.visible));
     }
 

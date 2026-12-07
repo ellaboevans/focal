@@ -30,7 +30,8 @@ use focal_core::color::Rgb;
 use focal_core::corner::{self, CornerPeek};
 use focal_core::desktop::DesktopFocus;
 use focal_core::plan::Environment;
-use focal_core::remote::{Last, Request};
+use focal_core::controller::{self, FRAME, Memory, NoWindowGrace, REBUILD_DELAY, REVEAL_TIME, SAVE_DELAY, SaveEcho, TICK};
+use focal_core::remote::Request;
 use focal_core::settings::{self, Edge, Reveal, ScreenCorner, SettingsFile, Texture};
 use focal_core::shake::{Gestures, Sample};
 use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
@@ -44,21 +45,6 @@ use crate::remote;
 use crate::statusbar::{self, StatusBar};
 use crate::{login, windowlist};
 
-/// Wait for displays to settle before rebuilding (ADR-021).
-const REBUILD_DELAY: f64 = 0.5;
-/// Safety re-check of focus and order (S4), and settings-file poll.
-const TICK: f64 = 0.25;
-/// Settings changed in the panel are saved this long after the last
-/// change, so dragging a slider writes the file once.
-const SAVE_DELAY: f64 = 0.3;
-/// Frame interval while a fade runs (fast enough for 120 Hz displays).
-const FRAME: f64 = 1.0 / 120.0;
-/// An app that has just come to the front often has no window on screen
-/// for a moment (it is launching, or still ordering its window in). Wait
-/// this long before treating "no window" as real, or every launch flickers.
-const NO_WINDOW_GRACE: f64 = 0.3;
-/// The cursor reveal takes at least this long (s), so the sweep shows.
-const REVEAL_TIME: f64 = 0.55;
 
 /// Whether the blur shows and hides by sweeping from the pointer: chosen,
 /// and the user has not asked for less motion (then it fades, ADR-023).
@@ -112,7 +98,7 @@ struct Controller {
     clock: std::time::Instant,
     /// When the front app was first seen without a window, and the timer
     /// that looks again once the grace period is over.
-    no_window_since: Option<f64>,
+    no_window: NoWindowGrace,
     grace_timer: Option<Retained<NSTimer>>,
     gestures: Gestures,
     /// The pointer-sampling timer and whether it runs at the fast rate.
@@ -123,12 +109,10 @@ struct Controller {
     panel: Panel,
     /// The gradient edge and monochrome amount to restore when the panel
     /// turns them back on.
-    last_edge: Edge,
-    last_mono: i64,
+    memory: Memory,
     save_timer: Option<Retained<NSTimer>>,
-    /// The text of our last save. The watcher reads it back a moment
-    /// later, maybe after newer changes: applying it would undo them.
-    written: Option<String>,
+    /// Our last save, which the watcher reads back.
+    written: SaveEcho,
     status_cache: Option<(String, bool, Option<String>, String)>,
     hotkeys: Hotkeys,
     queue: DispatchRetained<DispatchQueue>,
@@ -325,27 +309,6 @@ fn accent() -> Rgb {
     }
 }
 
-fn load(file: &SettingsFile) -> (settings::Settings, settings::Resolved) {
-    let text = file.load_or_create().unwrap_or_else(|e| {
-        log::error!("cannot read {}: {e}; using defaults", file.path.display());
-        settings::DEFAULT_FILE.to_string()
-    });
-    match settings::parse(&text) {
-        Ok((s, r, warnings)) => {
-            for w in warnings {
-                log::warn!("settings: {w}");
-            }
-            (s, r)
-        }
-        Err(e) => {
-            log::error!("settings file has an error, using defaults until it is fixed: {e}");
-            let mut s = settings::Settings::default();
-            let (r, _) = s.validate();
-            (s, r)
-        }
-    }
-}
-
 impl Controller {
     fn handle(&mut self, command: Command, source: Source) {
         for action in self.engine.handle(command, source) {
@@ -400,24 +363,18 @@ impl Controller {
         let plan = self.engine.plan();
         let now = self.now();
         let duration = f64::from(plan.effect.fade_ms) / 1000.0;
-        if plan.bypass == Some(Bypass::NoFocusedWindow) {
-            let left = *self.no_window_since.get_or_insert(now) + NO_WINDOW_GRACE - now;
-            if left > 0.0 {
-                // Keep what is on screen; look again when the grace is over.
-                if self.grace_timer.is_none() {
-                    let block = RcBlock::new(|_t: NonNull<NSTimer>| {
-                        with(|c| {
-                            c.grace_timer = None;
-                            c.request_observation();
-                        });
+        if let Some(left) = self.no_window.wait(plan.bypass == Some(Bypass::NoFocusedWindow), now) {
+            // Keep what is on screen; look again when the grace is over.
+            if self.grace_timer.is_none() {
+                let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+                    with(|c| {
+                        c.grace_timer = None;
+                        c.request_observation();
                     });
-                    self.grace_timer =
-                        Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(left, false, &block) });
-                }
-                return;
+                });
+                self.grace_timer = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(left, false, &block) });
             }
-        } else {
-            self.no_window_since = None;
+            return;
         }
         let cursor = sweeps(self.engine.settings());
         let mut sweep_started = false;
@@ -546,37 +503,19 @@ impl Controller {
             Request::Command(Command::Quit) => DispatchQueue::main().exec_async(move || send(Command::Quit, source)),
             Request::Command(command) => self.handle(command, source),
             Request::IgnoreFrontmost(switch) => {
-                let status = self.engine.status();
-                let Some(id) = status.frontmost.as_ref().and_then(|a| a.id.clone()) else {
-                    return Err("no app in front to ignore".into());
-                };
-                let ignored = self.engine.settings().is_ignored(&id);
-                match (ignored, switch.resolve(ignored)) {
-                    (false, true) => self.handle(Command::IgnoreApp(id), source),
-                    (true, false) => self.handle(Command::UnignoreApp(id), source),
-                    _ => {}
+                if let Some(command) = controller::ignore_frontmost(&self.engine.status(), self.engine.settings(), switch)? {
+                    self.handle(command, source);
                 }
             }
             Request::Edit(edit) => {
-                let mut s = self.editable();
-                edit.apply(&mut s, Last { edge: self.last_edge, monochrome: self.last_mono });
-                // Remember what to turn back on, as the panel does.
-                let before = &self.editable();
-                if before.gradient.edge != Edge::None && s.gradient.edge == Edge::None {
-                    self.last_edge = before.gradient.edge;
-                }
-                if before.effect.monochrome > 0 && s.effect.monochrome == 0 {
-                    self.last_mono = before.effect.monochrome;
-                }
-                if &s != before {
+                // Remembers what to turn back on, as the panel does.
+                if let Some(s) = self.memory.apply_edit(&edit, &self.editable()) {
                     self.change_settings(s);
                 }
             }
             Request::Peek(seconds) => {
-                if !self.engine.enabled() {
-                    return Err("the blur is off, so there is nothing to peek behind".into());
-                }
-                self.handle(Command::Suspend(Suspension::Peek), source);
+                let command = controller::start_peek(&self.engine)?;
+                self.handle(command, source);
                 if let Some(t) = self.peek_timer.take() {
                     t.invalidate();
                 }
@@ -590,7 +529,7 @@ impl Controller {
         self.update_status(false);
         let status = self.engine.status();
         // The look in use, as the commands that change it see it.
-        Ok(remote::status_json(&status, &statusbar::describe(&status), &self.editable()))
+        Ok(focal_core::status::json(&status, &self.editable()))
     }
 
     fn reveal(&self, path: &std::path::Path, edit: bool) {
@@ -763,25 +702,9 @@ impl Controller {
                         }
                     }
                     PanelAction::Texture(t) => e.texture = t,
-                    PanelAction::Mono => {
-                        // Off remembers a partial value for the next on.
-                        e.monochrome = match e.monochrome {
-                            0 => self.last_mono,
-                            v => {
-                                self.last_mono = v;
-                                0
-                            }
-                        }
-                    }
-                    PanelAction::Gradient => {
-                        s.gradient.edge = match s.gradient.edge {
-                            Edge::None => self.last_edge,
-                            edge => {
-                                self.last_edge = edge;
-                                Edge::None
-                            }
-                        }
-                    }
+                    // Off remembers a partial value for the next on.
+                    PanelAction::Mono => self.memory.toggle_mono(e),
+                    PanelAction::Gradient => self.memory.toggle_gradient(&mut s),
                     _ => {}
                 }
                 self.change_settings(s);
@@ -794,11 +717,7 @@ impl Controller {
     /// Apply `view` (from `editable`, edited) now and save it to the file
     /// shortly.
     fn change_settings(&mut self, view: settings::Settings) {
-        let mut s = self.engine.settings().from_view(view, self.engine.environment().dark);
-        let (r, warnings) = s.validate();
-        for w in warnings {
-            log::warn!("settings: {w}");
-        }
+        let (s, r) = controller::from_view(&self.engine, view);
         self.gestures.configure(&s.gestures);
         self.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
         self.update_sampler();
@@ -809,7 +728,7 @@ impl Controller {
             with(|c| {
                 c.save_timer = None;
                 match c.file.write_all(c.engine.settings()) {
-                    Ok(text) => c.written = Some(text),
+                    Ok(text) => c.written.saved(text),
                     Err(e) => log::error!("could not save settings: {e}"),
                 }
             });
@@ -826,7 +745,7 @@ impl Controller {
         let login = self.engine.settings().general.launch_at_login;
         let hint = self.engine.resolved().hotkeys.toggle.map(|h| h.to_string());
         let front = status.frontmost.as_ref().and_then(|a| a.name.clone()).unwrap_or_default();
-        let key = (statusbar::describe(&status), login, hint.clone(), front);
+        let key = (focal_core::status::describe(&status), login, hint.clone(), front);
         if self.status_cache.as_ref().map(|k| &k.0) != Some(&key.0) {
             log::info!("{}", key.0);
         }
@@ -945,12 +864,10 @@ impl Controller {
             })
             .collect();
         // Windows that read the same (an app's, without titles): number them.
-        let names: Vec<String> = list.iter().map(|p| p.name.clone()).collect();
-        for (i, p) in list.iter_mut().enumerate() {
-            if names.iter().filter(|n| **n == names[i]).count() > 1 {
-                let k = names[..=i].iter().filter(|n| **n == names[i]).count();
-                p.name = format!("{} · window {k}", names[i]);
-            }
+        let mut names: Vec<String> = list.iter().map(|p| p.name.clone()).collect();
+        controller::number_duplicates(&mut names);
+        for (p, name) in list.iter_mut().zip(names) {
+            p.name = name;
         }
         list
     }
@@ -1077,19 +994,10 @@ impl Controller {
     }
 
     fn apply_settings_text(&mut self, text: &str) {
-        match settings::parse(text) {
-            Ok((s, r, warnings)) => {
-                for w in warnings {
-                    log::warn!("settings: {w}");
-                }
-                if &s != self.engine.settings() || &r != self.engine.resolved() {
-                    log::info!("settings reloaded");
-                    self.gestures.configure(&s.gestures);
-                    self.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile);
-                    self.update_sampler();
-                }
-            }
-            Err(e) => log::error!("settings file not applied, fix it and save again: {e}"),
+        if let Some((s, r)) = controller::reload(&self.engine, text) {
+            self.gestures.configure(&s.gestures);
+            self.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile);
+            self.update_sampler();
         }
     }
 
@@ -1149,7 +1057,7 @@ impl Controller {
 
     fn tick(&mut self) {
         if let Some(text) = self.settings_rx.try_iter().last()
-            && self.written.as_deref() != Some(text.as_str())
+            && !self.written.is_echo(&text)
         {
             self.apply_settings_text(&text);
         }
@@ -1198,10 +1106,9 @@ pub fn run() {
     app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
 
     let file = SettingsFile::new(settings_path());
-    let (settings, resolved) = load(&file);
+    let (settings, resolved) = controller::load(&file);
     let settings_gestures = settings.gestures.clone();
-    let settings_edge = settings.gradient.edge;
-    let settings_mono = settings.effect.monochrome;
+    let memory = Memory::new(&settings);
     log::info!("Focal {} starting; settings: {}", env!("CARGO_PKG_VERSION"), file.path.display());
     let settings_rx = file.watch();
     let screens = displays::screens(mtm);
@@ -1220,7 +1127,7 @@ pub fn run() {
         drawn: None,
         frame_timer: None,
         clock: std::time::Instant::now(),
-        no_window_since: None,
+        no_window: NoWindowGrace::default(),
         grace_timer: None,
         gestures: Gestures::new(&settings_gestures),
         sampler: None,
@@ -1228,13 +1135,9 @@ pub fn run() {
         pointer_moved_ms: 0.0,
         status: StatusBar::new(mtm),
         panel: Panel::new(mtm),
-        last_edge: match settings_edge {
-            Edge::None => Edge::Bottom,
-            edge => edge,
-        },
-        last_mono: if settings_mono > 0 { settings_mono } else { 100 },
+        memory,
         save_timer: None,
-        written: None,
+        written: SaveEcho::default(),
         status_cache: None,
         hotkeys: Hotkeys::new(),
         queue: DispatchQueue::new("focal.windowlist", None),

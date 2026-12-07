@@ -59,7 +59,7 @@ fn get(keys: &[String]) -> i32 {
 /// Send `command` and return the state Focal reports afterwards.
 fn send(command: &str) -> Result<Value, String> {
     let path = remote::socket_path();
-    let stream = UnixStream::connect(&path).map_err(|_| "Focal is not running; start it with: open -a Focal".to_string())?;
+    let stream = UnixStream::connect(&path).map_err(|_| format!("Focal is not running; start it with: {}", focal_core::platform::START_HINT))?;
     stream.set_read_timeout(Some(TIMEOUT)).map_err(|e| e.to_string())?;
     let mut out = &stream;
     writeln!(out, "{}", json!({ "command": command })).map_err(|e| format!("could not send the command: {e}"))?;

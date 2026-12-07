@@ -172,7 +172,7 @@ impl Default for Gestures {
 #[serde(default)]
 pub struct Rules {
     /// Apps that switch the blur off while they are frontmost (bundle ID on
-    /// macOS, executable path on Windows).
+    /// macOS, program file name on Windows: see `platform::APP_ID`).
     pub ignored_apps: Vec<String>,
     /// App-wide focus: every window of the app in use stays sharp, not
     /// just its front one (ADR-015).
@@ -282,19 +282,16 @@ impl Default for Displays {
 
 impl Default for Rules {
     fn default() -> Self {
-        // Finder owns the desktop; blurring "everything but Finder" is never wanted.
-        Self { ignored_apps: vec!["com.apple.finder".into()], app_wide: false, groups: Vec::new() }
+        // Finder (File Explorer) owns the desktop; blurring "everything but
+        // Finder" is never wanted.
+        Self { ignored_apps: vec![crate::platform::DEFAULT_IGNORED_APP.into()], app_wide: false, groups: Vec::new() }
     }
 }
 
 impl Default for Hotkeys {
     fn default() -> Self {
-        Self {
-            toggle: "ctrl+alt+cmd+f".into(),
-            ignore_app: "ctrl+alt+cmd+e".into(),
-            settings: "ctrl+alt+cmd+comma".into(),
-            pin: "ctrl+alt+cmd+p".into(),
-        }
+        let [toggle, ignore_app, settings, pin] = crate::platform::DEFAULT_HOTKEYS.map(String::from);
+        Self { toggle, ignore_app, settings, pin }
     }
 }
 
@@ -430,15 +427,17 @@ pub fn parse(text: &str) -> Result<(Settings, Resolved, Vec<String>), String> {
     Ok((settings, resolved, warnings))
 }
 
-/// The file written on first run: every setting at its default, explained.
-pub const DEFAULT_FILE: &str = r##"# Focal settings. Saved changes apply immediately.
+/// The settings file's text, with the lines that differ per platform
+/// filled in (a macro, so the result stays a `&'static str`).
+macro_rules! default_file {
+    ($menu:literal, $ignored:literal, $groups:literal, $hotkeys:literal) => {
+        concat!(r##"# Focal settings. Saved changes apply immediately.
 version = 1
 
 [general]
 start_enabled = true        # blur as soon as Focal starts
 launch_at_login = false
-menu_bar_click = "toggle"   # left click on the menu-bar icon: "toggle" or "menu"
-dark_look = false           # true: dark mode uses its own look, [dark] (same keys as [effect])
+"##, $menu, r##"dark_look = false           # true: dark mode uses its own look, [dark] (same keys as [effect])
 reveal = "fade"             # how the blur comes and goes: "fade", or "cursor" (grows from the pointer)
 
 [effect]
@@ -470,20 +469,50 @@ hide_on_file_drag = true    # hide the blur while you drag a file, to see where 
 corner_peek = "off"         # push the pointer into this corner to peek: "off", "top-left", "top-right", "bottom-left" or "bottom-right"
 
 [rules]
-# Apps that switch the blur off while they are in front (bundle IDs).
-ignored_apps = ["com.apple.finder"]
-app_wide = false            # true: every window of the app in use stays sharp, not just the front one
+"##, $ignored, r##"app_wide = false            # true: every window of the app in use stays sharp, not just the front one
 # App groups: while one member is in front, the others' front windows stay sharp too. For example:
-# groups = [{ name = "Coding", apps = ["com.microsoft.VSCode", "com.google.Chrome"] }]
-groups = []
+"##, $groups, r##"groups = []
 
 [hotkeys]
-# Modifiers: ctrl, alt (option), shift, cmd. Use "" to disable.
+"##, $hotkeys, r##""##)
+    };
+}
+
+/// The file written on first run: every setting at its default, explained.
+#[cfg(not(windows))]
+pub const DEFAULT_FILE: &str = default_file!(
+    r##"menu_bar_click = "toggle"   # left click on the menu-bar icon: "toggle" or "menu"
+"##,
+    r##"# Apps that switch the blur off while they are in front (bundle IDs).
+ignored_apps = ["com.apple.finder"]
+"##,
+    r##"# groups = [{ name = "Coding", apps = ["com.microsoft.VSCode", "com.google.Chrome"] }]
+"##,
+    r##"# Modifiers: ctrl, alt (option), shift, cmd. Use "" to disable.
 toggle = "ctrl+alt+cmd+f"
 ignore_app = "ctrl+alt+cmd+e"
 settings = "ctrl+alt+cmd+comma"
 pin = "ctrl+alt+cmd+p"          # pin the window in front so it stays sharp, or unpin it
-"##;
+"##
+);
+
+/// The file written on first run: every setting at its default, explained.
+#[cfg(windows)]
+pub const DEFAULT_FILE: &str = default_file!(
+    r##"menu_bar_click = "toggle"   # left click on the tray icon: "toggle" or "menu"
+"##,
+    r##"# Apps that switch the blur off while they are in front (program file names).
+ignored_apps = ["explorer.exe"]
+"##,
+    r##"# groups = [{ name = "Coding", apps = ["Code.exe", "chrome.exe"] }]
+"##,
+    r##"# Modifiers: ctrl, alt, shift, win. Use "" to disable.
+toggle = "ctrl+alt+shift+f"
+ignore_app = "ctrl+alt+shift+e"
+settings = "ctrl+alt+shift+comma"
+pin = "ctrl+alt+shift+p"        # pin the window in front so it stays sharp, or unpin it
+"##
+);
 
 /// Where the settings file lives: `~/Library/Application Support/Focal`
 /// on macOS, `%APPDATA%\\Focal` on Windows.
@@ -744,7 +773,7 @@ mod tests {
         let (s, _, _) = parse("[effect]\nblur = 10\n").unwrap();
         assert_eq!(s.effect.blur, 10);
         assert_eq!(s.effect.tint_opacity, 15);
-        assert_eq!(s.rules.ignored_apps, vec!["com.apple.finder"]);
+        assert_eq!(s.rules.ignored_apps, vec![crate::platform::DEFAULT_IGNORED_APP]);
     }
 
     #[test]
@@ -759,7 +788,8 @@ mod tests {
 
     #[test]
     fn warns_on_duplicate_hotkeys() {
-        let (_, _, w) = parse("[hotkeys]\nignore_app = \"ctrl+alt+cmd+f\"\n").unwrap();
+        let text = format!("[hotkeys]\nignore_app = \"{}\"\n", crate::platform::DEFAULT_HOTKEYS[0]);
+        let (_, _, w) = parse(&text).unwrap();
         assert!(w.iter().any(|m| m.contains("already used")), "{w:?}");
     }
 
@@ -865,6 +895,8 @@ mod tests {
 
     #[test]
     fn ignored_match_is_case_insensitive() {
-        assert!(Settings::default().is_ignored("com.apple.Finder"));
+        let mut s = Settings::default();
+        s.rules.ignored_apps = vec!["com.apple.finder".into()];
+        assert!(s.is_ignored("com.apple.Finder"));
     }
 }

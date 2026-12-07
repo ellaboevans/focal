@@ -1,4 +1,5 @@
-//! Global hotkeys as written in the settings file (ADR-011): `ctrl+alt+cmd+f`.
+//! Global hotkeys as written in the settings file (ADR-011): `ctrl+alt+cmd+f`
+//! (`win` is the same modifier as `cmd`).
 //! The adapter maps them to the OS's key codes and registers them.
 
 use std::fmt;
@@ -82,7 +83,7 @@ pub fn parse_hotkey(text: &str) -> Result<Option<Hotkey>, String> {
     hk.key = parse_key(key_name).ok_or_else(|| format!("unknown key {key_name:?} in {text:?}"))?;
     let has_modifier = hk.ctrl || hk.alt || hk.cmd;
     if !has_modifier && !matches!(hk.key, Key::F(_)) {
-        return Err(format!("{text:?} needs ctrl, alt or cmd (only F-keys may go without)"));
+        return Err(format!("{text:?} needs ctrl, alt or {} (only F-keys may go without)", crate::platform::CMD_MODIFIER));
     }
     Ok(Some(hk))
 }
@@ -91,7 +92,7 @@ impl Hotkey {
     /// The settings-file form, e.g. `ctrl+alt+cmd+comma` (the inverse of
     /// [`parse_hotkey`]).
     pub fn spec(&self) -> String {
-        let mut parts: Vec<String> = [(self.ctrl, "ctrl"), (self.alt, "alt"), (self.shift, "shift"), (self.cmd, "cmd")]
+        let mut parts: Vec<String> = [(self.ctrl, "ctrl"), (self.alt, "alt"), (self.shift, "shift"), (self.cmd, crate::platform::CMD_MODIFIER)]
             .into_iter()
             .filter(|(on, _)| *on)
             .map(|(_, n)| n.to_string())
@@ -118,6 +119,7 @@ impl Hotkey {
     }
 }
 
+#[cfg(not(windows))]
 impl fmt::Display for Hotkey {
     /// macOS-style symbols, e.g. ⌃⌥⌘F.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -142,6 +144,31 @@ impl fmt::Display for Hotkey {
     }
 }
 
+#[cfg(windows)]
+impl fmt::Display for Hotkey {
+    /// Windows-style names, e.g. Ctrl+Alt+Shift+F.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (on, name) in [(self.ctrl, "Ctrl+"), (self.alt, "Alt+"), (self.shift, "Shift+"), (self.cmd, "Win+")] {
+            if on {
+                f.write_str(name)?;
+            }
+        }
+        match self.key {
+            Key::Char(c) => write!(f, "{}", c.to_ascii_uppercase()),
+            Key::F(n) => write!(f, "F{n}"),
+            Key::Space => f.write_str("Space"),
+            Key::Tab => f.write_str("Tab"),
+            Key::Return => f.write_str("Enter"),
+            Key::Escape => f.write_str("Esc"),
+            Key::Delete => f.write_str("Backspace"),
+            Key::Left => f.write_str("Left"),
+            Key::Right => f.write_str("Right"),
+            Key::Up => f.write_str("Up"),
+            Key::Down => f.write_str("Down"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,7 +178,10 @@ mod tests {
         let hk = parse_hotkey("ctrl+alt+cmd+f").unwrap().unwrap();
         assert!(hk.ctrl && hk.alt && hk.cmd && !hk.shift);
         assert_eq!(hk.key, Key::Char('f'));
+        #[cfg(not(windows))]
         assert_eq!(hk.to_string(), "⌃⌥⌘F");
+        #[cfg(windows)]
+        assert_eq!(hk.to_string(), "Ctrl+Alt+Win+F");
         assert_eq!(parse_hotkey("Control + Option + Command + comma").unwrap().unwrap().key, Key::Char(','));
         assert_eq!(parse_hotkey("f13").unwrap().unwrap().key, Key::F(13));
     }
@@ -161,6 +191,20 @@ mod tests {
         for text in ["ctrl+alt+cmd+f", "ctrl+alt+cmd+comma", "shift+cmd+f13", "alt+cmd+space", "ctrl+cmd+;"] {
             let hk = parse_hotkey(text).unwrap().unwrap();
             assert_eq!(parse_hotkey(&hk.spec()).unwrap(), Some(hk), "{text}");
+        }
+    }
+
+    #[test]
+    fn win_is_cmd() {
+        assert_eq!(parse_hotkey("ctrl+win+f"), parse_hotkey("ctrl+cmd+f"));
+        let spec = parse_hotkey("ctrl+cmd+f").unwrap().unwrap().spec();
+        assert_eq!(spec, format!("ctrl+{}+f", crate::platform::CMD_MODIFIER));
+    }
+
+    #[test]
+    fn defaults_parse() {
+        for text in crate::platform::DEFAULT_HOTKEYS {
+            assert!(parse_hotkey(text).unwrap().is_some(), "{text}");
         }
     }
 

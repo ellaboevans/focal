@@ -1,0 +1,163 @@
+//! How the state is reported: the one-line description (menu, tooltip)
+//! and the command line's `focal status` JSON. Every platform shows the
+//! same text and the same JSON contract.
+
+use serde_json::{Value, json};
+
+use crate::engine::Status;
+use crate::plan::Bypass;
+use crate::platform;
+use crate::settings::{Settings, corner_name, reveal_name};
+use crate::command::Suspension;
+
+/// Status text for the first menu line and the tooltip.
+pub fn describe(status: &Status) -> String {
+    if !status.enabled {
+        return "Blur is off".into();
+    }
+    if let Some(s) = status.suspended.first() {
+        return match s {
+            Suspension::DisplayRebuild => "Paused: displays are changing",
+            Suspension::Sleep => "Paused: asleep",
+            Suspension::SessionInactive => "Paused: session inactive",
+            Suspension::Peek => "Peeking: release Shift to blur again",
+            Suspension::FileDrag => "Paused: dragging a file",
+            Suspension::CornerPeek => "Peeking: move out of the corner to blur again",
+        }
+        .into();
+    }
+    match &status.bypass {
+        None if status.blur_unavailable => format!("Tint is on: {} stops the blur", platform::NO_TRANSPARENCY_SETTING),
+        None => "Blur is on".into(),
+        Some(Bypass::IgnoredApp(_)) => format!("Paused: {} is ignored", app_name(status)),
+        Some(Bypass::NoFocusedWindow) => format!("Paused: {} has no window", app_name(status)),
+        Some(Bypass::NoFrontmostApp) => "Paused: no app in front".into(),
+        Some(Bypass::Desktop) => "Paused: showing the desktop".into(),
+    }
+}
+
+fn app_name(status: &Status) -> String {
+    status
+        .frontmost
+        .as_ref()
+        .and_then(|a| a.name.clone().or_else(|| a.id.clone()))
+        .unwrap_or_else(|| "this app".into())
+}
+
+/// The state as `focal status` reports it, with the effect settings in use.
+pub fn json(status: &Status, settings: &Settings) -> Value {
+    let state = if !status.enabled {
+        "off"
+    } else if status.suspended.iter().any(|s| matches!(s, Suspension::Peek | Suspension::CornerPeek)) {
+        "peeking"
+    } else if !status.suspended.is_empty() || status.bypass.is_some() {
+        "paused"
+    } else {
+        "on"
+    };
+    let bypass = status.bypass.as_ref().map(|b| match b {
+        Bypass::IgnoredApp(_) => "ignored-app",
+        Bypass::NoFocusedWindow => "no-focused-window",
+        Bypass::NoFrontmostApp => "no-frontmost-app",
+        Bypass::Desktop => "desktop",
+    });
+    let suspended: Vec<&str> = status
+        .suspended
+        .iter()
+        .map(|s| match s {
+            Suspension::DisplayRebuild => "display-rebuild",
+            Suspension::Sleep => "sleep",
+            Suspension::SessionInactive => "session-inactive",
+            Suspension::Peek => "peek",
+            Suspension::FileDrag => "file-drag",
+            Suspension::CornerPeek => "corner-peek",
+        })
+        .collect();
+    let frontmost = status.frontmost.as_ref().map(|a| {
+        json!({
+            "name": a.name,
+            "id": a.id,
+            "pid": a.pid,
+            "ignored": a.id.as_deref().is_some_and(|id| settings.is_ignored(id)),
+        })
+    });
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "state": state,
+        "enabled": status.enabled,
+        "description": describe(status),
+        "suspended": suspended,
+        "bypass": bypass,
+        "blur_unavailable": status.blur_unavailable,
+        "frontmost": frontmost,
+        "effect": settings.effect,
+        "gradient": settings.gradient,
+        "ignored_apps": settings.rules.ignored_apps,
+        "app_wide": settings.rules.app_wide,
+        "groups": settings.rules.groups,
+        "pinned_windows": status.pins,
+        "focused_pinned": status.focused_pinned,
+        "corner_peek": corner_name(settings.gestures.corner_peek),
+        "dark_look": settings.general.dark_look,
+        "reveal": reveal_name(settings.general.reveal),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::App;
+
+    fn status() -> Status {
+        Status {
+            enabled: true,
+            suspended: Vec::new(),
+            bypass: None,
+            frontmost: Some(App { id: Some("org.example.Editor".into()), name: Some("Editor".into()), pid: 42 }),
+            blur_unavailable: false,
+            focused_pinned: false,
+            pins: 0,
+        }
+    }
+
+    #[test]
+    fn describes_each_state() {
+        let mut s = status();
+        assert_eq!(describe(&s), "Blur is on");
+        s.bypass = Some(Bypass::IgnoredApp("org.example.Editor".into()));
+        assert_eq!(describe(&s), "Paused: Editor is ignored");
+        s.suspended = vec![Suspension::Peek];
+        assert_eq!(describe(&s), "Peeking: release Shift to blur again", "a suspension comes before a bypass");
+        s.enabled = false;
+        assert_eq!(describe(&s), "Blur is off");
+        let mut s = status();
+        s.blur_unavailable = true;
+        assert_eq!(describe(&s), format!("Tint is on: {} stops the blur", platform::NO_TRANSPARENCY_SETTING));
+        s.frontmost = None;
+        s.bypass = Some(Bypass::NoFocusedWindow);
+        assert_eq!(describe(&s), "Paused: this app has no window");
+    }
+
+    #[test]
+    fn json_reports_state_and_settings() {
+        let mut settings = Settings::default();
+        settings.rules.ignored_apps = vec!["org.example.Editor".into()];
+        let mut s = status();
+        let v = json(&s, &settings);
+        assert_eq!(v["state"], "on");
+        assert_eq!(v["description"], "Blur is on");
+        assert_eq!(v["frontmost"]["ignored"], true);
+        assert_eq!(v["frontmost"]["pid"], 42);
+        assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+        assert!(v["effect"]["blur"].is_number());
+        s.suspended = vec![Suspension::CornerPeek];
+        assert_eq!(json(&s, &settings)["state"], "peeking");
+        assert_eq!(json(&s, &settings)["suspended"][0], "corner-peek");
+        s.suspended.clear();
+        s.bypass = Some(Bypass::Desktop);
+        assert_eq!(json(&s, &settings)["state"], "paused");
+        assert_eq!(json(&s, &settings)["bypass"], "desktop");
+        s.enabled = false;
+        assert_eq!(json(&s, &settings)["state"], "off");
+    }
+}
