@@ -120,7 +120,7 @@ pub enum Request {
 pub const MAX_PEEK_SECONDS: f64 = 60.0;
 
 /// Parse a URL (`focal://blur/40`) or a path (`blur/40`). Case does not
-/// matter, except in bundle IDs; a query string is ignored.
+/// matter, except in app IDs; a query string is ignored.
 pub fn parse(input: &str) -> Result<Request, String> {
     let text = input.trim();
     let text = text.strip_prefix("focal://").or_else(|| text.strip_prefix("focal:")).unwrap_or(text);
@@ -139,7 +139,7 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["ignore"] => Request::IgnoreFrontmost(Switch::On),
         ["unignore"] => Request::IgnoreFrontmost(Switch::Off),
         ["ignore", "toggle"] => Request::IgnoreFrontmost(Switch::Toggle),
-        // Bundle IDs keep their case: the list matches them as written.
+        // App IDs keep their case: the list matches them as written.
         ["ignore", _] => Request::Command(Command::IgnoreApp(parts[1].to_string())),
         ["unignore", _] => Request::Command(Command::UnignoreApp(parts[1].to_string())),
         ["pin"] => Request::Command(Command::PinFocused(true)),
@@ -251,20 +251,20 @@ pub fn socket_path() -> PathBuf {
     crate::settings::default_path().with_file_name("focal.sock")
 }
 
-/// The command line's help.
-pub const HELP: &str = "\
+/// The help's text, with the lines that differ per platform filled in.
+macro_rules! help {
+    ($urls:literal, $ignore:literal) => {
+        concat!("\
 Usage: focal [command]
 
 With no command, Focal starts. With one, it is sent to the running Focal.
-The same commands work as URLs: open focal://blur/40
-
+", $urls, "
   status                     the state, as JSON
   get <key>                  one value from status, e.g. get effect.blur
   toggle | on | off          turn the blur on or off
   ignore | unignore          ignore the app in front, or stop
   ignore toggle
-  ignore <bundle-id>         ignore an app by its bundle ID (unignore too)
-  pin | unpin | pin toggle   keep the window in front sharp, whatever app
+", $ignore, "  pin | unpin | pin toggle   keep the window in front sharp, whatever app
                              is in use; or stop
   unpin all
   blur <0-100>               blur strength
@@ -289,7 +289,28 @@ The same commands work as URLs: open focal://blur/40
   settings                   open More settings
   quit                       quit Focal
   help | --version
-";
+")
+    };
+}
+
+/// The command line's help.
+#[cfg(not(windows))]
+pub const HELP: &str = help!(
+    "The same commands work as URLs: open focal://blur/40
+",
+    "  ignore <bundle-id>         ignore an app by its bundle ID (unignore too)
+"
+);
+
+/// The command line's help.
+#[cfg(windows)]
+pub const HELP: &str = help!(
+    "The same commands work as URLs: start focal://blur/40
+",
+    "  ignore <program.exe>       ignore an app by its program file name
+                             (unignore too)
+"
+);
 
 #[cfg(test)]
 mod tests {
