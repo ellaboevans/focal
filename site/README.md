@@ -8,6 +8,20 @@ no third-party requests. A resized Arial stands in until Geist loads, so text
 doesn't move when it arrives. The demo windows and Focal's quick panel keep
 the macOS system font, since they show macOS.
 
+The demos dress as the visitor's system. A script in the head sets
+`data-platform` on `<html>` before first paint: `windows` on Windows,
+otherwise `mac`. On Windows the scenes get a taskbar with Focal's icon in
+the tray (a click turns the blur off and on, as the real icon's left click
+does), Windows title-bar buttons and Segoe UI. The quick panel gives way to
+a working copy of Focal's settings window (`#swin`): its Look, Gradient and
+texture, and Gestures pages, with the app's own labels and choices. Its
+other pages are listed but dimmed, as the demo has nothing to show for them.
+The window lays itself out by its own width (a container query), so on a
+narrow screen the sidebar becomes tabs. Text that differs by system
+(shortcuts, the menu bar or the tray, VoiceOver or Narrator, the shell) is a
+pair of elements marked `data-os`. Add `?os=windows` or `?os=mac` to the URL
+to see either one on any computer.
+
 The demos are plain HTML: each `.scene` is a small desktop whose `.fx`
 overlay sits just below the front window with `backdrop-filter`, as Focal's
 overlay does, and the script applies Focal's rules to it (toggle, peek,
