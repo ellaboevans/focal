@@ -9,7 +9,10 @@ use std::time::Instant;
 
 use focal_core::color::Rgb;
 use focal_core::controller::{self, FRAME, Memory, NoWindowGrace, REBUILD_DELAY, SAVE_DELAY, SaveEcho, TICK};
+use focal_core::corner::{self, CornerPeek};
 use focal_core::remote::Request;
+use focal_core::settings::ScreenCorner;
+use focal_core::shake::{Gestures, Sample};
 use focal_core::settings::{self, SettingsFile};
 use focal_core::{Action, Bypass, Command, Engine, Snapshot, Source, Suspension, Target};
 use windows::System::DispatcherQueueController;
@@ -29,7 +32,7 @@ use crate::overlay::{self, DisplayOverlays};
 use crate::tray::{self, Item, Tray};
 use crate::windowlist::{self, Kind};
 use crate::remote::{WM_REMOTE, WM_REMOTE_QUIT};
-use crate::{hotkeys, login, remote};
+use crate::{hotkeys, login, pointer, remote};
 
 const MAIN_CLASS: PCWSTR = w!("FocalMain");
 
@@ -44,6 +47,8 @@ const TIMER_OBSERVE: usize = 6;
 const TIMER_SAVE: usize = 7;
 /// End a peek asked for by a command.
 const TIMER_PEEK: usize = 8;
+/// Pointer sampling for the gestures (fast while it moves, slow when still).
+const TIMER_SAMPLE: usize = 9;
 
 /// Windows often reports a new foreground window before raising it (spike
 /// S5): look again this long after each foreground change (ms).
@@ -81,6 +86,15 @@ struct Controller {
     written: SaveEcho,
     /// Who asked for the running peek.
     peek_source: Source,
+    /// Shake to toggle and Shift-shake to peek (ADR-010, ADR-022).
+    gestures: Gestures,
+    /// Corner Peek's state.
+    corner: CornerPeek,
+    /// Pointer sampling: `Some(fast)` while on.
+    sampling: Option<bool>,
+    /// The pointer's last position (physical pixels), and when it moved (ms).
+    pointer: (i32, i32),
+    pointer_moved_ms: f64,
 }
 
 thread_local! {
@@ -120,7 +134,59 @@ impl Controller {
         for action in self.engine.handle(command, source) {
             self.run_action(action);
         }
+        // The gesture settings may have changed.
+        self.gestures.configure(&self.engine.settings().gestures);
         self.render();
+        self.update_sampler();
+    }
+
+    /// One pointer sample for the gestures.
+    fn sample(&mut self) {
+        let Some(p) = pointer::read() else { return };
+        let t = self.now() * 1000.0;
+        if (p.x, p.y) != self.pointer {
+            self.pointer = (p.x, p.y);
+            self.pointer_moved_ms = t;
+        }
+        let sample = Sample { t, x: p.dip.0, y: p.dip.1, buttons: p.buttons, shift: p.shift };
+        if let Some(command) = self.gestures.push(sample) {
+            log::info!("shake: {command:?}");
+            self.handle(command, Source::Gesture);
+        }
+        let corner = self.engine.settings().gestures.corner_peek;
+        let command = if corner == ScreenCorner::Off || !self.engine.enabled() {
+            self.corner.stop()
+        } else {
+            let displays: Vec<focal_core::Rect> = displays::as_displays(&self.screens).into_iter().map(|d| d.frame).collect();
+            let in_zone = corner::in_corner((f64::from(p.x), f64::from(p.y)), &displays, corner);
+            self.corner.push(t, p.dip.0, p.dip.1, in_zone, p.buttons)
+        };
+        if let Some(command) = command {
+            log::info!("corner peek: {command:?}");
+            self.handle(command, Source::Gesture);
+        }
+        self.update_sampler();
+    }
+
+    /// Start, stop or change the rate of pointer sampling.
+    fn update_sampler(&mut self) {
+        let t = self.now() * 1000.0;
+        let want = self.gestures.enabled().then_some(t - self.pointer_moved_ms < pointer::IDLE_MS);
+        if self.sampling == want {
+            return;
+        }
+        self.sampling = want;
+        unsafe {
+            match want {
+                Some(fast) => {
+                    let ms = if fast { pointer::SAMPLE_FAST_MS } else { pointer::SAMPLE_SLOW_MS };
+                    SetTimer(Some(self.main), TIMER_SAMPLE, ms, None);
+                }
+                None => {
+                    let _ = KillTimer(Some(self.main), TIMER_SAMPLE);
+                }
+            }
+        }
     }
 
     fn run_action(&mut self, action: Action) {
@@ -412,6 +478,7 @@ impl Controller {
                 Err(e) => log::error!("could not save settings: {e}"),
             },
             TIMER_PEEK => self.handle(Command::Resume(Suspension::Peek), self.peek_source),
+            TIMER_SAMPLE => self.sample(),
             // One-shot timers: observe once more.
             TIMER_FOLLOW_UP | TIMER_OBSERVE => self.observe(),
             _ => {}
@@ -451,7 +518,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                     let _ = KillTimer(Some(hwnd), id);
                 }
             }
-            if with(|c| c.timer(id)).is_none() && id != TIMER_FRAME && id != TIMER_TICK {
+            if with(|c| c.timer(id)).is_none() && !matches!(id, TIMER_FRAME | TIMER_TICK | TIMER_SAMPLE) {
                 observe_soon();
             }
             LRESULT(0)
@@ -594,6 +661,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
     let accent = prefs.accent();
     let startup = engine.startup_actions();
     let memory = Memory::new(engine.settings());
+    let gestures = Gestures::new(&engine.settings().gestures);
     let controller = Controller {
         main,
         instance,
@@ -616,6 +684,11 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
         memory,
         written: SaveEcho::default(),
         peek_source: Source::Cli,
+        gestures,
+        corner: CornerPeek::default(),
+        sampling: None,
+        pointer: (0, 0),
+        pointer_moved_ms: 0.0,
     };
     APP.with(|a| *a.borrow_mut() = Some(controller));
 
@@ -633,6 +706,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
             c.run_action(action);
         }
         c.observe();
+        c.update_sampler();
         // The `focal://` URL that started Focal.
         if let Some(url) = url {
             log::info!("url: {url}");

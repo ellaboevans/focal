@@ -417,22 +417,20 @@ slint::slint! {
                         }
                         Card {
                             title: "POINTER";
-                            note: root.not-yet;
-                            SwitchRow { title: "Shake to toggle"; detail: "Shake the pointer to turn it on or off"; ready: false; checked <=> root.shake; edited => { root.edited(); } }
-                            SwitchRow { title: "Hold Shift and shake to peek"; detail: "See behind the blur while Shift is down"; ready: false; checked <=> root.shake-peek; edited => { root.edited(); } }
+                            SwitchRow { title: "Shake to toggle"; detail: "Shake the pointer to turn it on or off"; checked <=> root.shake; edited => { root.edited(); } }
+                            SwitchRow { title: "Hold Shift and shake to peek"; detail: "See behind the blur while Shift is down"; checked <=> root.shake-peek; edited => { root.edited(); } }
                             SliderRow {
                                 title: "Sensitivity";
                                 detail: root.sensitivity >= 8 ? "8 and above can trigger in normal use" : "";
-                                ready: false;
                                 minimum: 1;
                                 maximum: 10;
                                 unit: "";
                                 value <=> root.sensitivity;
                                 edited => { root.edited(); }
                             }
-                            ChoiceRow { title: "Corner Peek"; detail: "Push the pointer into the corner to peek"; ready: false; choices: ["Off", "Top left", "Top right", "Bottom left", "Bottom right"]; index <=> root.corner; edited => { root.edited(); } }
-                            SwitchRow { title: "Hide while dragging a file"; detail: "So you can see where to drop it"; ready: false; checked <=> root.file-drag; edited => { root.edited(); } }
-                            ChoiceRow { title: "Turning on and off"; ready: false; choices: ["Fade", "From the pointer"]; index <=> root.reveal; edited => { root.edited(); } }
+                            ChoiceRow { title: "Corner Peek"; detail: "Push the pointer into the corner to peek"; choices: ["Off", "Top left", "Top right", "Bottom left", "Bottom right"]; index <=> root.corner; edited => { root.edited(); } }
+                            SwitchRow { title: "Hide while dragging a file"; detail: "So you can see where to drop it. " + root.not-yet; ready: false; checked <=> root.file-drag; edited => { root.edited(); } }
+                            ChoiceRow { title: "Turning on and off"; detail: root.not-yet; ready: false; choices: ["Fade", "From the pointer"]; index <=> root.reveal; edited => { root.edited(); } }
                         }
                     }
 
