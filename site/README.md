@@ -67,6 +67,8 @@ version, the size of each download and their downloads across all releases
 count shows from 100 (`DOWNLOADS_FROM` in `index.html`). The version written
 into the page is only the fallback.
 
+`windows.html` (served at `/windows`) walks Windows users through installing the unsigned beta: the browser's download warning, SmartScreen's "Windows protected your PC", the installer and the tray icon. The screens are drawn in HTML and CSS, simplified, with a gold ring on what to click. The download toast on Windows, the Get section, the FAQ, the changelog and the README link to it. Once the installer is code-signed, trim it to the steps that remain.
+
 `changelog.html` (served at `/changelog`) lists every release, newest first,
 and explains how releases work. Entries are written by hand: see
 docs/releasing.md. The "Current" badge follows `/api/release`. The page

@@ -764,7 +764,7 @@ footer .made img { width: 22px; height: 22px; }
       <details data-q="free"><summary>Is it free?</summary><p>Yes. Focal is free and open source under the MIT licence.</p></details>
       <details data-q="access"><summary>What does it need access to?</summary><p>Nothing. Focal finds the window in front from public window information, so it needs no Accessibility or Screen Recording permission on a Mac, and no administrator rights on Windows. It never takes focus from the app you're using.</p></details>
       <details data-q="collect"><summary>Does it collect anything?</summary><p>No. Focal has no analytics and sends nothing anywhere. Your settings stay in a text file on your computer.</p></details>
-      <details data-q="download"><summary>Is the download safe?</summary><p>Yes. Focal.dmg is signed with an Apple Developer ID and notarized by Apple, which checks it for malicious software, so macOS opens it without a warning.</p><p>The Windows installer, Focal-Setup.exe, isn't code-signed yet during the beta, so the first time you run it Windows may say it protected your PC. Choose More info, then Run anyway. It installs for your account only and needs no administrator rights.</p><p>Each <a href="https://github.com/ellaboevans/focal/releases">release</a> lists the file's SHA-256 checksum, and the whole source is on GitHub if you'd rather build it yourself.</p></details>
+      <details data-q="download"><summary>Is the download safe?</summary><p>Yes. Focal.dmg is signed with an Apple Developer ID and notarized by Apple, which checks it for malicious software, so macOS opens it without a warning.</p><p>The Windows installer, Focal-Setup.exe, isn't code-signed yet during the beta, so the first time you run it Windows may say it protected your PC. Choose More info, then Run anyway. It installs for your account only and needs no administrator rights. <a href="/windows">The Windows install guide</a> shows each step.</p><p>Each <a href="https://github.com/ellaboevans/focal/releases">release</a> lists the file's SHA-256 checksum, and the whole source is on GitHub if you'd rather build it yourself.</p></details>
       <details data-q="macs"><summary>Which computers does it run on?</summary><p>Any Mac with macOS 14 Sonoma or later, Apple silicon or Intel, and PCs with Windows 11, version 22H2 or later.</p></details>
       <details data-q="windows"><summary>Is there a Windows version?</summary><p>Yes, a beta for Windows 11. It has the same blur, looks, gestures, app groups, pinned windows and <code>focal</code> command as the Mac version. Its settings open in a window from the icon in the taskbar's notification area, and its shortcuts use <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Shift</kbd> where the Mac uses <kbd>⌃⌥⌘</kbd>.</p><p>If something looks wrong, please <a href="https://github.com/ellaboevans/focal/issues/new">open an issue</a> and say what you expected.</p></details>
     </div>
@@ -839,7 +839,7 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
       <img class="app-icon" src="img/icon-256.png" width="92" height="92" alt="">
       <h2 class="two-tone" id="get-title">Get Focal. <span>Free, for Mac and Windows.</span></h2>
       <p class="lede" data-os="mac">Open Focal.dmg and drag Focal into Applications. It's signed and notarized by Apple, so it opens without a warning.</p>
-      <p class="lede" data-os="windows" hidden>Run Focal-Setup.exe. It installs for your account, with no administrator rights. The beta isn't code-signed yet, so Windows may warn you first: choose More info, then Run anyway.</p>
+      <p class="lede" data-os="windows" hidden>Run Focal-Setup.exe. It installs for your account, with no administrator rights. The beta isn't code-signed yet, so your browser and Windows warn you first: <a href="/windows">see what to click</a>.</p>
       <div class="buttons">
         <a class="btn btn-primary" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg" data-download>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42L11 13.6V4a1 1 0 0 1 1-1ZM5 19a1 1 0 1 0 0 2h14a1 1 0 1 0 0-2H5Z"/></svg>
@@ -1549,7 +1549,7 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
     };
     const HOW = {
       mac: { title: "Downloading Focal", description: "Open Focal.dmg from your Downloads, then drag Focal into Applications." },
-      windows: { title: "Downloading Focal for Windows", description: "Run Focal-Setup.exe from your Downloads. If Windows says it protected your PC, choose More info, then Run anyway: the beta isn't signed yet." },
+      windows: { title: "Downloading Focal for Windows", description: "The beta isn't signed yet, so your browser and Windows warn you before it runs. Here's what to click.", guide: "/windows" },
     };
     const ELSEWHERE = {
       mac: { title: "This download is for Mac", description: "Focal.dmg runs on macOS 14 or later. Open this page on your Mac to download it." },
@@ -1563,7 +1563,10 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
         const file = a.href === FILES.windows ? "windows" : "mac";
         if (file === os) {
           // The Toaster's own position only applies after its first render.
-          toast((sileo) => sileo.success({ position: "top-center", ...HOW[file] }));
+          const { guide, ...how } = HOW[file];
+          toast((sileo) => guide
+            ? sileo.action({ position: "top-center", ...how, button: { title: "See the steps", onClick: () => { sileo.dismiss(last); location.href = guide; } } })
+            : sileo.success({ position: "top-center", ...how }));
           return;
         }
         e.preventDefault();

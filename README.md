@@ -8,7 +8,7 @@ Blur everything but the window in use, on your Mac or Windows PC. ("Focal" is a 
 
 **[Download Focal for Mac](https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg)** (macOS 14 or later, Apple silicon and Intel). Open Focal.dmg and drag Focal into Applications. It's signed and notarized, so it opens without a warning. To build it yourself instead, see [Run it on your Mac](#run-it-on-your-mac).
 
-**[Download Focal for Windows](https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe)** (beta, Windows 11 version 22H2 or later). Run Focal-Setup.exe: it installs for your account, with no administrator rights. The beta isn't code-signed yet, so Windows SmartScreen may warn you the first time: choose **More info**, then **Run anyway**. See [Windows](#windows) for how it differs from the Mac version.
+**[Download Focal for Windows](https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe)** (beta, Windows 11 version 22H2 or later). Run Focal-Setup.exe: it installs for your account, with no administrator rights. The beta isn't code-signed yet, so your browser and Windows SmartScreen may warn you first: in SmartScreen's blue box, choose **More info**, then **Run anyway**. [The install guide](https://tryfocal.elabo.me/windows) shows each step with pictures. See [Windows](#windows) for how it differs from the Mac version.
 
 ![Focal: the glass quick panel under the menu-bar iris, with System Settings sharp in front and everything behind it under a graduated blur with film grain, deepening towards the bottom](assets/screenshot.png)
 
