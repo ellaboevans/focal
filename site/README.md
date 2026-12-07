@@ -58,9 +58,12 @@ the Mac download.
 
 The download buttons link to `releases/latest/download/Focal.dmg`, so they
 always fetch the newest release, and a Sileo toast explains the next step.
-Away from a Mac, they ask before downloading. `api/release.js` gives the
-latest version, Focal.dmg's size and its downloads across all releases (cached
-for an hour), which keep the Get section and the footer current. The download
+On Windows the script points them at `Focal-Setup.exe` instead, and shows the
+Windows text in the Get section (elements marked `data-os`); links marked
+`data-download="mac"` or `"windows"` keep their file. A download that isn't
+for the visitor's system asks first. `api/release.js` gives the latest
+version, the size of each download and their downloads across all releases
+(cached for an hour), which keep the Get section and the footer current. The download
 count shows from 100 (`DOWNLOADS_FROM` in `index.html`). The version written
 into the page is only the fallback.
 

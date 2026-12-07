@@ -4,9 +4,11 @@
 
 # Focal
 
-Blur everything but the window in use, on your Mac. Windows is coming soon. ("Focal" is a working name.)
+Blur everything but the window in use, on your Mac or Windows PC. ("Focal" is a working name.)
 
 **[Download Focal for Mac](https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg)** (macOS 14 or later, Apple silicon and Intel). Open Focal.dmg and drag Focal into Applications. It's signed and notarized, so it opens without a warning. To build it yourself instead, see [Run it on your Mac](#run-it-on-your-mac).
+
+**[Download Focal for Windows](https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe)** (beta, Windows 11 version 22H2 or later). Run Focal-Setup.exe: it installs for your account, with no administrator rights. The beta isn't code-signed yet, so Windows SmartScreen may warn you the first time: choose **More info**, then **Run anyway**. See [Windows](#windows) for how it differs from the Mac version.
 
 ![Focal: the glass quick panel under the menu-bar iris, with System Settings sharp in front and everything behind it under a graduated blur with film grain, deepening towards the bottom](assets/screenshot.png)
 
@@ -72,9 +74,36 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
 
 The same commands work as URLs, with `/` between words: `open focal://blur/40`, `open focal://tint/color/red`. A URL starts Focal if it isn't running. The paths match Monocle's, so launcher commands made for it work after you change the scheme.
 
-## Windows: coming soon
+## Windows
 
-Focal for Windows 11 (22H2 or later) is planned but not built yet. Its design is in [docs/07-windows-feasibility.md](docs/07-windows-feasibility.md) and [ADR-007](docs/adr/ADR-007-windows-blur-and-min-os.md), and it is Phase 2 of the [roadmap](docs/09-roadmap.md).
+Focal for Windows 11 (version 22H2 or later) is a beta. It has the same blur strength, tint, monochrome, gradient, textures and dark-mode look as the Mac version. It also has the same gestures (shake, Shift-shake, Corner Peek, the sweep from the pointer, clicking the desktop) and hides the blur while you drag. App-wide focus, app groups, pinned windows, ignored apps, the `focal` command and `focal://` links all work too.
+
+How it differs from the Mac version:
+
+- **Where it lives:** Focal's icon is in the taskbar's notification area (you may need to drag it out of the overflow ^). Click it to turn the blur on or off, or right-click it for the menu.
+- **Settings** open in a window (Settings… in the menu, or the shortcut below) instead of the glass panel. They're saved to `%APPDATA%\Focal\settings.toml`, which you can edit by hand like the Mac's. The log is `%LOCALAPPDATA%\Focal\focal.log`.
+- **File Explorer** is ignored by default, like Finder on the Mac.
+- **Hiding while dragging** works for any drag that shows an image, not only files.
+- Windows' own taskbar, Start, Alt-Tab and always-on-top windows stay above the blur.
+
+| Shortcut | Action |
+|---|---|
+| Ctrl+Alt+Shift+F | Turn the blur on or off |
+| Ctrl+Alt+Shift+E | Ignore the app in front (or stop ignoring it) |
+| Ctrl+Alt+Shift+, | Open Settings |
+| Ctrl+Alt+Shift+P | Pin the window in front so it stays sharp (or unpin it) |
+
+The installer puts the `focal` command on your PATH, so the [automation](#automation) commands work in a new terminal. For links, run `start focal://blur/40` in a terminal, or type `focal://blur/40` in Win+R. To uninstall, use Settings › Apps › Installed apps. That removes Focal, the command and the links, and keeps your settings.
+
+### Build it on Windows
+
+You need Rust 1.89 or later with the `x86_64-pc-windows-msvc` toolchain ([rustup](https://rustup.rs)), and Visual Studio Build Tools with the C++ workload and the Windows SDK. Run these on Windows itself, not inside WSL:
+
+    git clone https://github.com/ellaboevans/focal.git
+    cd focal
+    cargo run --release
+
+The first build takes a while, mostly for the settings window's UI toolkit. To build the installer as well, see [docs/releasing.md](docs/releasing.md#windows).
 
 ## Project
 
@@ -83,6 +112,6 @@ Focal for Windows 11 (22H2 or later) is planned but not built yet. Its design is
 - License: [MIT](LICENSE).
 - Research, architecture and the plan: [docs/](docs/README.md)
 - Decisions: [docs/adr/](docs/adr/README.md)
-- Releases: [docs/releasing.md](docs/releasing.md) explains how `scripts/release.sh` builds the signed, notarized Focal.dmg
+- Releases: [docs/releasing.md](docs/releasing.md) explains how `scripts/release.sh` builds the signed, notarized Focal.dmg, and how `scripts/release-windows.ps1` builds Focal-Setup.exe
 - Phase 0 prototypes: [spikes/](spikes/README.md)
-- Code: `crates/core` (platform-neutral: settings, engine, planner), `crates/macos` (the macOS adapter, including the glass panel), `src/` (the `focal` binary, which is also the command line)
+- Code: `crates/core` (platform-neutral: settings, engine, planner), `crates/macos` (the macOS adapter, including the glass panel), `crates/windows` (the Windows adapter, including the settings window), `src/` (the `focal` binary, which is also the command line on macOS; on Windows it's `focal-cli`)

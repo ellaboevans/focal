@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Focal: blur everything but the window you're using</title>
-<meta name="description" content="Focal is a free, open-source Mac app that keeps the window you're using sharp and blurs everything else. No permissions, never takes focus.">
+<meta name="description" content="Focal is a free, open-source app for Mac and Windows that keeps the window you're using sharp and blurs everything else. No permissions, never takes focus.">
 <link rel="canonical" href="https://tryfocal.elabo.me/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Focal">
 <meta property="og:url" content="https://tryfocal.elabo.me/">
 <meta property="og:title" content="Focal: your window, sharp. Everything else can wait.">
-<meta property="og:description" content="A free, open-source Mac app that keeps the window you're using sharp and blurs everything else.">
+<meta property="og:description" content="A free, open-source app for Mac and Windows that keeps the window you're using sharp and blurs everything else.">
 <meta property="og:image" content="https://tryfocal.elabo.me/img/og.jpg">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
@@ -18,7 +18,7 @@
 <meta property="og:image:alt" content="Focal keeps the System Settings window sharp and blurs the desktop behind it, with Focal's quick panel open.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Focal: your window, sharp. Everything else can wait.">
-<meta name="twitter:description" content="A free, open-source Mac app that keeps the window you're using sharp and blurs everything else.">
+<meta name="twitter:description" content="A free, open-source app for Mac and Windows that keeps the window you're using sharp and blurs everything else.">
 <meta name="twitter:image" content="https://tryfocal.elabo.me/img/og.jpg">
 <meta name="twitter:image:alt" content="Focal keeps the System Settings window sharp and blurs the desktop behind it, with Focal's quick panel open.">
 <meta name="theme-color" content="#0b0a12">
@@ -512,8 +512,8 @@ section { padding-top: clamp(96px, 13vw, 160px); }
 .art-mac svg { width: 52px; flex: none; }
 .art-mac .art-cap { white-space: nowrap; }
 .mac-name { white-space: nowrap; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
-.art-win { --x: 214px; --y: 414px; --w: 150px; --r: 8deg; z-index: 1; border-style: dashed; background: #12101b; }
-.win-frame { height: 46px; border: 1px dashed rgb(255 255 255 / 0.22); border-radius: 6px; margin-bottom: 9px; display: flex; flex-direction: column; gap: 5px; padding: 7px; }
+.art-win { --x: 214px; --y: 414px; --w: 150px; --r: 8deg; z-index: 1; background: #12101b; }
+.win-frame { height: 46px; border: 1px solid rgb(255 255 255 / 0.22); border-radius: 6px; margin-bottom: 9px; display: flex; flex-direction: column; gap: 5px; padding: 7px; }
 .win-frame i { height: 5px; border-radius: 3px; background: rgb(255 255 255 / 0.1); }
 .win-frame i:first-child { width: 60%; }
 .art-win .art-title { color: var(--ink); }
@@ -554,6 +554,9 @@ section { padding-top: clamp(96px, 13vw, 160px); }
 .copy { position: absolute; top: 12px; right: 12px; font: 600 12px var(--sans); color: var(--ink); background: rgb(255 255 255 / 0.08); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
 .get .buttons { margin-top: 30px; }
 .get .fine { margin-top: 14px; }
+.get .other-os { margin-top: 6px; }
+/* Text for one system only (data-os): the script shows the visitor's. */
+[data-os][hidden] { display: none !important; }
 .from-source { color: var(--dim); max-width: 36rem; margin: 56px auto 0; }
 .from-source + .code { margin-top: 20px; }
 
@@ -602,18 +605,18 @@ footer .made img { width: 22px; height: 22px; }
   <div class="wrap hero">
     <img class="app-icon" src="img/icon-256.png" width="92" height="92" alt="">
     <h1 class="two-tone"><span class="l1">Your window, sharp.</span><br><span class="l2">Everything else can wait.</span></h1>
-    <p class="lede">Focal is a free, open-source Mac app that keeps the window you're using in focus and softens everything behind it. Switch windows and the focus follows.</p>
+    <p class="lede">Focal is a free, open-source app for Mac and Windows that keeps the window you're using in focus and softens everything behind it. Switch windows and the focus follows.</p>
     <div class="buttons">
       <a class="btn btn-primary" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg" data-download>
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42L11 13.6V4a1 1 0 0 1 1-1ZM5 19a1 1 0 1 0 0 2h14a1 1 0 1 0 0-2H5Z"/></svg>
-        Get Focal for Mac
+        <span>Get Focal for <span data-os-name>Mac</span></span>
       </a>
       <a class="btn btn-ghost" href="https://github.com/ellaboevans/focal">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49v-1.7c-2.78.62-3.37-1.21-3.37-1.21-.46-1.18-1.11-1.5-1.11-1.5-.91-.63.07-.62.07-.62 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.85.09-.66.35-1.12.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05A9.36 9.36 0 0 1 12 6.84c.85 0 1.7.12 2.5.34 1.9-1.33 2.74-1.05 2.74-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9v2.82c0 .27.18.6.69.49A10.13 10.13 0 0 0 22 12.23C22 6.58 17.52 2 12 2Z"/></svg>
         View on GitHub
       </a>
     </div>
-    <p class="fine">Free and open source · macOS 14 or later · Windows coming soon</p>
+    <p class="fine">Free and open source · macOS 14 or later · Windows 11 (beta)</p>
 
     <div class="stage rise">
       <div class="demo" id="demo">
@@ -712,7 +715,7 @@ footer .made img { width: 22px; height: 22px; }
     <div class="grid rise">
       <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 13h18M3 16.5h18" opacity=".6"/></svg><h3>Graduated blur</h3><p>Deepest at one edge, fading out as far as you choose. The blur itself thins, so there's no double image.</p></div>
       <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor"/></svg><h3>Tint and monochrome</h3><p>Add a colour, drain the colour, or switch the blur off and keep just those.</p></div>
-      <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg><h3>A look for dark mode</h3><p>Give dark mode its own blur, tint and texture. Focal switches when your Mac does.</p></div>
+      <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg><h3>A look for dark mode</h3><p>Give dark mode its own blur, tint and texture. Focal switches when your computer does.</p></div>
       <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="6" width="12" height="10" rx="2"/><rect x="9" y="9" width="12" height="10" rx="2"/></svg><h3>Every window of an app</h3><p>Keep all of the app you're in sharp, not just its front window.</p></div>
       <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="2" y="5" width="11" height="8" rx="1.5"/><rect x="15" y="7" width="7" height="10" rx="1.5"/><path d="M6 17h3"/></svg><h3>Every display</h3><p>Each display keeps its own front window sharp, or only the focused one stays clear.</p></div>
       <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h1M11 10h2M16 10h1M7 14h10"/></svg><h3>Your shortcuts</h3><p>⌃⌥⌘F turns it on or off and ⌃⌥⌘E ignores the app in front. Change them in Settings.</p></div>
@@ -759,11 +762,11 @@ footer .made img { width: 22px; height: 22px; }
     </div>
     <div class="faq rise">
       <details data-q="free"><summary>Is it free?</summary><p>Yes. Focal is free and open source under the MIT licence.</p></details>
-      <details data-q="access"><summary>What does it need access to?</summary><p>Nothing. Focal finds the window in front from public window information, so it needs no Accessibility or Screen Recording permission. It never takes focus from the app you're using.</p></details>
-      <details data-q="collect"><summary>Does it collect anything?</summary><p>No. Focal has no analytics and sends nothing anywhere. Your settings stay in a text file on your Mac.</p></details>
-      <details data-q="download"><summary>Is the download safe?</summary><p>Yes. Focal.dmg is signed with an Apple Developer ID and notarized by Apple, which checks it for malicious software, so macOS opens it without a warning.</p><p>Each <a href="https://github.com/ellaboevans/focal/releases">release</a> lists the file's SHA-256 checksum, and the whole source is on GitHub if you'd rather build it yourself.</p></details>
-      <details data-q="macs"><summary>Which Macs does it run on?</summary><p>Any Mac with macOS 14 Sonoma or later.</p></details>
-      <details data-q="windows"><summary>Is there a Windows version?</summary><p>One for Windows 11 is planned and coming soon. Follow along on GitHub or LinkedIn for news.</p></details>
+      <details data-q="access"><summary>What does it need access to?</summary><p>Nothing. Focal finds the window in front from public window information, so it needs no Accessibility or Screen Recording permission on a Mac, and no administrator rights on Windows. It never takes focus from the app you're using.</p></details>
+      <details data-q="collect"><summary>Does it collect anything?</summary><p>No. Focal has no analytics and sends nothing anywhere. Your settings stay in a text file on your computer.</p></details>
+      <details data-q="download"><summary>Is the download safe?</summary><p>Yes. Focal.dmg is signed with an Apple Developer ID and notarized by Apple, which checks it for malicious software, so macOS opens it without a warning.</p><p>The Windows installer, Focal-Setup.exe, isn't code-signed yet during the beta, so the first time you run it Windows may say it protected your PC. Choose More info, then Run anyway. It installs for your account only and needs no administrator rights.</p><p>Each <a href="https://github.com/ellaboevans/focal/releases">release</a> lists the file's SHA-256 checksum, and the whole source is on GitHub if you'd rather build it yourself.</p></details>
+      <details data-q="macs"><summary>Which computers does it run on?</summary><p>Any Mac with macOS 14 Sonoma or later, Apple silicon or Intel, and PCs with Windows 11, version 22H2 or later.</p></details>
+      <details data-q="windows"><summary>Is there a Windows version?</summary><p>Yes, a beta for Windows 11. It has the same blur, looks, gestures, app groups, pinned windows and <code>focal</code> command as the Mac version. Its settings open in a window from the icon in the taskbar's notification area, and its shortcuts use <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Shift</kbd> where the Mac uses <kbd>⌃⌥⌘</kbd>.</p><p>If something looks wrong, please <a href="https://github.com/ellaboevans/focal/issues/new">open an issue</a> and say what you expected.</p></details>
     </div>
     </div>
     <!-- One card per answer. Opening a question brings its card into focus and blurs the rest, as Focal does. -->
@@ -798,7 +801,7 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
       <div class="art art-win" data-q="windows">
         <div class="win-frame"><i></i><i></i></div>
         <div class="art-title">Windows 11</div>
-        <span class="stamp">Coming soon</span>
+        <span class="stamp">Beta</span>
       </div>
     </div>
   </section>
@@ -827,24 +830,28 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
     <div class="grid support rise">
       <a class="cell" href="https://github.com/ellaboevans/focal/blob/main/CONTRIBUTING.md"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-10.5 6.3"/></svg><h3>Contribute code</h3><p>Fix a bug or build a feature. The contributing guide covers setup and the pull request flow.</p></a>
       <a class="cell" href="https://github.com/ellaboevans/focal/issues/new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5"/><circle cx="12" cy="16.3" r=".6" fill="currentColor"/></svg><h3>Report a bug or an idea</h3><p>Something off, or something missing? Open an issue and say what you expected.</p></a>
-      <a class="cell" href="https://github.com/ellaboevans/focal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z"/></svg><h3>Star it and share it</h3><p>A star and a word to a friend help other Mac users find Focal.</p></a>
+      <a class="cell" href="https://github.com/ellaboevans/focal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z"/></svg><h3>Star it and share it</h3><p>A star and a word to a friend help other people find Focal.</p></a>
     </div>
   </section>
 
   <section class="wrap get" id="get" aria-labelledby="get-title">
     <div class="rise">
       <img class="app-icon" src="img/icon-256.png" width="92" height="92" alt="">
-      <h2 class="two-tone" id="get-title">Get Focal. <span>Free, for Mac.</span></h2>
-      <p class="lede">Open Focal.dmg and drag Focal into Applications. It's signed and notarized by Apple, so it opens without a warning.</p>
+      <h2 class="two-tone" id="get-title">Get Focal. <span>Free, for Mac and Windows.</span></h2>
+      <p class="lede" data-os="mac">Open Focal.dmg and drag Focal into Applications. It's signed and notarized by Apple, so it opens without a warning.</p>
+      <p class="lede" data-os="windows" hidden>Run Focal-Setup.exe. It installs for your account, with no administrator rights. The beta isn't code-signed yet, so Windows may warn you first: choose More info, then Run anyway.</p>
       <div class="buttons">
         <a class="btn btn-primary" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg" data-download>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42L11 13.6V4a1 1 0 0 1 1-1ZM5 19a1 1 0 1 0 0 2h14a1 1 0 1 0 0-2H5Z"/></svg>
-          <span>Download Focal <span data-version>1.2.0</span></span>
+          <span>Download Focal <span data-version>1.3.0</span></span>
         </a>
       </div>
-      <p class="fine">macOS 14 or later · Apple silicon and Intel · <span data-size>5.9 MB</span><span id="dl-count" hidden></span> · <a href="/changelog">What's new</a></p>
-      <p class="from-source">Or build it from source. The script offers to install Rust and the Xcode Command Line Tools if your Mac doesn't have them.</p>
-      <div class="code">
+      <p class="fine" data-os="mac">macOS 14 or later · Apple silicon and Intel · <span data-size>5.9 MB</span><span data-dl-count hidden></span> · <a href="/changelog">What's new</a></p>
+      <p class="fine" data-os="windows" hidden>Windows 11 22H2 or later · Beta · <span data-size-win>8.2 MB</span><span data-dl-count hidden></span> · <a href="/changelog">What's new</a></p>
+      <p class="fine other-os"><span data-os="mac">Also for <a href="https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe" data-download="windows">Windows 11 (beta)</a></span><span data-os="windows" hidden>Also for <a href="https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg" data-download="mac">Mac</a></span></p>
+      <p class="from-source" data-os="windows" hidden>Or build it from source: <a href="https://github.com/ellaboevans/focal#windows">the README</a> explains how.</p>
+      <p class="from-source" data-os="mac">Or build it from source. The script offers to install Rust and the Xcode Command Line Tools if your Mac doesn't have them.</p>
+      <div class="code" data-os="mac">
         <button class="copy" type="button" id="copy">Copy</button>
 <pre id="build"><span class="p">$ </span>git clone https://github.com/ellaboevans/focal.git &amp;&amp; cd focal
 <span class="p">$ </span>./scripts/install-app.sh
@@ -862,7 +869,7 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
 
 <footer>
   <div class="wrap">
-    <p class="made"><img src="img/favicon-64.png" alt=""><span>Focal <span data-version-short>1.1</span> · Made by Evans Elabo ·</span><a href="https://www.linkedin.com/in/evanselabo">Follow on LinkedIn</a></p>
+    <p class="made"><img src="img/favicon-64.png" alt=""><span>Focal <span data-version-short>1.3</span> · Made by Evans Elabo ·</span><a href="https://www.linkedin.com/in/evanselabo">Follow on LinkedIn</a></p>
     <p><a href="/changelog">Changelog</a> · <a href="https://github.com/ellaboevans/focal">GitHub</a> · <a href="https://github.com/ellaboevans/focal/blob/main/LICENSE">MIT licence</a></p>
   </div>
 </footer>
@@ -1507,18 +1514,32 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
   }
 
   // ---------- Download buttons ----------
-  // They link straight to Focal.dmg, so they work without JavaScript. A Sileo
-  // toast (React and Sileo, bundled in js/toast.js and loaded on first need)
-  // then says what to do with the file. Not on a Mac, it asks first, because
-  // the file is no use on a phone or a PC.
+  // They link straight to a file, so they work without JavaScript: Focal.dmg,
+  // or Focal-Setup.exe for links marked data-download="windows". On Windows
+  // the unmarked ones (the visitor's own download) switch to the installer,
+  // and text marked data-os shows the visitor's system. A Sileo toast (React
+  // and Sileo, bundled in js/toast.js and loaded on first need) then says
+  // what to do with the file. For a file that isn't for the visitor's
+  // system, it asks first, because the file would be no use there.
   {
+    const FILES = {
+      mac: "https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg",
+      windows: "https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe",
+    };
     let ready = null, last = null;
     const load = () => (ready ??= (() => {
       document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "js/toast.css" }));
       return import("./js/toast.js");
     })());
-    // iPads report themselves as Macs, but have touch.
-    const onMac = /mac/i.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent) && navigator.maxTouchPoints < 2;
+    const platform = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent;
+    // iPads report themselves as Macs, but have touch. Windows on a touch
+    // laptop is still Windows; phones don't report it.
+    const os = /mac/i.test(platform) && navigator.maxTouchPoints < 2 ? "mac" : /win/i.test(platform) ? "windows" : null;
+    if (os === "windows") {
+      document.querySelectorAll("[data-download]:not([data-download=mac]):not([data-download=windows])").forEach((a) => (a.href = FILES.windows));
+      document.querySelectorAll("[data-os-name]").forEach((el) => (el.textContent = "Windows"));
+      document.querySelectorAll("[data-os]").forEach((el) => (el.hidden = el.dataset.os !== "windows"));
+    }
     const toast = async (make) => {
       try {
         const { sileo } = await load();
@@ -1526,23 +1547,29 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
         last = make(sileo);
       } catch { ready = null; }
     };
+    const HOW = {
+      mac: { title: "Downloading Focal", description: "Open Focal.dmg from your Downloads, then drag Focal into Applications." },
+      windows: { title: "Downloading Focal for Windows", description: "Run Focal-Setup.exe from your Downloads. If Windows says it protected your PC, choose More info, then Run anyway: the beta isn't signed yet." },
+    };
+    const ELSEWHERE = {
+      mac: { title: "This download is for Mac", description: "Focal.dmg runs on macOS 14 or later. Open this page on your Mac to download it." },
+      windows: { title: "This download is for Windows", description: "Focal-Setup.exe runs on Windows 11. Open this page on your PC to download it." },
+      none: { title: "Focal is for Mac and Windows", description: "It runs on macOS 14 or later and Windows 11. Open this page on your computer to download it." },
+    };
     document.querySelectorAll("[data-download]").forEach((a) => {
       a.addEventListener("pointerenter", load, { once: true });
       a.addEventListener("focus", load, { once: true });
       a.addEventListener("click", (e) => {
-        if (onMac) {
-          toast((sileo) => sileo.success({
-            position: "top-center", // the Toaster's own setting only applies after its first render
-            title: "Downloading Focal",
-            description: "Open Focal.dmg from your Downloads, then drag Focal into Applications.",
-          }));
+        const file = a.href === FILES.windows ? "windows" : "mac";
+        if (file === os) {
+          // The Toaster's own position only applies after its first render.
+          toast((sileo) => sileo.success({ position: "top-center", ...HOW[file] }));
           return;
         }
         e.preventDefault();
         toast((sileo) => sileo.action({
           position: "top-center",
-          title: "Focal is for Mac",
-          description: "It runs on macOS 14 or later. Open this page on your Mac to download it.",
+          ...(os ? ELSEWHERE[file] : ELSEWHERE.none),
           button: { title: "Download anyway", onClick: () => { sileo.dismiss(last); location.href = a.href; } },
         }));
       });
@@ -1561,13 +1588,12 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
         if (!d || typeof d.version !== "string" || !/^\d+\.\d+\.\d+$/.test(d.version)) return;
         document.querySelectorAll("[data-version]").forEach((el) => (el.textContent = d.version));
         document.querySelectorAll("[data-version-short]").forEach((el) => (el.textContent = d.version.replace(/\.0$/, "")));
-        if (Number.isFinite(d.size)) {
-          document.querySelectorAll("[data-size]").forEach((el) => (el.textContent = `${(d.size / 1e6).toFixed(1)} MB`));
-        }
+        const mb = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
+        if (Number.isFinite(d.size)) document.querySelectorAll("[data-size]").forEach((el) => (el.textContent = mb(d.size)));
+        if (Number.isFinite(d.windows_size)) document.querySelectorAll("[data-size-win]").forEach((el) => (el.textContent = mb(d.windows_size)));
         if (d.downloads >= DOWNLOADS_FROM) {
-          const c = document.getElementById("dl-count");
-          c.textContent = ` · Downloaded ${new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(d.downloads)} times`;
-          c.hidden = false;
+          const text = ` · Downloaded ${new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(d.downloads)} times`;
+          document.querySelectorAll("[data-dl-count]").forEach((c) => { c.textContent = text; c.hidden = false; });
         }
       })
       .catch(() => {});
