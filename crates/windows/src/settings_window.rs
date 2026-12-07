@@ -227,6 +227,7 @@ slint::slint! {
 
     export component SettingsWindow inherits Window {
         title: "Focal Settings";
+        icon: @image-url("../../../assets/focal.png");
         preferred-width: 860px;
         preferred-height: 640px;
         min-width: 640px;
