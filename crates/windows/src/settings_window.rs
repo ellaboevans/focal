@@ -368,13 +368,12 @@ slint::slint! {
                         heading: "Gradient and texture";
                         Card {
                             title: "GRADIENT";
-                            note: root.not-yet;
                             resettable: true;
                             confirming: root.confirming == "gradient";
                             reset => { root.reset("gradient"); }
-                            ChoiceRow { title: "Deepest at"; ready: false; choices: ["Off", "Top", "Bottom", "Left", "Right"]; index <=> root.edge; edited => { root.edited(); } }
-                            SliderRow { title: "Reach"; ready: false; value <=> root.reach; edited => { root.edited(); } }
-                            SliderRow { title: "Softness"; ready: false; value <=> root.softness; edited => { root.edited(); } }
+                            ChoiceRow { title: "Deepest at"; choices: ["Off", "Top", "Bottom", "Left", "Right"]; index <=> root.edge; edited => { root.edited(); } }
+                            SliderRow { title: "Reach"; value <=> root.reach; edited => { root.edited(); } }
+                            SliderRow { title: "Softness"; value <=> root.softness; edited => { root.edited(); } }
                         }
                         Card {
                             title: "TEXTURE";

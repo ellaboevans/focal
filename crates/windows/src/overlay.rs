@@ -1,19 +1,23 @@
 //! The overlay windows (spike S6): click-through, never activated, drawn
 //! only by the compositor. Each shows the host backdrop (the desktop behind
 //! it, blurred by the system) through our own effects: extra Gaussian blur
-//! and saturation. A tint layer goes on top. Each display has two, which
-//! crossfade when the window to keep sharp changes (`focal_core::fade`).
+//! and saturation. A tint layer goes on top. Both go through one mask, a
+//! linear gradient that limits them to a band along one edge when the
+//! gradient is on. Each display has two, which crossfade when the window to
+//! keep sharp changes (`focal_core::fade`).
 
 use std::cell::Cell;
 
 use focal_core::color::{Rgb, TintColor};
-use focal_core::plan::{MAX_RADIUS, MIN_RADIUS};
+use focal_core::plan::{GradientParams, MAX_RADIUS, MIN_RADIUS};
+use focal_core::settings::Edge;
 use focal_core::{EffectParams, Fader};
 use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    CompositionColorBrush, CompositionEffectBrush, CompositionEffectSourceParameter, Compositor, ContainerVisual, SpriteVisual,
+    CompositionColorBrush, CompositionEffectBrush, CompositionEffectSourceParameter, CompositionLinearGradientBrush, Compositor, ContainerVisual,
+    SpriteVisual,
 };
 use windows::Win32::Foundation::{COLORREF, E_ACCESSDENIED, ERROR_INVALID_WINDOW_HANDLE, HINSTANCE, HWND};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
@@ -79,6 +83,34 @@ fn effect_brush(c: &Compositor) -> Result<CompositionEffectBrush> {
     c.CreateEffectFactoryWithProperties(&saturation, &animatable)?.CreateBrush()
 }
 
+/// Shape `mask`: opaque all over, or the gradient's band, deepest at its
+/// edge (stops from `GradientParams::stops`, shared with macOS).
+fn shape_mask(c: &Compositor, mask: &CompositionLinearGradientBrush, gradient: Option<GradientParams>) -> Result<()> {
+    let white = |a: f64| Color { A: (a.clamp(0.0, 1.0) * 255.0).round() as u8, R: 255, G: 255, B: 255 };
+    let point = |x: f32, y: f32| Vector2 { X: x, Y: y };
+    let stops = mask.ColorStops()?;
+    stops.Clear()?;
+    let (start, end, list) = match gradient {
+        None => (point(0.0, 0.0), point(0.0, 1.0), vec![(0.0, 1.0), (1.0, 1.0)]),
+        Some(g) => {
+            // From the deepest edge across the screen (relative coordinates).
+            let (start, end) = match g.edge {
+                Edge::Top | Edge::None => (point(0.0, 0.0), point(0.0, 1.0)),
+                Edge::Bottom => (point(0.0, 1.0), point(0.0, 0.0)),
+                Edge::Left => (point(0.0, 0.0), point(1.0, 0.0)),
+                Edge::Right => (point(1.0, 0.0), point(0.0, 0.0)),
+            };
+            (start, end, g.stops())
+        }
+    };
+    mask.SetStartPoint(start)?;
+    mask.SetEndPoint(end)?;
+    for (d, a) in list {
+        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(d as f32, white(a))?)?;
+    }
+    Ok(())
+}
+
 /// What `set_effect` last applied, to skip repeats.
 #[derive(Clone, Copy, PartialEq)]
 struct Look {
@@ -88,6 +120,7 @@ struct Look {
     saturation: f32,
     blur_free: bool,
     tint: (u8, u8, u8, u8),
+    gradient: Option<GradientParams>,
 }
 
 pub enum Placed {
@@ -99,11 +132,14 @@ pub enum Placed {
 
 pub struct Overlay {
     pub hwnd: HWND,
+    compositor: Compositor,
     _target: DesktopWindowTarget,
     root: ContainerVisual,
     backdrop: SpriteVisual,
     effect: CompositionEffectBrush,
     tint: CompositionColorBrush,
+    /// Where the blur and tint show (the gradient).
+    mask: CompositionLinearGradientBrush,
     look: Cell<Option<Look>>,
     level: Cell<f32>,
     denied: Cell<bool>,
@@ -145,21 +181,31 @@ impl Overlay {
         backdrop.SetRelativeSizeAdjustment(full)?;
         let effect = effect_brush(c)?;
         effect.SetSourceParameter(&HSTRING::from("backdrop"), &c.CreateHostBackdropBrush()?)?;
-        backdrop.SetBrush(&effect)?;
+        let mask = c.CreateLinearGradientBrush()?;
+        shape_mask(c, &mask, None)?;
+        let masked = c.CreateMaskBrush()?;
+        masked.SetSource(&effect)?;
+        masked.SetMask(&mask)?;
+        backdrop.SetBrush(&masked)?;
         let tint_visual = c.CreateSpriteVisual()?;
         tint_visual.SetRelativeSizeAdjustment(full)?;
         let tint = c.CreateColorBrushWithColor(Color { A: 0, R: 0, G: 0, B: 0 })?;
-        tint_visual.SetBrush(&tint)?;
+        let masked = c.CreateMaskBrush()?;
+        masked.SetSource(&tint)?;
+        masked.SetMask(&mask)?;
+        tint_visual.SetBrush(&masked)?;
         root.Children()?.InsertAtTop(&backdrop)?;
         root.Children()?.InsertAtTop(&tint_visual)?;
         target.SetRoot(&root)?;
         Ok(Self {
             hwnd,
+            compositor: c.clone(),
             _target: target,
             root,
             backdrop,
             effect,
             tint,
+            mask,
             look: Cell::new(None),
             level: Cell::new(0.0),
             denied: Cell::new(false),
@@ -179,11 +225,17 @@ impl Overlay {
             saturation: (1.0 - e.desaturate).clamp(0.0, 1.0) as f32,
             blur_free: e.blur_free,
             tint: (byte(e.tint_alpha), byte(color.r), byte(color.g), byte(color.b)),
+            gradient: e.gradient,
         };
-        if self.look.get() == Some(look) {
+        let before = self.look.replace(Some(look));
+        if before == Some(look) {
             return;
         }
-        self.look.set(Some(look));
+        if before.map(|b| b.gradient) != Some(look.gradient)
+            && let Err(e) = shape_mask(&self.compositor, &self.mask, look.gradient)
+        {
+            log::warn!("gradient not applied: {e}");
+        }
         let applied = (|| -> Result<()> {
             let props = self.effect.Properties()?;
             props.InsertScalar(&HSTRING::from("Blur.BlurAmount"), look.blur)?;
