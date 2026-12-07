@@ -5,10 +5,11 @@
 // People are found from merged pull requests as well as GitHub's contributor
 // list. A commit counts in that list only when its email is linked to a GitHub
 // account, so it can miss someone whose pull request was merged. The maintainer
-// is left out because the page shows them already. Cached like /api/stars:
+// is left out because the page shows them already, under either of their
+// GitHub accounts. Cached like /api/stars:
 // GitHub is asked about once an hour per region (GITHUB_TOKEN lifts the limit).
 const REPO = "ellaboevans/focal";
-const MAINTAINER = "ellaboevans";
+const MAINTAINERS = new Set(["ellaboevans", "evans-elabo"]);
 
 module.exports = async (req, res) => {
   const headers = { Accept: "application/vnd.github+json", "User-Agent": "focal-site" };
@@ -26,7 +27,7 @@ module.exports = async (req, res) => {
     ]);
     const people = new Map();
     const person = (user) => {
-      if (!user || user.type !== "User" || user.login.toLowerCase() === MAINTAINER) return null;
+      if (!user || user.type !== "User" || MAINTAINERS.has(user.login.toLowerCase())) return null;
       if (!people.has(user.login)) {
         people.set(user.login, { login: user.login, id: user.id, url: user.html_url, prs: 0, since: null });
       }
