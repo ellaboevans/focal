@@ -2,9 +2,10 @@
 //! only by the compositor. Each shows the host backdrop (the desktop behind
 //! it, blurred by the system) through our own effects: extra Gaussian blur
 //! and saturation. A tint layer goes on top, and the texture (grain, frost,
-//! mist) on top of that. All go through one mask, a
-//! linear gradient that limits them to a band along one edge when the
-//! gradient is on. Each display has two, which crossfade when the window to
+//! mist) on top of that. All go through two masks: a linear gradient that
+//! limits them to a band along one edge when the gradient is on, and the
+//! holes for windows under the overlay that stay sharp (app-wide focus,
+//! app groups, pinned windows). Each display has two, which crossfade when the window to
 //! keep sharp changes (`focal_core::fade`).
 
 use std::cell::Cell;
@@ -12,13 +13,14 @@ use std::cell::Cell;
 use focal_core::color::{Rgb, TintColor};
 use focal_core::plan::{GradientParams, MAX_RADIUS, MIN_RADIUS};
 use focal_core::settings::{Edge, Texture};
+use focal_core::plan::MaskStep;
 use focal_core::{EffectParams, Fader};
-use windows::Graphics::Effects::IGraphicsEffectSource;
+use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource};
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    CompositionColorBrush, CompositionEffectBrush, CompositionEffectSourceParameter, CompositionLinearGradientBrush, Compositor, ContainerVisual,
-    SpriteVisual,
+    CompositionBrush, CompositionColorBrush, CompositionEffectBrush, CompositionEffectSourceParameter, CompositionLinearGradientBrush,
+    CompositionMaskBrush, CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
 };
 use windows::Win32::Foundation::{COLORREF, E_ACCESSDENIED, ERROR_INVALID_WINDOW_HANDLE, HINSTANCE, HWND};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
@@ -28,7 +30,7 @@ use windows::core::{HSTRING, Interface, PCWSTR, Result, w};
 use windows_numerics::Vector2;
 
 use crate::displays::Screen;
-use crate::effect::{Effect, GAUSSIAN_BLUR, Prop, SATURATION, Value};
+use crate::effect::{ALPHA_MASK, COLOR_MATRIX, Effect, GAUSSIAN_BLUR, Prop, SATURATION, Value};
 use crate::{texture, windowlist};
 
 /// The host backdrop comes already blurred by the system (spike S6), so
@@ -63,9 +65,42 @@ fn backdrop_and_blur(radius: f64) -> (f64, f64) {
 
 pub const CLASS: PCWSTR = w!("FocalOverlay");
 
+/// `image` with the holes cut out (`holed`), or as it is. The holes come
+/// in as the source "holes": the hole picture, alpha from its red.
+///
+/// Holes are cut inside each layer's effect graph: a mask brush inside
+/// another, or an effect brush as a mask, draws nothing.
+fn cut(image: IGraphicsEffectSource, holed: bool) -> Result<IGraphicsEffect> {
+    if !holed {
+        return image.cast();
+    }
+    let picture: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from("holes"))?.cast()?;
+    // White shows the layer, black clears it.
+    #[rustfmt::skip]
+    let matrix = [
+        1.0, 0.0, 0.0, 1.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+    ];
+    let alpha = Effect::create(
+        "HoleAlpha",
+        COLOR_MATRIX,
+        vec![
+            Prop { name: "ColorMatrix", value: Value::Matrix(matrix) },
+            // D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED.
+            Prop { name: "AlphaMode", value: Value::U32(1) },
+            Prop { name: "ClampOutput", value: Value::Bool(true) },
+        ],
+        vec![picture],
+    );
+    Ok(Effect::create("Cut", ALPHA_MASK, vec![], vec![image, alpha.cast()?]))
+}
+
 /// The backdrop's effect graph: host backdrop → extra blur → saturation,
 /// both animatable so changes need no rebuild.
-fn effect_brush(c: &Compositor) -> Result<CompositionEffectBrush> {
+fn effect_brush(c: &Compositor, holed: bool) -> Result<CompositionEffectBrush> {
     let source: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from("backdrop"))?.cast()?;
     let blur = Effect::create(
         "Blur",
@@ -81,12 +116,18 @@ fn effect_brush(c: &Compositor) -> Result<CompositionEffectBrush> {
     let saturation = Effect::create("Saturation", SATURATION, vec![Prop { name: "Saturation", value: Value::F32(1.0) }], vec![blur.cast()?]);
     let animatable: windows_collections::IIterable<HSTRING> =
         vec![HSTRING::from("Blur.BlurAmount"), HSTRING::from("Saturation.Saturation")].into();
-    c.CreateEffectFactoryWithProperties(&saturation, &animatable)?.CreateBrush()
+    c.CreateEffectFactoryWithProperties(&cut(saturation.cast()?, holed)?, &animatable)?.CreateBrush()
+}
+
+/// The tint (source "tint", a colour brush), for the holed layer.
+fn tint_brush(c: &Compositor, holed: bool) -> Result<CompositionEffectBrush> {
+    let tint: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from("tint"))?.cast()?;
+    c.CreateEffectFactory(&cut(tint, holed)?)?.CreateBrush()
 }
 
 /// The texture layer's brush: the tile (source "tile") repeated across the
 /// whole visual.
-fn tiled_brush(c: &Compositor) -> Result<CompositionEffectBrush> {
+fn tiled_brush(c: &Compositor, holed: bool) -> Result<CompositionEffectBrush> {
     let source: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from("tile"))?.cast()?;
     let wrap = Effect::create(
         "Tile",
@@ -94,7 +135,84 @@ fn tiled_brush(c: &Compositor) -> Result<CompositionEffectBrush> {
         vec![Prop { name: "EdgeModeX", value: Value::U32(texture::WRAP) }, Prop { name: "EdgeModeY", value: Value::U32(texture::WRAP) }],
         vec![source],
     );
-    c.CreateEffectFactory(&wrap)?.CreateBrush()
+    c.CreateEffectFactory(&cut(wrap.cast()?, holed)?)?.CreateBrush()
+}
+
+/// Corner radius of the holes, in DIPs: a Windows 11 window's.
+const WINDOW_RADIUS: f32 = 8.0;
+
+/// `source` shown only where `mask` is opaque.
+fn masked(c: &Compositor, source: &CompositionBrush, mask: &CompositionBrush) -> Result<CompositionMaskBrush> {
+    let brush = c.CreateMaskBrush()?;
+    brush.SetSource(source)?;
+    brush.SetMask(mask)?;
+    Ok(brush)
+}
+
+/// The hole picture: a small visual tree, white where the overlay shows
+/// and black in the holes, drawn into a surface (see `cut`). Steps
+/// are painted in order with opaque colours, so a window above a hole
+/// fills it back in (as the core's mask steps ask).
+struct Holes {
+    /// The tree drawn into the surface: a white background first.
+    tree: ContainerVisual,
+    background: SpriteVisual,
+    surface: windows::UI::Composition::CompositionVisualSurface,
+    /// The display's top-left, in screen pixels.
+    origin: (f64, f64),
+    shown: std::cell::RefCell<Vec<MaskStep>>,
+}
+
+impl Holes {
+    fn new(c: &Compositor, screen: &Screen) -> Result<Self> {
+        let r = screen.rect;
+        let size = Vector2 { X: (r.right - r.left) as f32, Y: (r.bottom - r.top) as f32 };
+        let tree = c.CreateContainerVisual()?;
+        tree.SetSize(size)?;
+        let background = c.CreateSpriteVisual()?;
+        background.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        background.SetBrush(&c.CreateColorBrushWithColor(Color { A: 255, R: 255, G: 255, B: 255 })?)?;
+        tree.Children()?.InsertAtBottom(&background)?;
+        let surface = c.CreateVisualSurface()?;
+        surface.SetSourceVisual(&tree)?;
+        surface.SetSourceSize(size)?;
+        Ok(Self { tree, background, surface, origin: (f64::from(r.left), f64::from(r.top)), shown: Default::default() })
+    }
+
+    /// A brush showing the picture, one per effect that uses it. Stretched
+    /// over the overlay, so the holes line up whatever units the overlay's
+    /// visuals use.
+    fn picture(&self, c: &Compositor) -> Result<windows::UI::Composition::CompositionSurfaceBrush> {
+        let brush = c.CreateSurfaceBrushWithSurface(&self.surface)?;
+        brush.SetStretch(CompositionStretch::Fill)?;
+        Ok(brush)
+    }
+
+    /// Paint `steps`, unless they are what is shown already.
+    fn set(&self, c: &Compositor, steps: &[MaskStep], scale: f32) -> Result<()> {
+        if self.shown.borrow().as_slice() == steps {
+            return Ok(());
+        }
+        *self.shown.borrow_mut() = steps.to_vec();
+        let children = self.tree.Children()?;
+        children.RemoveAll()?;
+        children.InsertAtBottom(&self.background)?;
+        let white = c.CreateColorBrushWithColor(Color { A: 255, R: 255, G: 255, B: 255 })?;
+        let black = c.CreateColorBrushWithColor(Color { A: 255, R: 0, G: 0, B: 0 })?;
+        for step in steps {
+            let f = step.frame;
+            let (w, h) = (f.w as f32, f.h as f32);
+            let shape = c.CreateSpriteVisual()?;
+            shape.SetOffset(windows_numerics::Vector3 { X: (f.x - self.origin.0) as f32, Y: (f.y - self.origin.1) as f32, Z: 0.0 })?;
+            shape.SetSize(Vector2 { X: w, Y: h })?;
+            shape.SetBrush(if step.clear { &black } else { &white })?;
+            let r = (WINDOW_RADIUS * scale).min(w / 2.0).min(h / 2.0);
+            let round = Vector2 { X: r, Y: r };
+            shape.SetClip(&c.CreateRectangleClipWithSidesAndRadius(0.0, 0.0, w, h, round, round, round, round)?)?;
+            children.InsertAtTop(&shape)?;
+        }
+        Ok(())
+    }
 }
 
 /// Shape `mask`: opaque all over, or the gradient's band, deepest at its
@@ -152,12 +270,22 @@ pub struct Overlay {
     _target: DesktopWindowTarget,
     root: ContainerVisual,
     backdrop: SpriteVisual,
-    effect: CompositionEffectBrush,
-    tint: CompositionColorBrush,
+    /// The backdrop's effect, without and (if they could be made) with the
+    /// holes.
+    effect: Vec<CompositionEffectBrush>,
+    /// The tint's colour, likewise.
+    tint: Vec<CompositionColorBrush>,
+    tint_visual: SpriteVisual,
     /// Where the blur and tint show (the gradient).
     mask: CompositionLinearGradientBrush,
     texture: SpriteVisual,
-    tiles: CompositionEffectBrush,
+    tiles: Vec<CompositionEffectBrush>,
+    holes: Holes,
+    /// Each layer's brush, without and with the holes: backdrop, tint,
+    /// texture. The holes cost a surface and more effects, so only an
+    /// overlay that has holes uses them.
+    brushes: [[CompositionMaskBrush; 2]; 3],
+    holed: Cell<bool>,
     look: Cell<Option<Look>>,
     level: Cell<f32>,
     denied: Cell<bool>,
@@ -197,29 +325,48 @@ impl Overlay {
         root.SetOpacity(0.0)?;
         let backdrop = c.CreateSpriteVisual()?;
         backdrop.SetRelativeSizeAdjustment(full)?;
-        let effect = effect_brush(c)?;
-        effect.SetSourceParameter(&HSTRING::from("backdrop"), &c.CreateHostBackdropBrush()?)?;
         let mask = c.CreateLinearGradientBrush()?;
         shape_mask(c, &mask, None)?;
-        let masked = c.CreateMaskBrush()?;
-        masked.SetSource(&effect)?;
-        masked.SetMask(&mask)?;
-        backdrop.SetBrush(&masked)?;
+        let gradient: CompositionBrush = mask.cast()?;
+        let clear = Color { A: 0, R: 0, G: 0, B: 0 };
+        // Without holes: the effect, the tint and the texture, each through
+        // the gradient.
+        let effect = effect_brush(c, false)?;
+        effect.SetSourceParameter(&HSTRING::from("backdrop"), &c.CreateHostBackdropBrush()?)?;
+        let tint = c.CreateColorBrushWithColor(clear)?;
+        let tiles = tiled_brush(c, false)?;
+        let plain = [masked(c, &effect.cast()?, &gradient)?, masked(c, &tint.cast()?, &gradient)?, masked(c, &tiles.cast()?, &gradient)?];
+        // With holes: the same, cut inside each effect graph. Each effect
+        // gets its own source brushes. If they can't be made, the overlay
+        // still blurs, without holes.
+        let holes = Holes::new(c, screen)?;
+        let holed = (|| -> Result<_> {
+            let effect = effect_brush(c, true)?;
+            effect.SetSourceParameter(&HSTRING::from("backdrop"), &c.CreateHostBackdropBrush()?)?;
+            let tint = c.CreateColorBrushWithColor(clear)?;
+            let tint_cut = tint_brush(c, true)?;
+            tint_cut.SetSourceParameter(&HSTRING::from("tint"), &tint)?;
+            let tiles = tiled_brush(c, true)?;
+            for b in [&effect, &tint_cut, &tiles] {
+                b.SetSourceParameter(&HSTRING::from("holes"), &holes.picture(c)?)?;
+            }
+            let brushes = [masked(c, &effect.cast()?, &gradient)?, masked(c, &tint_cut.cast()?, &gradient)?, masked(c, &tiles.cast()?, &gradient)?];
+            Ok((effect, tint, tiles, brushes))
+        })()
+        .inspect_err(|e| log::warn!("windows kept sharp beside the focused one won't show: {e}"))
+        .ok();
+        let (effect, tint, tiles, brushes) = match holed {
+            Some((e, t, x, b)) => (vec![effect, e], vec![tint, t], vec![tiles, x], [[plain[0].clone(), b[0].clone()], [plain[1].clone(), b[1].clone()], [plain[2].clone(), b[2].clone()]]),
+            None => (vec![effect], vec![tint], vec![tiles], [[plain[0].clone(), plain[0].clone()], [plain[1].clone(), plain[1].clone()], [plain[2].clone(), plain[2].clone()]]),
+        };
+        backdrop.SetBrush(&brushes[0][0])?;
         let tint_visual = c.CreateSpriteVisual()?;
         tint_visual.SetRelativeSizeAdjustment(full)?;
-        let tint = c.CreateColorBrushWithColor(Color { A: 0, R: 0, G: 0, B: 0 })?;
-        let masked = c.CreateMaskBrush()?;
-        masked.SetSource(&tint)?;
-        masked.SetMask(&mask)?;
-        tint_visual.SetBrush(&masked)?;
+        tint_visual.SetBrush(&brushes[1][0])?;
         let texture = c.CreateSpriteVisual()?;
         texture.SetRelativeSizeAdjustment(full)?;
         texture.SetIsVisible(false)?;
-        let tiles = tiled_brush(c)?;
-        let masked = c.CreateMaskBrush()?;
-        masked.SetSource(&tiles)?;
-        masked.SetMask(&mask)?;
-        texture.SetBrush(&masked)?;
+        texture.SetBrush(&brushes[2][0])?;
         root.Children()?.InsertAtTop(&backdrop)?;
         root.Children()?.InsertAtTop(&tint_visual)?;
         root.Children()?.InsertAtTop(&texture)?;
@@ -232,9 +379,13 @@ impl Overlay {
             backdrop,
             effect,
             tint,
+            tint_visual,
             mask,
             texture,
             tiles,
+            holes,
+            brushes,
+            holed: Cell::new(false),
             look: Cell::new(None),
             level: Cell::new(0.0),
             denied: Cell::new(false),
@@ -271,15 +422,20 @@ impl Overlay {
             self.set_texture(look.texture, look.texture_alpha, before.map(|b| b.texture) != Some(look.texture));
         }
         let applied = (|| -> Result<()> {
-            let props = self.effect.Properties()?;
-            props.InsertScalar(&HSTRING::from("Blur.BlurAmount"), look.blur)?;
-            props.InsertScalar(&HSTRING::from("Saturation.Saturation"), look.saturation)?;
+            for effect in &self.effect {
+                let props = effect.Properties()?;
+                props.InsertScalar(&HSTRING::from("Blur.BlurAmount"), look.blur)?;
+                props.InsertScalar(&HSTRING::from("Saturation.Saturation"), look.saturation)?;
+            }
             // Blur-free: no backdrop, only the tint. (The host backdrop
             // comes blurred, so there is no sharp-but-grey on Windows.)
             self.backdrop.SetIsVisible(!look.blur_free && look.backdrop > 0.0)?;
             self.backdrop.SetOpacity(look.backdrop)?;
             let (a, r, g, b) = look.tint;
-            self.tint.SetColor(Color { A: a, R: r, G: g, B: b })
+            for tint in &self.tint {
+                tint.SetColor(Color { A: a, R: r, G: g, B: b })?;
+            }
+            Ok(())
         })();
         if let Err(e) = applied {
             log::warn!("overlay effect not applied: {e}");
@@ -295,7 +451,9 @@ impl Overlay {
             };
             if kind_changed || !self.texture.IsVisible()? {
                 let brush = self.compositor.CreateSurfaceBrushWithSurface(&tile)?;
-                self.tiles.SetSourceParameter(&HSTRING::from("tile"), &brush)?;
+                for tiles in &self.tiles {
+                    tiles.SetSourceParameter(&HSTRING::from("tile"), &brush)?;
+                }
                 // Drawn at `scale`: a visual that much larger (or smaller),
                 // scaled back to cover the screen.
                 let s = texture::scale(t);
@@ -307,6 +465,27 @@ impl Overlay {
         })();
         if let Err(e) = applied {
             log::warn!("texture not applied: {e}");
+        }
+    }
+
+    /// Cut holes for windows under the overlay that stay sharp; no steps,
+    /// no holes.
+    pub fn set_holes(&self, steps: &[MaskStep]) {
+        let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(self.hwnd) };
+        let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+        let applied = (|| -> Result<()> {
+            self.holes.set(&self.compositor, steps, scale)?;
+            let holed = !steps.is_empty();
+            if self.holed.replace(holed) != holed {
+                let i = usize::from(holed);
+                self.backdrop.SetBrush(&self.brushes[0][i])?;
+                self.tint_visual.SetBrush(&self.brushes[1][i])?;
+                self.texture.SetBrush(&self.brushes[2][i])?;
+            }
+            Ok(())
+        })();
+        if let Err(e) = applied {
+            log::warn!("holes not applied: {e}");
         }
     }
 
@@ -412,10 +591,11 @@ impl DisplayOverlays {
         [self.slots[0].hwnd, self.slots[1].hwnd]
     }
 
-    /// Draw the fader's state at `now`. `reorder`: also put the tracking
-    /// slot back below its window if the order changed (after an
-    /// observation). Returns whether a window moved.
-    pub fn draw(&self, now: f64, effect: &EffectParams, accent: Rgb, reorder: bool) -> bool {
+    /// Draw the fader's state at `now`. `mask`: the holes for the slot
+    /// that follows the plan; a slot fading out keeps the holes it had.
+    /// `reorder`: also put the tracking slot back below its window if the
+    /// order changed (after an observation). Returns whether a window moved.
+    pub fn draw(&self, now: f64, effect: &EffectParams, accent: Rgb, mask: &[MaskStep], reorder: bool) -> bool {
         let mut moved = false;
         for (o, v) in self.slots.iter().zip(self.fader.view(now)) {
             if v.level <= 0.0 {
@@ -424,6 +604,9 @@ impl DisplayOverlays {
                 continue;
             }
             o.set_effect(effect, accent);
+            if v.tracks {
+                o.set_holes(mask);
+            }
             o.set_alpha(v.level * effect.opacity);
             if !o.is_visible() || (reorder && v.tracks) {
                 moved |= matches!(o.place(v.below), Placed::Moved);

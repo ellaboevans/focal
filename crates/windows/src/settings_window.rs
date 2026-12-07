@@ -397,8 +397,7 @@ slint::slint! {
                             }
                             SwitchRow {
                                 title: "Every window of the app in use";
-                                detail: "Not just its front window. " + root.not-yet;
-                                ready: false;
+                                detail: "Not just its front window";
                                 checked <=> root.app-wide;
                                 edited => { root.edited(); }
                             }

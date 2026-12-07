@@ -241,6 +241,8 @@ impl Controller {
             action(tray::ID_TOGGLE, toggle, true),
             Item::Separator,
             action(tray::ID_IGNORE, m.ignore, m.ignore_enabled),
+            action(tray::ID_PIN, m.pin, m.pin_enabled),
+            action(tray::ID_UNPIN_ALL, m.unpin_all, m.unpin_all_enabled),
             Item::Separator,
             Item::Action {
                 id: tray::ID_LOGIN,
@@ -260,6 +262,8 @@ impl Controller {
         match id {
             tray::ID_TOGGLE => self.handle(Command::Toggle, Source::Menu),
             tray::ID_IGNORE => self.handle(Command::ToggleIgnoreFrontmost, Source::Menu),
+            tray::ID_PIN => self.handle(Command::TogglePinFocused, Source::Menu),
+            tray::ID_UNPIN_ALL => self.handle(Command::UnpinAll, Source::Menu),
             tray::ID_LOGIN => {
                 let next = !self.engine.settings().general.launch_at_login;
                 if let Err(e) = self.file.write_bool("general", "launch_at_login", next) {
@@ -292,9 +296,10 @@ impl Controller {
     /// Draw every display now; keep frames coming while a fade runs.
     fn draw(&mut self, reorder: bool) {
         let now = self.now();
-        let effect = self.engine.plan().effect;
+        let plan = self.engine.plan();
         for d in &self.overlays {
-            d.draw(now, &effect, self.accent, reorder);
+            let mask = plan.overlays.iter().find(|o| o.display == d.display).map_or(&[][..], |o| o.mask.as_slice());
+            d.draw(now, &plan.effect, self.accent, mask, reorder);
         }
         let animating = self.overlays.iter().any(|d| d.fader.animating(now));
         if animating != self.animating {

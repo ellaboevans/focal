@@ -19,11 +19,20 @@ use windows::core::*;
 pub const GAUSSIAN_BLUR: GUID = GUID::from_u128(0x1feb6d69_2fe6_4ac9_8c58_1d7f93e7a6a5);
 /// CLSID_D2D1Saturation. Property 0: saturation 0 (grey) – 1 (unchanged).
 pub const SATURATION: GUID = GUID::from_u128(0x5cb2d9cf_327d_459f_a0ce_40c0b2086bf7);
+/// CLSID_D2D1ColorMatrix. Properties: 0 a 5×4 matrix, row by row (each
+/// output channel is (r, g, b, a, 1) times its column), 1 alpha mode,
+/// 2 clamp output. All three must be given, or the compositor fails with
+/// E_BOUNDS asking for the missing ones.
+pub const COLOR_MATRIX: GUID = GUID::from_u128(0x921f03d6_641c_47df_852d_b4bb6153ae11);
+/// CLSID_D2D1AlphaMask. Sources: the image, then the mask (its alpha).
+pub const ALPHA_MASK: GUID = GUID::from_u128(0xc80ecff0_3fd5_4f05_8328_c5d1724b4f0a);
 
 #[derive(Clone, Copy)]
 pub enum Value {
     F32(f32),
     U32(u32),
+    Matrix([f32; 20]),
+    Bool(bool),
 }
 
 /// A property, by D2D index (its position in the list). `name` is what
@@ -84,6 +93,8 @@ impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
         let v = match p.value {
             Value::F32(f) => PropertyValue::CreateSingle(f)?,
             Value::U32(u) => PropertyValue::CreateUInt32(u)?,
+            Value::Matrix(m) => PropertyValue::CreateSingleArray(&m)?,
+            Value::Bool(b) => PropertyValue::CreateBoolean(b)?,
         };
         v.cast()
     }

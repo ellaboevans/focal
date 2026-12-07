@@ -27,6 +27,8 @@ pub const ID_LOGIN: u32 = 12;
 pub const ID_SETTINGS: u32 = 13;
 pub const ID_UPDATES: u32 = 14;
 pub const ID_QUIT: u32 = 15;
+pub const ID_PIN: u32 = 16;
+pub const ID_UNPIN_ALL: u32 = 17;
 
 /// The macOS menu-bar glyphs (36 px, black on transparent).
 const GLYPHS: [&[u8]; 3] = [
