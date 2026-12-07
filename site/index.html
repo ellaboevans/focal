@@ -327,9 +327,10 @@ h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); line-height: 1.07; }
   mask-composite: intersect;
 }
 .fx > div { position: absolute; inset: 0; opacity: 0; transition: opacity 0.4s; }
+/* The chosen texture, at Texture › Strength (Windows' settings window); full by default. */
 .scene[data-texture="grain"] .t-grain,
 .scene[data-texture="frost"] .t-frost,
-.scene[data-texture="mist"] .t-mist { opacity: 1; }
+.scene[data-texture="mist"] .t-mist { opacity: var(--tex-strength, 1); }
 .t-grain { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.95' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.11 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
 .t-frost {
   background-color: rgb(255 255 255 / 0.1);
@@ -555,6 +556,137 @@ section { padding-top: clamp(96px, 13vw, 160px); }
 .get .buttons { margin-top: 30px; }
 .get .fine { margin-top: 14px; }
 .get .other-os { margin-top: 6px; }
+/* ---------- The demos on Windows (data-platform, set in the head) ----------
+   The same scenes in Windows 11's clothes: a taskbar along the bottom with
+   Focal's icon in the tray, caption buttons on the right, Segoe UI and the
+   Windows pointer. Focal's overlay stops at the taskbar, which Windows keeps
+   above every window. */
+:root[data-platform="windows"] { --mac-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+[data-platform="windows"] .mb {
+  inset: auto 0 0 0; height: 4.8cqw; gap: 0; justify-content: center; padding-inline: 1.4cqw;
+  font-size: 1.1cqw; background: rgb(24 18 40 / 0.62); border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+[data-platform="windows"] .fx { inset: 0 0 4.8cqw 0; }
+.tk-apps { display: flex; align-items: center; gap: 0.7cqw; }
+.tk-apps .tk-search { width: 11cqw; height: 2.9cqw; border-radius: 1.45cqw; background: rgb(255 255 255 / 0.1); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.06) inset; }
+.tk-apps i { width: 3.4cqw; height: 3.4cqw; border-radius: 0.6cqw; display: grid; place-items: center; position: relative; }
+.tk-apps i::before { content: ""; width: 2cqw; height: 2cqw; border-radius: 0.5cqw; background: var(--c); }
+.tk-apps i.tk-focal::before { background: url(img/favicon-64.png) center / cover; border-radius: 50%; }
+.tk-apps i.open::after { content: ""; position: absolute; bottom: 0.15cqw; width: 0.9cqw; height: 0.22cqw; border-radius: 0.11cqw; background: rgb(255 255 255 / 0.45); }
+.tk-tray { position: absolute; right: 1.2cqw; top: 0; bottom: 0; display: flex; align-items: center; gap: 1.1cqw; }
+.tk-tray .chev { opacity: 0.8; font-size: 1.2cqw; }
+[data-platform="windows"] .mb .iris { width: 2.2cqw; height: 2.2cqw; }
+[data-platform="windows"] .mb button.iris { outline-offset: 0.3cqw; }
+.tk-time { display: grid; justify-items: end; line-height: 1.3; }
+.tk-time .date { color: rgb(255 255 255 / 0.85); }
+[data-platform="windows"] .win { border-radius: 0.7cqw; }
+[data-platform="windows"] .tb { gap: 0; padding: 0 0 0 1.2cqw; background: #f3f1f7; border-bottom-color: transparent; color: #4a4360; }
+[data-platform="windows"] .tb span { order: -1; margin-left: 0; flex: 1; }
+[data-platform="windows"] .tb i,
+[data-platform="windows"] .win:not(.front) .tb i { order: 1; width: 3.5cqw; height: 100%; border-radius: 0; background: none; position: relative; color: inherit; }
+[data-platform="windows"] .tb i::before,
+[data-platform="windows"] .tb i::after { content: ""; position: absolute; left: 50%; top: 50%; translate: -50% -50%; }
+[data-platform="windows"] .tb i:nth-of-type(1)::before { width: 0.85cqw; border-top: 1px solid currentColor; }
+[data-platform="windows"] .tb i:nth-of-type(2)::before { width: 0.8cqw; height: 0.8cqw; border: 1px solid currentColor; border-radius: 0.15cqw; }
+[data-platform="windows"] .tb i:nth-of-type(3)::before,
+[data-platform="windows"] .tb i:nth-of-type(3)::after { width: 1.05cqw; border-top: 1px solid currentColor; rotate: 45deg; }
+[data-platform="windows"] .tb i:nth-of-type(3)::after { rotate: -45deg; }
+[data-platform="windows"] .win:not(.front) .tb { color: #aaa4ba; }
+[data-platform="windows"] .win.term .tb { background: #221c30; color: #c9c1de; }
+[data-platform="windows"] .win.term:not(.front) .tb { color: #6f6688; }
+[data-platform="windows"] .tb[data-tag]::after { margin-right: 0.6cqw; }
+/* The Windows pointer is white, outlined in black. */
+[data-platform="windows"] .ghost path { fill: #fff; stroke: #111; }
+/* The panel in Windows 11's flyout style: squarer, quieter glass. */
+/* No quick panel on Windows: Focal's settings window stands in its place,
+   in Windows 11's dark style (Fluent's cards, switches and sliders). */
+[data-platform="windows"] .panel { display: none; }
+.swin {
+  --acc: #a98bff;
+  position: absolute; z-index: 70; top: 4%; right: 1.6%; bottom: 10%; width: min(560px, 48%);
+  display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 8px; background: #202020; color: #fff;
+  font: 12.5px/1.35 var(--mac-ui); text-align: left;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 30px 70px -20px rgb(0 0 0 / 0.8);
+  user-select: none; -webkit-user-select: none;
+  /* Its layout follows its own width (below), not the screen's. */
+  container: swin / inline-size;
+}
+.swin-tb { flex: none; height: 32px; display: flex; align-items: center; gap: 8px; padding-left: 12px; font-size: 12px; color: #e4e4e4; }
+.swin-tb img { width: 14px; height: 14px; }
+.swin-tb span { flex: 1; }
+.swin-tb i { width: 44px; height: 100%; position: relative; color: #cfcfcf; }
+.swin-tb i::before, .swin-tb i::after { content: ""; position: absolute; left: 50%; top: 50%; translate: -50% -50%; }
+.swin-tb i:nth-of-type(1)::before { width: 10px; border-top: 1px solid currentColor; }
+.swin-tb i:nth-of-type(2)::before { width: 9px; height: 9px; border: 1px solid currentColor; border-radius: 2px; }
+.swin-tb i:nth-of-type(3)::before, .swin-tb i:nth-of-type(3)::after { width: 12px; border-top: 1px solid currentColor; rotate: 45deg; }
+.swin-tb i:nth-of-type(3)::after { rotate: -45deg; }
+.swin-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 158px 1fr; }
+.swin-nav { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px 12px; }
+.swin-nav b { font-size: 13px; font-weight: 600; padding: 6px 12px 10px; }
+.swin-nav button, .swin-nav .off { position: relative; text-align: left; font: inherit; color: #fff; background: none; border: 0; border-radius: 5px; padding: 6px 12px; }
+.swin-nav button { cursor: pointer; }
+.swin-nav button:hover { background: rgb(255 255 255 / 0.05); }
+.swin-nav button[aria-current="page"] { background: rgb(255 255 255 / 0.07); }
+.swin-nav button[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 50%; translate: 0 -50%; width: 3px; height: 15px; border-radius: 2px; background: var(--acc); }
+/* Pages the demo has nothing to show for: there, but quiet. */
+.swin-nav .off { color: rgb(255 255 255 / 0.42); }
+.swin-nav small { margin-top: auto; padding: 0 12px; font-size: 11px; color: rgb(255 255 255 / 0.55); }
+.swin-page { min-height: 0; overflow: auto; padding: 14px 16px; background: #1b1b1b; border-top-left-radius: 8px; border: 1px solid rgb(255 255 255 / 0.05); border-width: 1px 0 0 1px; }
+.swin-page[hidden] { display: none; }
+.swin-page h3 { margin: 2px 0 12px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+.scard { margin-bottom: 10px; padding: 8px 12px; border-radius: 6px; background: #2b2b2b; border: 1px solid rgb(255 255 255 / 0.06); }
+.scard h4 { margin: 2px 0 2px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: rgb(255 255 255 / 0.6); }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto 38px; align-items: center; gap: 10px; min-height: 34px; }
+.srow small { display: block; font-size: 10.5px; color: rgb(255 255 255 / 0.55); }
+.srow output { text-align: right; font-variant-numeric: tabular-nums; color: rgb(255 255 255 / 0.75); }
+.srow select, .srow .sw { grid-column: 2 / 4; justify-self: end; }
+.srow select { max-width: 100%; }
+.swin input[type="range"] { width: 112px; }
+.swin input[type="range"]::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--acc) var(--fill, 40%), rgb(255 255 255 / 0.35) var(--fill, 40%)); }
+.swin input[type="range"]::-moz-range-track { background: linear-gradient(90deg, var(--acc) var(--fill, 40%), rgb(255 255 255 / 0.35) var(--fill, 40%)); }
+.swin input[type="range"]::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -7px; background: radial-gradient(circle, var(--acc) 0 4.5px, #454545 5px); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35); transition: background 0.15s; }
+.swin input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; background: radial-gradient(circle, var(--acc) 0 4.5px, #454545 5px); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35); }
+.swin input[type="range"]:hover::-webkit-slider-thumb { background: radial-gradient(circle, var(--acc) 0 5.5px, #454545 6px); }
+.swin select {
+  min-width: 148px; padding: 5px 28px 5px 10px; border-radius: 5px; cursor: pointer;
+  font: inherit; color: #fff; appearance: none; -webkit-appearance: none;
+  background: #373737 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ccc' stroke-width='1.1'/%3E%3C/svg%3E") no-repeat right 10px center / 9px 6px;
+  border: 1px solid rgb(255 255 255 / 0.08);
+}
+.swin select:hover { background-color: #3c3c3c; }
+.swin option { background: #2b2b2b; color: #fff; }
+.sw { position: relative; width: 40px; height: 20px; padding: 0; border-radius: 10px; cursor: pointer; background: transparent; border: 1px solid rgb(255 255 255 / 0.6); transition: background 0.15s, border-color 0.15s; }
+.sw::after { content: ""; position: absolute; top: 50%; left: 4px; translate: 0 -50%; width: 10px; height: 10px; border-radius: 50%; background: rgb(255 255 255 / 0.8); transition: left 0.15s var(--ease), width 0.15s, height 0.15s; }
+.sw[aria-checked="true"] { background: var(--acc); border-color: var(--acc); }
+.sw[aria-checked="true"]::after { left: 23px; width: 12px; height: 12px; background: #000; }
+.swin :focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+@media (max-width: 900px) {
+  .swin { position: relative; top: auto; right: auto; bottom: auto; width: auto; max-width: 560px; height: 420px; margin: 16px auto 0; }
+}
+/* A narrow window: the sidebar becomes a row of tabs over the page, as
+   there's no room beside it, and the controls shrink to fit. */
+@container swin (max-width: 500px) {
+  .swin-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .swin-nav { flex-direction: row; gap: 4px; padding: 0 8px 8px; overflow-x: auto; scrollbar-width: none; }
+  .swin-nav b, .swin-nav .off, .swin-nav small { display: none; }
+  .swin-nav button { flex: none; }
+  .swin-nav button[aria-current="page"]::before { left: 50%; top: auto; bottom: 0; translate: -50% 0; width: 16px; height: 3px; }
+  .swin-page { border-left-width: 0; border-top-left-radius: 0; }
+  .swin select { min-width: 0; width: 140px; }
+  .swin input[type="range"] { width: 90px; }
+}
+@container swin (max-width: 340px) {
+  .swin-page { padding: 12px; }
+  .srow { gap: 8px; }
+  .swin select { width: 120px; }
+  .swin input[type="range"] { width: 72px; }
+}
+
+[data-platform="windows"] .art-term .dots { display: none; }
+[data-platform="windows"] .terminal .tbar i { display: none; }
+[data-platform="windows"] .terminal .tbar::before { content: "PowerShell"; font: 12px var(--mac-ui); color: var(--dim); line-height: 11px; }
+
 /* Text for one system only (data-os): the script shows the visitor's. */
 [data-os][hidden] { display: none !important; }
 .from-source { color: var(--dim); max-width: 36rem; margin: 56px auto 0; }
@@ -581,6 +713,22 @@ footer .made img { width: 22px; height: 22px; }
   .btn:hover { transform: none; }
 }
 </style>
+<script>
+// The visitor's system, before first paint, so the demos never flash the
+// other one. data-os-detected: "mac", "windows" or "" (a phone, Linux…).
+// data-platform picks the demos' look: Windows on Windows, otherwise the Mac.
+// ?os=mac or ?os=windows shows a system on purpose, to compare the two.
+(() => {
+  const platform = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent;
+  // iPads report themselves as Macs, but have touch. Windows on a touch
+  // laptop is still Windows; phones don't report it.
+  const found = /mac/i.test(platform) && navigator.maxTouchPoints < 2 ? "mac" : /win/i.test(platform) ? "windows" : "";
+  const asked = new URLSearchParams(location.search).get("os");
+  const os = asked === "mac" || asked === "windows" ? asked : found;
+  document.documentElement.dataset.osDetected = os;
+  document.documentElement.dataset.platform = os === "windows" ? "windows" : "mac";
+})();
+</script>
 </head>
 <body>
 
@@ -651,10 +799,62 @@ footer .made img { width: 22px; height: 22px; }
             <button type="button" id="t-gradient" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 14h16M4 17h16"/></svg>Gradient</button>
             <button type="button" id="t-reveal" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></svg>Sweep</button>
           </div>
-          <div class="p-foot"><span>More settings…</span><span>⌃⌥⌘,</span></div>
+          <div class="p-foot"><span>More settings…</span><span data-os="mac">⌃⌥⌘,</span><span data-os="windows" hidden>Ctrl+Alt+Shift+,</span></div>
+        </div>
+              <!-- On Windows, Focal's settings live in a window, not a panel: a
+             working copy of its Look, Gradient and texture, and Gestures pages. -->
+        <div class="swin" id="swin" role="group" aria-label="Focal Settings" data-os="windows" hidden>
+          <div class="swin-tb" aria-hidden="true"><img src="img/favicon-64.png" alt=""><span>Focal Settings</span><i></i><i></i><i></i></div>
+          <div class="swin-body">
+            <nav class="swin-nav" aria-label="Settings pages">
+              <b>Focal</b>
+              <button type="button" data-page="look" aria-current="page">Look</button>
+              <button type="button" data-page="texture">Gradient and texture</button>
+              <span class="off" aria-hidden="true">Displays</span>
+              <button type="button" data-page="gestures">Gestures</button>
+              <span class="off" aria-hidden="true">Shortcuts</span>
+              <span class="off" aria-hidden="true">Apps</span>
+              <span class="off" aria-hidden="true">General</span>
+              <span class="off" aria-hidden="true">About</span>
+              <small>Changes apply at once</small>
+            </nav>
+            <div class="swin-page" data-page="look">
+              <h3>Look</h3>
+              <div class="scard"><h4>Blur</h4>
+                <div class="srow"><label for="w-blur">Blur</label><input id="w-blur" type="range" min="0" max="100" value="40"><output for="w-blur">40%</output></div>
+                <div class="srow"><span><span id="w-free-l">Blur-free</span><small>Tint and dim only, no blur</small></span><button class="sw" id="w-free" type="button" role="switch" aria-checked="false" aria-labelledby="w-free-l"></button></div>
+              </div>
+              <div class="scard"><h4>Look</h4>
+                <div class="srow"><label for="w-color">Tint colour</label><select id="w-color"><option value="#8b6cff">Accent colour</option><option value="#0a84ff">Blue</option><option value="#bf5af2">Purple</option><option value="#ff375f">Pink</option><option value="#ff453a">Red</option><option value="#ff9f0a">Orange</option><option value="#ffd60a">Yellow</option><option value="#30d158">Green</option><option value="#8e8e93">Graphite</option><option value="#000000">Black</option></select></div>
+                <div class="srow"><label for="w-tint">Tint</label><input id="w-tint" type="range" min="0" max="100" value="20"><output for="w-tint">20%</output></div>
+                <div class="srow"><label for="w-mono">Monochrome</label><input id="w-mono" type="range" min="0" max="100" value="0"><output for="w-mono">0%</output></div>
+              </div>
+            </div>
+            <div class="swin-page" data-page="texture" hidden>
+              <h3>Gradient and texture</h3>
+              <div class="scard"><h4>Gradient</h4>
+                <div class="srow"><label for="w-edge">Deepest at</label><select id="w-edge"><option value="off">Off</option><option value="top">Top</option><option value="bottom">Bottom</option><option value="left">Left</option><option value="right">Right</option></select></div>
+                <div class="srow"><label for="w-reach">Reach</label><input id="w-reach" type="range" min="0" max="100" value="80"><output for="w-reach">80%</output></div>
+                <div class="srow"><label for="w-soft">Softness</label><input id="w-soft" type="range" min="0" max="100" value="55"><output for="w-soft">55%</output></div>
+              </div>
+              <div class="scard"><h4>Texture</h4>
+                <div class="srow"><label for="w-tex">Surface</label><select id="w-tex"><option value="none">None</option><option value="grain" selected>Grain</option><option value="frost">Frost</option><option value="mist">Mist</option></select></div>
+                <div class="srow"><label for="w-strength">Strength</label><input id="w-strength" type="range" min="0" max="100" value="100"><output for="w-strength">100%</output></div>
+              </div>
+            </div>
+            <div class="swin-page" data-page="gestures" hidden>
+              <h3>Gestures</h3>
+              <div class="scard"><h4>The desktop</h4>
+                <div class="srow"><span><span id="w-desk-l">Click the desktop to see it</span><small>Clears the blur until you pick a window</small></span><button class="sw" id="w-desk" type="button" role="switch" aria-checked="true" aria-labelledby="w-desk-l"></button></div>
+              </div>
+              <div class="scard"><h4>Pointer</h4>
+                <div class="srow"><label for="w-reveal">Turning on and off</label><select id="w-reveal"><option value="fade">Fade</option><option value="cursor" selected>From the pointer</option></select></div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
-      <p class="demo-hint" id="hero-hint">It's live. Click a window to bring it into focus, then try the panel: the power button sweeps the blur off and on from your pointer. The iris in the menu bar opens and closes the panel, as in the app.</p>
+      <p class="demo-hint" id="hero-hint"><span data-os="mac">It's live. Click a window to bring it into focus, then try the panel: the power button sweeps the blur off and on from your pointer. The iris in the menu bar opens and closes the panel, as in the app.</span><span data-os="windows" hidden>It's live. Click a window to bring it into focus, then change Focal's settings beside it: the same pages and controls as its settings window. Click Focal's icon in the tray, by the clock, to turn the blur off and on, as in the app.</span></p>
     </div>
   </div>
 
@@ -698,12 +898,12 @@ footer .made img { width: 22px; height: 22px; }
       <article class="card rise" data-card="pin">
         <div class="card-top"><div><h3>Pin a window</h3><p>Pin the terminal, then click the chapter. Both stay sharp and the feed behind them stays soft.</p></div><span class="chip" data-state="off"><span class="chip-words"><span data-for="on">1 pinned</span><span data-for="off">Nothing pinned</span></span></span></div>
         <div class="scene small"></div>
-        <div class="card-foot"><span>⌃⌥⌘P pins the window in front. It stays sharp until you unpin it or quit Focal.</span><button class="linkish" type="button">Pin this window</button></div>
+        <div class="card-foot"><span><span data-os="mac">⌃⌥⌘P</span><span data-os="windows" hidden>Ctrl+Alt+Shift+P</span> pins the window in front. It stays sharp until you unpin it or quit Focal.</span><button class="linkish" type="button">Pin this window</button></div>
       </article>
       <article class="card rise" data-card="group">
-        <div class="card-top"><div><h3>Group apps you use together</h3><p>Notes and Preview are a group. While either one is in front, the other stays sharp too.</p></div><span class="chip" data-state="on"><span class="chip-words"><span data-for="on">Grouped</span><span data-for="off">Not grouped</span></span></span></div>
+        <div class="card-top"><div><h3>Group apps you use together</h3><p><span data-os="mac">Notes and Preview are</span><span data-os="windows" hidden>The chapter and the PDF are</span> a group. While either one is in front, the other stays sharp too.</p></div><span class="chip" data-state="on"><span class="chip-words"><span data-for="on">Grouped</span><span data-for="off">Not grouped</span></span></span></div>
         <div class="scene small"></div>
-        <div class="card-foot"><span>Click the feed and both blur. Make groups in More settings › App groups.</span><button class="linkish" type="button">Ungroup</button></div>
+        <div class="card-foot"><span>Click the feed and both blur. <span data-os="mac">Make groups in More settings › App groups.</span><span data-os="windows" hidden>Make groups in Settings › Apps.</span></span><button class="linkish" type="button">Ungroup</button></div>
       </article>
     </div>
   </section>
@@ -719,10 +919,10 @@ footer .made img { width: 22px; height: 22px; }
       <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg><h3>A look for dark mode</h3><p>Give dark mode its own blur, tint and texture. Focal switches when your computer does.</p></div>
       <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="6" width="12" height="10" rx="2"/><rect x="9" y="9" width="12" height="10" rx="2"/></svg><h3>Every window of an app</h3><p>Keep all of the app you're in sharp, not just its front window.</p></div>
       <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="2" y="5" width="11" height="8" rx="1.5"/><rect x="15" y="7" width="7" height="10" rx="1.5"/><path d="M6 17h3"/></svg><h3>Every display</h3><p>Each display keeps its own front window sharp, or only the focused one stays clear.</p></div>
-      <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h1M11 10h2M16 10h1M7 14h10"/></svg><h3>Your shortcuts</h3><p>⌃⌥⌘F turns it on or off and ⌃⌥⌘E ignores the app in front. Change them in Settings.</p></div>
-      <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M5 9l7 1.5L19 9M12 10.5V15l-3 5M12 15l3 5"/></svg><h3>Accessible</h3><p>VoiceOver reads every control. With Reduce Motion it fades; with Reduce Transparency it tints.</p></div>
-      <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg><h3>No permissions</h3><p>No Accessibility or Screen Recording access. Focal never takes focus and collects nothing.</p></div>
-      <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="4" rx="1.5"/><circle cx="17" cy="5" r="1" fill="currentColor"/><rect x="11" y="9" width="10" height="11" rx="2"/></svg><h3>Lives in the menu bar</h3><p>No Dock icon. Click the iris for the quick panel; right-click it for the menu.</p></div>
+      <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h1M11 10h2M16 10h1M7 14h10"/></svg><h3>Your shortcuts</h3><p><span data-os="mac">⌃⌥⌘F</span><span data-os="windows" hidden>Ctrl+Alt+Shift+F</span> turns it on or off and <span data-os="mac">⌃⌥⌘E</span><span data-os="windows" hidden>Ctrl+Alt+Shift+E</span> ignores the app in front. Change them in Settings.</p></div>
+      <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M5 9l7 1.5L19 9M12 10.5V15l-3 5M12 15l3 5"/></svg><h3>Accessible</h3><p><span data-os="mac">VoiceOver reads every control. With Reduce Motion it fades; with Reduce Transparency it tints.</span><span data-os="windows" hidden>Narrator reads every control. With animation effects off it fades; with transparency effects off it tints.</span></p></div>
+      <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg><h3>No permissions</h3><p><span data-os="mac">No Accessibility or Screen Recording access.</span><span data-os="windows" hidden>No administrator rights and no screen capture.</span> Focal never takes focus and collects nothing.</p></div>
+      <div class="cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="4" rx="1.5"/><circle cx="17" cy="5" r="1" fill="currentColor"/><rect x="11" y="9" width="10" height="11" rx="2"/></svg><h3><span data-os="mac">Lives in the menu bar</span><span data-os="windows" hidden>Lives in the tray</span></h3><p><span data-os="mac">No Dock icon. Click the iris for the quick panel; right-click it for the menu.</span><span data-os="windows" hidden>No taskbar button. Click its icon by the clock to turn the blur on or off; right-click it for the menu.</span></p></div>
     </div>
   </section>
 
@@ -730,14 +930,14 @@ footer .made img { width: 22px; height: 22px; }
     <div class="head rise">
       <div class="eyebrow">Automation</div>
       <h2 class="two-tone" id="automation-title">Scriptable from anywhere. <span>Your shell included.</span></h2>
-      <p class="lede">A <code>focal</code> command and <code>focal://</code> links let Raycast, Shortcuts, Keyboard Maestro or a script drive Focal. Run one below and watch the desktop answer.</p>
+      <p class="lede">A <code>focal</code> command and <code>focal://</code> links let <span data-os="mac">Raycast, Shortcuts, Keyboard Maestro</span><span data-os="windows" hidden>AutoHotkey, a launcher, Task Scheduler</span> or a script drive Focal. Run one below and watch the desktop answer.</p>
     </div>
     <div class="auto rise">
       <div>
         <div class="terminal">
           <div class="tbar" aria-hidden="true"><i></i><i></i><i></i></div>
           <pre id="term" aria-live="polite"><span class="o"># Pick a command below to run it.</span>
-<span class="p">$ </span><span class="cur"></span></pre>
+<span class="p" data-prompt>$ </span><span class="cur"></span></pre>
         </div>
         <div class="cmds" role="group" aria-label="Commands to run">
           <button type="button">focal blur 80</button>
@@ -750,7 +950,7 @@ footer .made img { width: 22px; height: 22px; }
       </div>
       <div class="auto-side">
         <div class="scene small" id="auto-scene"></div>
-        <p class="fine">The same commands work as links, such as <code>open focal://blur/80</code>. They follow Monocle's paths, so launcher commands made for it carry over.</p>
+        <p class="fine">The same commands work as links, such as <span data-os="mac"><code>open focal://blur/80</code>. They follow Monocle's paths, so launcher commands made for it carry over.</span><span data-os="windows" hidden><code>start focal://blur/80</code> in PowerShell or a shortcut on your desktop.</span></p>
       </div>
     </div>
   </section>
@@ -778,9 +978,9 @@ footer .made img { width: 22px; height: 22px; }
         <div class="art-cap">Free and open source · MIT</div>
       </div>
       <div class="art art-perm" data-q="access">
-        <div class="art-title">Privacy &amp; Security</div>
-        <div class="perm-row"><span>Accessibility</span><i class="tog"></i></div>
-        <div class="perm-row"><span>Screen Recording</span><i class="tog"></i></div>
+        <div class="art-title"><span data-os="mac">Privacy &amp; Security</span><span data-os="windows" hidden>What Focal asks for</span></div>
+        <div class="perm-row"><span><span data-os="mac">Accessibility</span><span data-os="windows" hidden>Administrator rights</span></span><i class="tog"></i></div>
+        <div class="perm-row"><span><span data-os="mac">Screen Recording</span><span data-os="windows" hidden>Screen capture</span></span><i class="tog"></i></div>
         <div class="art-ok">Focal needs neither</div>
       </div>
       <div class="art art-net" data-q="collect">
@@ -791,9 +991,13 @@ footer .made img { width: 22px; height: 22px; }
       </div>
       <div class="art art-term" data-q="download">
         <div class="dots"><i></i><i></i><i></i></div>
-        <pre><span class="p">$</span> spctl -a -v /Applications/Focal.app
+        <pre data-os="mac"><span class="p">$</span> spctl -a -v /Applications/Focal.app
 /Applications/Focal.app: <span class="ok">accepted</span>
 source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></pre>
+        <pre data-os="windows" hidden><span class="p">PS&gt;</span> Get-FileHash `
+    Focal-Setup.exe
+<span class="ok"># the same SHA-256 as
+# the .sha256 on GitHub</span><span class="cur"></span></pre>
       </div>
       <div class="art art-mac" data-q="macs">
         <svg viewBox="0 0 64 44"><rect x="9" y="3" width="46" height="31" rx="3" fill="#1c1a27" stroke="rgb(255 255 255 / 0.25)"/><rect x="12" y="6" width="40" height="25" rx="1" fill="url(#mac-screen)"/><path d="M3 36h58l-3 5H6z" fill="rgb(255 255 255 / 0.2)"/><defs><linearGradient id="mac-screen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22b8d6"/><stop offset=".5" stop-color="#8b6cff"/><stop offset="1" stop-color="#f2552c"/></linearGradient></defs></svg>
@@ -878,6 +1082,9 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
 <script>
 (() => {
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  // The demos dress as the visitor's system (set in the head).
+  const WIN = document.documentElement.dataset.platform === "windows";
+  const PROMPT = WIN ? "PS&gt; " : "$ ";   // PowerShell's, or a Unix shell's
 
   // ---------- Windows for the scenes ----------
   const WINDOWS = {
@@ -891,7 +1098,7 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
       <div class="bar"></div><div class="bar"></div><div class="bar s"></div></div>
       <div class="row"><div></div><div></div><div></div><div></div></div></div>`,
     term: `<div class="tb"><i></i><i></i><i></i><span>Terminal</span></div>
-      <pre><span class="p">$</span> focal status
+      <pre><span class="p">${PROMPT.trim()}</span> focal status
 {
   <span class="k">"state"</span>: <span class="s">"on"</span>,
   <span class="k">"reveal"</span>: <span class="s">"cursor"</span>
@@ -903,6 +1110,8 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
       <div class="pdf"><div class="page"><h6>Interview notes</h6><div class="bar"></div><div class="bar"></div><div class="bar s"></div>
       <p class="q">"I turned everything off except the page I was on."</p><div class="bar"></div><div class="bar s"></div></div></div>`,
   };
+  // Taskbar tiles on Windows, one per open window.
+  const TILES = { notes: "#6a4fd8", web: "linear-gradient(135deg,#ff8a5c,#e0457b)", term: "#2a2338", downloads: "#ffc94a", pdf: "#e0457b" };
   const NAMES = { notes: "Chapter three", web: "Today's feed", term: "Terminal", downloads: "Downloads", pdf: "Sources.pdf" };
 
   // Water droplets for Mist, scattered once.
@@ -921,7 +1130,11 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
   // the new front window fades in while the old one fades out, so the old
   // window softens as the new one sharpens.
   const XFADE = 500;   // ms: Focal's default fade × 0.8
-  const GRADIENT = "linear-gradient(to top, #000 25%, rgb(0 0 0 / var(--gtop)) 80%)";
+  // Deepest at an edge: the mask runs from that edge (opaque) to the far side.
+  const TOWARD = { bottom: "to top", top: "to bottom", left: "to right", right: "to left" };
+  // Reach: how far across it fades out; Softness: how long the fade is.
+  const gradient = (edge = "bottom") =>
+    `linear-gradient(${TOWARD[edge]}, #000 calc(var(--reach, 80%) - var(--soft, 55%)), rgb(0 0 0 / var(--gtop)) var(--reach, 80%))`;
 
   // The menu bar clock: the visitor's own time, in their own 12- or 24-hour style.
   const clock = (() => {
@@ -933,7 +1146,8 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
     const next = () => setTimeout(() => { tick(); next(); }, 60000 - (Date.now() % 60000) + 50);
     next();
     document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
-    return { widest, now };
+    const date = () => new Intl.DateTimeFormat(undefined, { dateStyle: "short" }).format(new Date());
+    return { widest, now, date };
   })();
 
   class Scene {
@@ -942,15 +1156,27 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
       // Windows kept sharp besides the one in front, as pinning and app
       // groups do: keeps(name, front) says whether one is, for a given front.
       this.keeps = keeps;
-      this.state = { on: true, blur: 40, tint: 20, color: "#8b6cff", texture: "grain", mono: false, gradient: false, reveal: "cursor" };
+      this.state = { on: true, blur: 40, tint: 20, color: "#8b6cff", texture: "grain", mono: false, gradient: false, edge: "bottom", reveal: "cursor" };
       this.bypass = new Set();     // reasons the blur steps aside: desktop, peek, drag
       this.shown = true;
       this.raf = 0;
       this.xfade = null;           // finishes a crossfade in progress
       this.listeners = [];
-      el.insertAdjacentHTML("afterbegin", `<div class="mb"><b>${app}</b><span>File</span><span>Edit</span><span>View</span><span class="sp"></span>
-        ${menu ? `<button class="iris" type="button" aria-label="Hide Focal's quick panel" aria-expanded="true"></button>` : `<span class="iris" aria-hidden="true"></span>`}
-        <span class="clock"><span class="clock-size" aria-hidden="true">${clock.widest}</span><time>${clock.now()}</time></span></div>`);
+      const time = `<span class="clock"><span class="clock-size" aria-hidden="true">${clock.widest}</span><time>${clock.now()}</time></span>`;
+      if (WIN) {
+        // Windows: a taskbar, with Focal's icon in the tray. Clicking it turns
+        // the blur off and on, as a left click on the real one does.
+        const tiles = windows.map((n) => `<i class="open" style="--c:${TILES[n]}"></i>`).join("") +
+          (menu ? `<i class="open tk-focal"></i>` : "");   // the hero's settings window is open
+        el.insertAdjacentHTML("afterbegin", `<div class="mb"><span class="tk-apps" aria-hidden="true"><span class="tk-search"></span>${tiles}</span>
+          <span class="tk-tray"><span class="chev" aria-hidden="true">^</span>
+          ${menu ? `<button class="iris" type="button" aria-label="Focal: turn the blur off" aria-pressed="true"></button>` : `<span class="iris" aria-hidden="true"></span>`}
+          <span class="tk-time">${time}<span class="date">${clock.date()}</span></span></span></div>`);
+      } else {
+        el.insertAdjacentHTML("afterbegin", `<div class="mb"><b>${app}</b><span>File</span><span>Edit</span><span>View</span><span class="sp"></span>
+          ${menu ? `<button class="iris" type="button" aria-label="Hide Focal's quick panel" aria-expanded="true"></button>` : `<span class="iris" aria-hidden="true"></span>`}
+          ${time}</div>`);
+      }
       this.wins = windows.map((name, i) => {
         const w = document.createElement("div");
         w.className = "win" + (name === "term" ? " term" : "");
@@ -1067,7 +1293,12 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
       if (this.shown) this.restage(was); else this.stack();
       this.emit();
     }
-    set(changes) { Object.assign(this.state, changes); this.apply(); this.emit(); }
+    set(changes) {
+      Object.assign(this.state, changes);
+      this.apply();
+      if ("edge" in changes) this.mask();
+      this.emit();
+    }
     // Values go to custom properties registered with @property, so the
     // overlays ease to new settings instead of jumping.
     apply() {
@@ -1075,7 +1306,7 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
       st.setProperty("--blur", s.blur);
       st.setProperty("--tint", s.tint);
       st.setProperty("--tint-color", s.color);
-      st.setProperty("--mono", s.mono ? 1 : 0);
+      st.setProperty("--mono", typeof s.mono === "number" ? s.mono / 100 : s.mono ? 1 : 0);
       st.setProperty("--gtop", s.gradient ? 0 : 1);
       this.el.dataset.texture = s.texture;
       this.el.dataset.on = String(s.on);
@@ -1085,7 +1316,8 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
     // the overlay in use, the circle of a sweep in progress, intersected.
     mask(circle) {
       for (const fx of this.slots) {
-        const m = circle && fx === this.fx ? `${circle}, ${GRADIENT}` : GRADIENT;
+        const g = gradient(this.state.edge);
+        const m = circle && fx === this.fx ? `${circle}, ${g}` : g;
         fx.style.webkitMaskImage = m;
         fx.style.maskImage = m;
       }
@@ -1149,14 +1381,22 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
   });
   const panel = document.getElementById("panel");
   const heroIris = hero.el.querySelector("button.iris");
-  heroIris.addEventListener("click", () => {
+  if (WIN) {
+    // On Windows a left click on Focal's tray icon turns the blur off and on.
+    heroIris.addEventListener("click", (e) => hero.toggle(...(e.detail ? [e.clientX, e.clientY] : hero.center())));
+    hero.on(() => {
+      heroIris.setAttribute("aria-pressed", String(hero.state.on));
+      heroIris.setAttribute("aria-label", `Focal: turn the blur ${hero.state.on ? "off" : "on"}`);
+    });
+  } else heroIris.addEventListener("click", () => {
     const open = panel.hidden;
     panel.hidden = !open;
     heroIris.setAttribute("aria-expanded", String(open));
     heroIris.setAttribute("aria-label", open ? "Hide Focal's quick panel" : "Show Focal's quick panel");
   });
+  let deskClick = true;   // Gestures › Click the desktop to see it (Windows' settings window)
   hero.el.addEventListener("pointerdown", (e) => {
-    if (e.target === hero.el && hero.state.on) hero.hold("desktop", true, e.clientX, e.clientY);
+    if (e.target === hero.el && hero.state.on && deskClick) hero.hold("desktop", true, e.clientX, e.clientY);
   });
 
   const power = document.getElementById("power");
@@ -1200,6 +1440,55 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
     power.setAttribute("aria-pressed", String(s.state.on));
     pState.textContent = !s.state.on ? "Blur is off" : s.bypass.has("desktop") ? "Showing the desktop" : "Blur is on";
   });
+
+  // ---------- Windows: the settings window ----------
+  // Its pages switch from the sidebar; every control changes the desktop.
+  if (WIN) {
+    const sw = document.getElementById("swin");
+    const nav = sw.querySelectorAll(".swin-nav button");
+    nav.forEach((b) => b.addEventListener("click", () => {
+      nav.forEach((n) => (n === b ? n.setAttribute("aria-current", "page") : n.removeAttribute("aria-current")));
+      sw.querySelectorAll(".swin-page").forEach((pg) => (pg.hidden = pg.dataset.page !== b.dataset.page));
+    }));
+    const slide = (id, apply) => {
+      const input = document.getElementById(id), out = input.nextElementSibling;
+      const paint = () => { input.style.setProperty("--fill", `${input.value}%`); out.value = `${input.value}%`; };
+      input.addEventListener("input", () => { paint(); apply(Number(input.value)); });
+      paint();
+      return input;
+    };
+    const toggle = (id, apply) => {
+      const b = document.getElementById(id);
+      b.addEventListener("click", () => {
+        const v = b.getAttribute("aria-checked") !== "true";
+        b.setAttribute("aria-checked", String(v));
+        apply(v);
+      });
+    };
+    const blur = slide("w-blur", (v) => { if (!free) hero.set({ blur: v }); });
+    let free = false;   // Blur-free: tint and dim only
+    toggle("w-free", (v) => { free = v; hero.set({ blur: v ? 0 : Number(blur.value) }); });
+    const tint = slide("w-tint", (v) => hero.set({ tint: v }));
+    slide("w-mono", (v) => hero.set({ mono: v }));
+    document.getElementById("w-color").addEventListener("change", (e) => {
+      hero.set({ color: e.target.value, tint: Math.max(hero.state.tint, 30) });
+      tint.value = hero.state.tint;
+      tint.dispatchEvent(new Event("input"));
+    });
+    document.getElementById("w-edge").addEventListener("change", (e) => {
+      const edge = e.target.value;
+      hero.set(edge === "off" ? { gradient: false } : { gradient: true, edge });
+    });
+    document.getElementById("w-tex").addEventListener("change", (e) => hero.set({ texture: e.target.value }));
+    // Moving Reach or Softness while the gradient is off turns it on, from the bottom.
+    const edgeSel = document.getElementById("w-edge");
+    const gradientOn = () => { if (!hero.state.gradient) { edgeSel.value = "bottom"; hero.set({ gradient: true, edge: "bottom" }); } };
+    slide("w-reach", (v) => { hero.el.style.setProperty("--reach", `${v}%`); gradientOn(); });
+    slide("w-soft", (v) => { hero.el.style.setProperty("--soft", `${v}%`); gradientOn(); });
+    slide("w-strength", (v) => hero.el.style.setProperty("--tex-strength", v / 100));
+    document.getElementById("w-reveal").addEventListener("change", (e) => hero.set({ reveal: e.target.value }));
+    toggle("w-desk", (v) => { deskClick = v; if (!v) hero.hold("desktop", false, ...hero.center()); });
+  }
 
   // ---------- Gesture cards ----------
   const twoUp = [
@@ -1308,8 +1597,8 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
   const sideCard = (name, windows, layout, keeps) => {
     const c = document.querySelector(`[data-card="${name}"]`);
     const s = new Scene(c.querySelector(".scene"), { app: APPS[windows.at(-1)], windows, layout, keeps });
-    const app = s.el.querySelector(".mb b");
-    s.on(() => (app.textContent = APPS[s.front]));
+    const app = s.el.querySelector(".mb b");   // none on Windows, which has no menu bar
+    if (app) s.on(() => (app.textContent = APPS[s.front]));
     return [c, s, c.querySelector(".chip"), c.querySelector(".linkish")];
   };
   const tag = (s, name, text) => {
@@ -1317,7 +1606,7 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
     if (text) tb.dataset.tag = text; else delete tb.dataset.tag;
   };
 
-  // Pin: the button, or ⌃⌥⌘P with the pointer over the card, pins the
+  // Pin: the button, or ⌃⌥⌘P (Ctrl+Alt+Shift+P on Windows) with the pointer over the card, pins the
   // window in front or unpins it.
   {
     const pinned = new Set();
@@ -1335,7 +1624,7 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
     });
     btn.addEventListener("click", pin);
     addEventListener("keydown", (e) => {
-      if (e.code !== "KeyP" || !e.ctrlKey || !e.altKey || !e.metaKey) return;
+      if (e.code !== "KeyP" || !e.ctrlKey || !e.altKey || !(WIN ? e.shiftKey : e.metaKey)) return;
       if (!c.matches(":hover") && !c.contains(document.activeElement)) return;
       e.preventDefault();
       pin();
@@ -1364,6 +1653,7 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
   {
     const s = new Scene(document.getElementById("auto-scene"), { app: "Terminal", windows: ["web", "notes"], layout: twoUp });
     const term = document.getElementById("term");
+    term.querySelector("[data-prompt]").innerHTML = PROMPT;
     const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
     const status = () => JSON.stringify({
       state: s.state.on ? "on" : "off",
@@ -1386,7 +1676,7 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
     let log = `<span class="o"># Pick a command below to run it.</span>\n`;
     let busy = false;
     const show = (typed) => {
-      term.innerHTML = log + `<span class="p">$ </span>${esc(typed)}<span class="cur"></span>`;
+      term.innerHTML = log + `<span class="p">${PROMPT}</span>${esc(typed)}<span class="cur"></span>`;
       term.scrollTop = term.scrollHeight;
     };
     document.querySelector(".cmds").addEventListener("click", async (e) => {
@@ -1398,7 +1688,7 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
         for (let i = 1; i <= cmd.length; i++) { show(cmd.slice(0, i)); await new Promise((r) => setTimeout(r, 22)); }
       }
       const out = run(cmd);
-      log += `<span class="p">$ </span>${esc(cmd)}\n` + (out ? `<span class="o">${esc(out)}</span>\n` : "");
+      log += `<span class="p">${PROMPT}</span>${esc(cmd)}\n` + (out ? `<span class="o">${esc(out)}</span>\n` : "");
       const lines = log.split("\n");
       if (lines.length > 40) log = lines.slice(-40).join("\n");
       show("");
@@ -1424,7 +1714,7 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
       stopped = true;
       ghost.classList.remove("on");
       // Don't leave the blur off between the tour's two presses.
-      if (offByTour && !hero.state.on && !e.target.closest("#power")) hero.toggle(...hero.center());
+      if (offByTour && !hero.state.on && !e.target.closest("#power, .mb .iris")) hero.toggle(...hero.center());
     };
     for (const t of ["pointerdown", "keydown", "input"]) demo.addEventListener(t, stop, true);
     new IntersectionObserver(([en]) => { visible = en.isIntersecting; }, { threshold: 0.25 }).observe(demo);
@@ -1453,8 +1743,9 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
         if (!visible || document.hidden) { ghost.classList.remove("on"); await sleep(400); i -= 1; continue; }
         ghost.classList.add("on");
         const step = steps[i];
-        if (step.power && !overlaps()) continue;
-        const p = step.power ? spot(power, 0.5, 0.5) : spot(hero.win(step.win), step.fx, step.fy);
+        // On Windows the tour turns the blur off and on from the tray icon, as you would.
+        if (step.power && !WIN && !overlaps()) continue;
+        const p = step.power ? spot(WIN ? heroIris : power, 0.5, 0.5) : spot(hero.win(step.win), step.fx, step.fy);
         ghost.style.translate = `${p.x}px ${p.y}px`;
         await sleep(1000);
         if (stopped) break;
@@ -1532,10 +1823,8 @@ source=<span class="ok">Notarized Developer ID</span><span class="cur"></span></
       document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "js/toast.css" }));
       return import("./js/toast.js");
     })());
-    const platform = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent;
-    // iPads report themselves as Macs, but have touch. Windows on a touch
-    // laptop is still Windows; phones don't report it.
-    const os = /mac/i.test(platform) && navigator.maxTouchPoints < 2 ? "mac" : /win/i.test(platform) ? "windows" : null;
+    // The visitor's system, found in the head before first paint.
+    const os = document.documentElement.dataset.osDetected || null;
     if (os === "windows") {
       document.querySelectorAll("[data-download]:not([data-download=mac]):not([data-download=windows])").forEach((a) => (a.href = FILES.windows));
       document.querySelectorAll("[data-os-name]").forEach((el) => (el.textContent = "Windows"));
