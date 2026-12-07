@@ -50,7 +50,12 @@ fn run() {
     focal_macos::run();
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn run() {
-    log::error!("the Windows adapter is not built yet (roadmap Phase 2)");
+    focal_windows::run();
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn run() {
+    log::error!("Focal runs on macOS and Windows only");
 }

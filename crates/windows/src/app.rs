@@ -1,0 +1,447 @@
+//! The controller: owns the engine and the overlays, turns window events,
+//! hotkeys, timers and system messages into observations and commands, and
+//! draws the plan. Everything runs on one thread, in its message loop.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::sync::mpsc::Receiver;
+use std::time::Instant;
+
+use focal_core::color::Rgb;
+use focal_core::controller::{self, FRAME, NoWindowGrace, REBUILD_DELAY, TICK};
+use focal_core::settings::{self, SettingsFile};
+use focal_core::{Action, Bypass, Command, Engine, Snapshot, Source, Suspension, Target};
+use windows::System::DispatcherQueueController;
+use windows::UI::Composition::Compositor;
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{HSTRING, PCWSTR, Result, w};
+
+use crate::displays::{self, Screen};
+use crate::env::Preferences;
+use crate::hotkeys;
+use crate::overlay::{self, DisplayOverlays};
+use crate::windowlist::{self, Kind};
+
+const MAIN_CLASS: PCWSTR = w!("FocalMain");
+
+/// Timers on the main window.
+const TIMER_TICK: usize = 1;
+const TIMER_FRAME: usize = 2;
+const TIMER_FOLLOW_UP: usize = 3;
+const TIMER_GRACE: usize = 4;
+const TIMER_REBUILD: usize = 5;
+const TIMER_OBSERVE: usize = 6;
+
+/// Windows often reports a new foreground window before raising it (spike
+/// S5): look again this long after each foreground change (ms).
+const FOLLOW_UP_MS: u32 = 50;
+/// Window events come in bursts: observe once, this long after the first.
+const OBSERVE_SOON_MS: u32 = 16;
+
+const PBT_APMSUSPEND: usize = 0x4;
+const PBT_APMRESUMESUSPEND: usize = 0x7;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x12;
+
+struct Controller {
+    main: HWND,
+    instance: HINSTANCE,
+    compositor: Compositor,
+    engine: Engine,
+    file: SettingsFile,
+    settings_rx: Receiver<String>,
+    screens: Vec<Screen>,
+    overlays: Vec<DisplayOverlays>,
+    clock: Instant,
+    no_window: NoWindowGrace,
+    grace_pending: bool,
+    animating: bool,
+    prefs: Preferences,
+    accent: Rgb,
+    /// Program file names by process, for the windows on screen.
+    app_ids: HashMap<i32, Option<String>>,
+    /// The last status line, to log changes.
+    described: String,
+}
+
+thread_local! {
+    static APP: RefCell<Option<Controller>> = const { RefCell::new(None) };
+    static MAIN: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+}
+
+/// Run `f` on the controller, or `None` if it is busy (a re-entrant call).
+fn with<R>(f: impl FnOnce(&mut Controller) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+/// Observe shortly, coalescing a burst of events.
+fn observe_soon() {
+    unsafe {
+        SetTimer(Some(MAIN.get()), TIMER_OBSERVE, OBSERVE_SOON_MS, None);
+    }
+}
+
+impl Controller {
+    fn now(&self) -> f64 {
+        self.clock.elapsed().as_secs_f64()
+    }
+
+    fn handle(&mut self, command: Command, source: Source) {
+        for action in self.engine.handle(command, source) {
+            self.run_action(action);
+        }
+        self.render();
+    }
+
+    fn run_action(&mut self, action: Action) {
+        match action {
+            Action::PersistIgnoredApps(apps) => {
+                if let Err(e) = self.file.write_ignored_apps(&apps) {
+                    log::error!("could not save the ignore list: {e}");
+                }
+            }
+            Action::RegisterHotkeys(h) => hotkeys::register(self.main, &h),
+            Action::SetLaunchAtLogin(on) => {
+                if on {
+                    log::warn!("launch at login is not available on Windows yet");
+                }
+            }
+            // No settings window yet: open the file in Notepad.
+            Action::OpenSettings => {
+                let path = HSTRING::from(self.file.path.as_os_str());
+                let shown = unsafe { ShellExecuteW(None, w!("open"), w!("notepad.exe"), &path, None, SW_SHOWNORMAL) };
+                if shown.0 as isize <= 32 {
+                    log::error!("could not open {}", self.file.path.display());
+                }
+            }
+            Action::Quit => {
+                for d in &self.overlays {
+                    d.close();
+                }
+                log::info!("quit");
+                unsafe { PostQuitMessage(0) };
+            }
+        }
+    }
+
+    fn ours(&self) -> Vec<HWND> {
+        self.overlays.iter().flat_map(DisplayOverlays::hwnds).collect()
+    }
+
+    /// Read the screen into the engine and draw the plan.
+    fn observe(&mut self) {
+        let ours = self.ours();
+        let windows = windowlist::app_windows(&ours);
+        let fg = unsafe { GetForegroundWindow() };
+        let previous = self.engine.snapshot().frontmost.clone();
+        let frontmost = if fg.is_invalid() || ours.contains(&fg) || windowlist::kind(fg) == Kind::Shell {
+            // The shell in front (Start, Alt-Tab, the taskbar): keep what
+            // was there. Ordering below it would cover every app.
+            previous
+        } else {
+            Some(windowlist::app(windowlist::pid_of(fg)))
+        };
+        self.app_ids.retain(|pid, _| windows.iter().any(|w| w.pid == *pid));
+        let mut app_ids = std::collections::BTreeMap::new();
+        for w in &windows {
+            if let Some(id) = self.app_ids.entry(w.pid).or_insert_with(|| windowlist::exe_name(w.pid)) {
+                app_ids.insert(w.pid, id.clone());
+            }
+        }
+        let snapshot = Snapshot { displays: displays::as_displays(&self.screens), windows, frontmost, desktop_focus: None, app_ids };
+        self.engine.observe(snapshot);
+        self.render();
+    }
+
+    fn render(&mut self) {
+        let plan = self.engine.plan();
+        let now = self.now();
+        if let Some(left) = self.no_window.wait(plan.bypass == Some(Bypass::NoFocusedWindow), now) {
+            // Keep what is on screen; look again when the grace is over.
+            if !self.grace_pending {
+                self.grace_pending = true;
+                unsafe { SetTimer(Some(self.main), TIMER_GRACE, (left * 1000.0).ceil() as u32, None) };
+            }
+            return;
+        }
+        let duration = f64::from(plan.effect.fade_ms) / 1000.0;
+        for op in &plan.overlays {
+            let Some(d) = self.overlays.iter_mut().find(|d| d.display == op.display) else { continue };
+            let target = if op.visible { Target::Below(op.below) } else { Target::Hidden };
+            if d.fader.target() != target {
+                log::debug!("display {}: {:?} → {target:?}", d.display, d.fader.target());
+            }
+            d.fader.set(target, now, duration);
+        }
+        self.draw(true);
+        let text = focal_core::status::describe(&self.engine.status());
+        if text != self.described {
+            log::info!("{text}");
+            self.described = text;
+        }
+    }
+
+    /// Draw every display now; keep frames coming while a fade runs.
+    fn draw(&mut self, reorder: bool) {
+        let now = self.now();
+        let effect = self.engine.plan().effect;
+        for d in &self.overlays {
+            d.draw(now, &effect, self.accent, reorder);
+        }
+        let animating = self.overlays.iter().any(|d| d.fader.animating(now));
+        if animating != self.animating {
+            self.animating = animating;
+            unsafe {
+                if animating {
+                    SetTimer(Some(self.main), TIMER_FRAME, (FRAME * 1000.0).max(1.0) as u32, None);
+                } else {
+                    let _ = KillTimer(Some(self.main), TIMER_FRAME);
+                }
+            }
+        }
+    }
+
+    /// The display preferences or the accent colour may have changed.
+    fn check_environment(&mut self) {
+        let env = self.prefs.environment();
+        let accent = self.prefs.accent();
+        if env != self.engine.environment() || accent != self.accent {
+            self.engine.set_environment(env);
+            self.accent = accent;
+            self.render();
+        }
+    }
+
+    fn tick(&mut self) {
+        if let Some(text) = self.settings_rx.try_iter().last()
+            && let Some((s, r)) = controller::reload(&self.engine, &text)
+        {
+            self.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile);
+        }
+        self.check_environment();
+        // The safety poll: windows can move without an event we listen to.
+        self.observe();
+    }
+
+    /// Displays changed: hide now, rebuild once things settle (ADR-021).
+    fn schedule_rebuild(&mut self, why: &str) {
+        log::info!("{why}: rebuilding overlays");
+        self.handle(Command::Suspend(Suspension::DisplayRebuild), Source::System);
+        unsafe { SetTimer(Some(self.main), TIMER_REBUILD, (REBUILD_DELAY * 1000.0) as u32, None) };
+    }
+
+    fn rebuild(&mut self) {
+        for d in self.overlays.drain(..) {
+            d.close();
+        }
+        self.screens = displays::screens();
+        self.overlays = build_overlays(&self.compositor, self.instance, &self.screens);
+        log::info!("overlays rebuilt for {} display(s)", self.screens.len());
+        self.handle(Command::Resume(Suspension::DisplayRebuild), Source::System);
+        self.observe();
+    }
+
+    fn timer(&mut self, id: usize) {
+        match id {
+            TIMER_TICK => self.tick(),
+            TIMER_FRAME => self.draw(false),
+            TIMER_GRACE => {
+                self.grace_pending = false;
+                self.observe();
+            }
+            TIMER_REBUILD => self.rebuild(),
+            // One-shot timers: observe once more.
+            TIMER_FOLLOW_UP | TIMER_OBSERVE => self.observe(),
+            _ => {}
+        }
+    }
+}
+
+fn build_overlays(c: &Compositor, instance: HINSTANCE, screens: &[Screen]) -> Vec<DisplayOverlays> {
+    screens
+        .iter()
+        .filter_map(|s| DisplayOverlays::new(c, instance, s).inspect_err(|e| log::error!("display {}: no overlay: {e}", s.id)).ok())
+        .collect()
+}
+
+/// A foreground change: look now, and again once the window is raised.
+/// Other window events: look shortly.
+unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
+    if id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 || hwnd.is_invalid() {
+        return;
+    }
+    if event == EVENT_SYSTEM_FOREGROUND {
+        if with(Controller::observe).is_none() {
+            observe_soon();
+        }
+        unsafe { SetTimer(Some(MAIN.get()), TIMER_FOLLOW_UP, FOLLOW_UP_MS, None) };
+    } else if unsafe { GetAncestor(hwnd, GA_ROOT) } == hwnd {
+        observe_soon();
+    }
+}
+
+unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_TIMER => {
+            let id = wparam.0;
+            if matches!(id, TIMER_FOLLOW_UP | TIMER_OBSERVE | TIMER_GRACE | TIMER_REBUILD) {
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), id);
+                }
+            }
+            if with(|c| c.timer(id)).is_none() && id != TIMER_FRAME && id != TIMER_TICK {
+                observe_soon();
+            }
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            if let Some(command) = hotkeys::command(wparam.0 as i32) {
+                with(|c| c.handle(command, Source::Hotkey));
+            }
+            LRESULT(0)
+        }
+        WM_DISPLAYCHANGE => {
+            with(|c| c.schedule_rebuild("displays changed"));
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
+            with(Controller::check_environment);
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_POWERBROADCAST => {
+            match wparam.0 {
+                PBT_APMSUSPEND => {
+                    with(|c| c.handle(Command::Suspend(Suspension::Sleep), Source::System));
+                }
+                PBT_APMRESUMESUSPEND | PBT_APMRESUMEAUTOMATIC => {
+                    with(|c| {
+                        c.handle(Command::Resume(Suspension::Sleep), Source::System);
+                        c.schedule_rebuild("woke from sleep");
+                    });
+                }
+                _ => {}
+            }
+            LRESULT(1)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// Overlays never take clicks or focus.
+unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+fn register_class(instance: HINSTANCE, name: PCWSTR, proc: WNDPROC) -> Result<()> {
+    let wc = WNDCLASSW { lpfnWndProc: proc, hInstance: instance, lpszClassName: name, ..Default::default() };
+    if unsafe { RegisterClassW(&wc) } == 0 {
+        return Err(windows::core::Error::from_thread());
+    }
+    Ok(())
+}
+
+/// Window events worth a fresh look, beyond foreground changes.
+const EVENTS: [(u32, u32); 5] = [
+    (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+    (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+    (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+    (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
+    (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+];
+
+fn start() -> Result<DispatcherQueueController> {
+    unsafe {
+        if let Err(e) = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) {
+            log::warn!("per-monitor DPI awareness: {e}");
+        }
+    }
+    // Windows.UI.Composition needs a dispatcher queue on this thread.
+    let options = DispatcherQueueOptions {
+        dwSize: size_of::<DispatcherQueueOptions>() as u32,
+        threadType: DQTYPE_THREAD_CURRENT,
+        apartmentType: DQTAT_COM_STA,
+    };
+    let queue = unsafe { CreateDispatcherQueueController(options)? };
+    let compositor = Compositor::new()?;
+    let instance: HINSTANCE = unsafe { GetModuleHandleW(None)? }.into();
+    register_class(instance, MAIN_CLASS, Some(main_proc))?;
+    register_class(instance, overlay::CLASS, Some(overlay_proc))?;
+    // Hidden, top-level (not message-only) so it gets broadcasts such as
+    // WM_DISPLAYCHANGE and WM_SETTINGCHANGE.
+    let main = unsafe {
+        CreateWindowExW(WS_EX_TOOLWINDOW, MAIN_CLASS, w!("Focal"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)?
+    };
+    MAIN.set(main);
+
+    let file = SettingsFile::new(settings::default_path());
+    let (settings, resolved) = controller::load(&file);
+    log::info!("Focal {} starting; settings: {}", env!("CARGO_PKG_VERSION"), file.path.display());
+    let settings_rx = file.watch();
+    let screens = displays::screens();
+    let overlays = build_overlays(&compositor, instance, &screens);
+    let prefs = Preferences::new();
+    let mut engine = Engine::new(settings, resolved);
+    engine.set_environment(prefs.environment());
+    let accent = prefs.accent();
+    let startup = engine.startup_actions();
+    let controller = Controller {
+        main,
+        instance,
+        compositor,
+        engine,
+        file,
+        settings_rx,
+        screens,
+        overlays,
+        clock: Instant::now(),
+        no_window: NoWindowGrace::default(),
+        grace_pending: false,
+        animating: false,
+        prefs,
+        accent,
+        app_ids: HashMap::new(),
+        described: String::new(),
+    };
+    APP.with(|a| *a.borrow_mut() = Some(controller));
+
+    for (min, max) in EVENTS {
+        let hook = unsafe { SetWinEventHook(min, max, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) };
+        if hook.is_invalid() {
+            log::warn!("window events {min:#x}–{max:#x} unavailable");
+        }
+    }
+    unsafe { SetTimer(Some(main), TIMER_TICK, (TICK * 1000.0) as u32, None) };
+    with(|c| {
+        for action in startup {
+            c.run_action(action);
+        }
+        c.observe();
+    });
+    Ok(queue)
+}
+
+pub fn run() {
+    let _queue = match start() {
+        Ok(q) => q,
+        Err(e) => {
+            log::error!("Focal could not start: {e}");
+            std::process::exit(1);
+        }
+    };
+    let mut msg = MSG::default();
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
