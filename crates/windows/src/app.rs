@@ -132,12 +132,16 @@ impl Controller {
             }
             Action::RegisterHotkeys(h) => hotkeys::register(self.main, &h),
             Action::SetLaunchAtLogin(on) => login::set(on),
-            // No settings window yet: open the file in Notepad.
+            // The window runs in a process of its own (settings_window.rs);
+            // a second one only brings the first to the front.
             Action::OpenSettings => {
-                let path = HSTRING::from(self.file.path.as_os_str());
-                let shown = unsafe { ShellExecuteW(None, w!("open"), w!("notepad.exe"), &path, None, SW_SHOWNORMAL) };
-                if shown.0 as isize <= 32 {
-                    log::error!("could not open {}", self.file.path.display());
+                // Let it come in front of whatever is in front now.
+                unsafe {
+                    let _ = AllowSetForegroundWindow(ASFW_ANY);
+                }
+                let opened = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("--settings").spawn());
+                if let Err(e) = opened {
+                    log::error!("could not open the settings window: {e}");
                 }
             }
             Action::Quit => {

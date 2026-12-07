@@ -14,6 +14,12 @@ fn main() {
         println!("focal {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    #[cfg(windows)]
+    if args.len() == 1 && args[0] == "--settings" {
+        logger::init();
+        focal_windows::settings();
+        return;
+    }
     // A `focal://` URL that should start Focal: on Windows each URL
     // starts `focal.exe` with it, and a running Focal takes it over the
     // pipe instead (macOS hands URLs to the running app itself).

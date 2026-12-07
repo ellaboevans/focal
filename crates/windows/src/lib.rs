@@ -13,10 +13,16 @@ mod hotkeys;
 mod login;
 mod overlay;
 mod remote;
+mod settings_window;
 mod tray;
 mod windowlist;
 
 pub use app::run;
+
+/// The settings window, run as `focal.exe --settings`.
+pub fn settings() {
+    settings_window::run();
+}
 
 /// Let the command line print to the terminal it was started from:
 /// `focal.exe` is a windowed program, so it has no console of its own.

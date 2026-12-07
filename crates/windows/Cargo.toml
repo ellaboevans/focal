@@ -9,6 +9,9 @@ description = "Focal's Windows adapter: overlays, focus tracking, hotkeys"
 focal-core.workspace = true
 log.workspace = true
 serde_json.workspace = true
+# The settings window (docs/windows-port-findings.md §7, option 2): the
+# software renderer keeps it light; Fluent is the default style.
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
 windows-core = "0.62"
 windows-numerics = "0.3"
 windows-collections = "0.3"
