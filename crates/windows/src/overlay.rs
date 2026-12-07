@@ -1,7 +1,8 @@
 //! The overlay windows (spike S6): click-through, never activated, drawn
 //! only by the compositor. Each shows the host backdrop (the desktop behind
 //! it, blurred by the system) through our own effects: extra Gaussian blur
-//! and saturation. A tint layer goes on top. Both go through one mask, a
+//! and saturation. A tint layer goes on top, and the texture (grain, frost,
+//! mist) on top of that. All go through one mask, a
 //! linear gradient that limits them to a band along one edge when the
 //! gradient is on. Each display has two, which crossfade when the window to
 //! keep sharp changes (`focal_core::fade`).
@@ -10,7 +11,7 @@ use std::cell::Cell;
 
 use focal_core::color::{Rgb, TintColor};
 use focal_core::plan::{GradientParams, MAX_RADIUS, MIN_RADIUS};
-use focal_core::settings::Edge;
+use focal_core::settings::{Edge, Texture};
 use focal_core::{EffectParams, Fader};
 use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::UI::Color;
@@ -28,7 +29,7 @@ use windows_numerics::Vector2;
 
 use crate::displays::Screen;
 use crate::effect::{Effect, GAUSSIAN_BLUR, Prop, SATURATION, Value};
-use crate::windowlist;
+use crate::{texture, windowlist};
 
 /// The host backdrop comes already blurred by the system (spike S6), so
 /// our own blur can only add to it. To get near the Mac's "0 is sharp",
@@ -83,6 +84,19 @@ fn effect_brush(c: &Compositor) -> Result<CompositionEffectBrush> {
     c.CreateEffectFactoryWithProperties(&saturation, &animatable)?.CreateBrush()
 }
 
+/// The texture layer's brush: the tile (source "tile") repeated across the
+/// whole visual.
+fn tiled_brush(c: &Compositor) -> Result<CompositionEffectBrush> {
+    let source: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from("tile"))?.cast()?;
+    let wrap = Effect::create(
+        "Tile",
+        texture::BORDER,
+        vec![Prop { name: "EdgeModeX", value: Value::U32(texture::WRAP) }, Prop { name: "EdgeModeY", value: Value::U32(texture::WRAP) }],
+        vec![source],
+    );
+    c.CreateEffectFactory(&wrap)?.CreateBrush()
+}
+
 /// Shape `mask`: opaque all over, or the gradient's band, deepest at its
 /// edge (stops from `GradientParams::stops`, shared with macOS).
 fn shape_mask(c: &Compositor, mask: &CompositionLinearGradientBrush, gradient: Option<GradientParams>) -> Result<()> {
@@ -121,6 +135,8 @@ struct Look {
     blur_free: bool,
     tint: (u8, u8, u8, u8),
     gradient: Option<GradientParams>,
+    texture: Texture,
+    texture_alpha: f32,
 }
 
 pub enum Placed {
@@ -140,6 +156,8 @@ pub struct Overlay {
     tint: CompositionColorBrush,
     /// Where the blur and tint show (the gradient).
     mask: CompositionLinearGradientBrush,
+    texture: SpriteVisual,
+    tiles: CompositionEffectBrush,
     look: Cell<Option<Look>>,
     level: Cell<f32>,
     denied: Cell<bool>,
@@ -194,8 +212,17 @@ impl Overlay {
         masked.SetSource(&tint)?;
         masked.SetMask(&mask)?;
         tint_visual.SetBrush(&masked)?;
+        let texture = c.CreateSpriteVisual()?;
+        texture.SetRelativeSizeAdjustment(full)?;
+        texture.SetIsVisible(false)?;
+        let tiles = tiled_brush(c)?;
+        let masked = c.CreateMaskBrush()?;
+        masked.SetSource(&tiles)?;
+        masked.SetMask(&mask)?;
+        texture.SetBrush(&masked)?;
         root.Children()?.InsertAtTop(&backdrop)?;
         root.Children()?.InsertAtTop(&tint_visual)?;
+        root.Children()?.InsertAtTop(&texture)?;
         target.SetRoot(&root)?;
         Ok(Self {
             hwnd,
@@ -206,6 +233,8 @@ impl Overlay {
             effect,
             tint,
             mask,
+            texture,
+            tiles,
             look: Cell::new(None),
             level: Cell::new(0.0),
             denied: Cell::new(false),
@@ -226,6 +255,8 @@ impl Overlay {
             blur_free: e.blur_free,
             tint: (byte(e.tint_alpha), byte(color.r), byte(color.g), byte(color.b)),
             gradient: e.gradient,
+            texture: e.texture,
+            texture_alpha: e.texture_alpha.clamp(0.0, 1.0) as f32,
         };
         let before = self.look.replace(Some(look));
         if before == Some(look) {
@@ -235,6 +266,9 @@ impl Overlay {
             && let Err(e) = shape_mask(&self.compositor, &self.mask, look.gradient)
         {
             log::warn!("gradient not applied: {e}");
+        }
+        if before.map(|b| (b.texture, b.texture_alpha)) != Some((look.texture, look.texture_alpha)) {
+            self.set_texture(look.texture, look.texture_alpha, before.map(|b| b.texture) != Some(look.texture));
         }
         let applied = (|| -> Result<()> {
             let props = self.effect.Properties()?;
@@ -249,6 +283,30 @@ impl Overlay {
         })();
         if let Err(e) = applied {
             log::warn!("overlay effect not applied: {e}");
+        }
+    }
+
+    /// Show texture `t` at `alpha`; `kind_changed`: load its tile.
+    fn set_texture(&self, t: Texture, alpha: f32, kind_changed: bool) {
+        let applied = (|| -> Result<()> {
+            let tile = if t == Texture::None || alpha <= 0.0 { None } else { texture::surface(&self.compositor, t) };
+            let Some(tile) = tile else {
+                return self.texture.SetIsVisible(false);
+            };
+            if kind_changed || !self.texture.IsVisible()? {
+                let brush = self.compositor.CreateSurfaceBrushWithSurface(&tile)?;
+                self.tiles.SetSourceParameter(&HSTRING::from("tile"), &brush)?;
+                // Drawn at `scale`: a visual that much larger (or smaller),
+                // scaled back to cover the screen.
+                let s = texture::scale(t);
+                self.texture.SetRelativeSizeAdjustment(Vector2 { X: 1.0 / s, Y: 1.0 / s })?;
+                self.texture.SetScale(windows_numerics::Vector3 { X: s, Y: s, Z: 1.0 })?;
+            }
+            self.texture.SetOpacity(alpha)?;
+            self.texture.SetIsVisible(true)
+        })();
+        if let Err(e) = applied {
+            log::warn!("texture not applied: {e}");
         }
     }
 

@@ -14,6 +14,7 @@ mod login;
 mod overlay;
 mod remote;
 mod settings_window;
+mod texture;
 mod tray;
 mod windowlist;
 

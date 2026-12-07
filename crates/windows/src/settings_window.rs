@@ -377,12 +377,11 @@ slint::slint! {
                         }
                         Card {
                             title: "TEXTURE";
-                            note: root.not-yet;
                             resettable: true;
                             confirming: root.confirming == "texture";
                             reset => { root.reset("texture"); }
-                            ChoiceRow { title: "Surface"; ready: false; choices: ["None", "Grain", "Frost", "Mist"]; index <=> root.texture; edited => { root.edited(); } }
-                            SliderRow { title: "Strength"; ready: false; value <=> root.texture-strength; edited => { root.edited(); } }
+                            ChoiceRow { title: "Surface"; choices: ["None", "Grain", "Frost", "Mist"]; index <=> root.texture; edited => { root.edited(); } }
+                            SliderRow { title: "Strength"; value <=> root.texture-strength; edited => { root.edited(); } }
                         }
                     }
 
