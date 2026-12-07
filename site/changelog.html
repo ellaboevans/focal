@@ -222,7 +222,7 @@ time { color: var(--dimmer); font-size: 14px; }
   <div class="wrap intro">
     <div class="eyebrow">Changelog</div>
     <h1 class="two-tone">What's new in Focal. <span>Every release, newest first.</span></h1>
-    <p class="lede">The current version is <b data-current-version>1.2.0</b>. Each release lists what changed and who helped, and the end of the page explains when and how releases are made.</p>
+    <p class="lede">The current version is <b data-current-version>1.3.0</b>. Each release lists what changed and who helped, and the end of the page explains when and how releases are made.</p>
     <section class="yours" id="yours" hidden aria-labelledby="yours-title">
       <span class="yours-dot" aria-hidden="true"></span>
       <div class="yours-text">
@@ -241,10 +241,31 @@ time { color: var(--dimmer); font-size: 14px; }
            is-current off it, and update the version in the intro, the side
            card and the footer. -->
       <div class="releases">
-        <article class="release is-current" id="v1.2.0" data-version="1.2.0" data-date="6 December 2026" aria-labelledby="v1.2.0-title">
+        <article class="release is-current" id="v1.3.0" data-version="1.3.0" data-date="7 December 2026" aria-labelledby="v1.3.0-title">
+          <div class="rel-head">
+            <a class="version" href="#v1.3.0">1.3.0</a>
+            <span class="badge current">Current</span>
+            <time datetime="2026-12-07">7 December 2026</time>
+          </div>
+          <h2 class="rel-title" id="v1.3.0-title">Focal for Windows (beta)</h2>
+          <p class="rel-summary">Focal now runs on Windows 11 as a beta, with the same blur and almost everything the Mac version does.</p>
+          <h4>New</h4>
+          <ul>
+            <li><b>Focal for Windows 11</b> (version 22H2 or later), as a beta. It keeps the window you're using sharp on every display, with the blur strength, tint, monochrome, gradient, textures and a look for dark mode. It also has shake to toggle, Shift-shake to peek, Corner Peek, the sweep from the pointer, clicking the desktop to see it, and hiding the blur while you drag. App-wide focus, app groups, pinned windows and ignored apps work too.</li>
+            <li><b>On Windows,</b> Focal lives in the taskbar's notification area, and its settings open in a window. The shortcuts are <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Shift</kbd> with F (blur on or off), E (ignore the app in front), P (pin a window) and comma (Settings). The <code>focal</code> command and <code>focal://</code> links work as on the Mac.</li>
+            <li><b>An installer for Windows,</b> Focal-Setup.exe. It installs for your account with no administrator rights and adds Focal to the Start menu. You can remove it from Installed apps, and your settings stay. It isn't code-signed yet, so Windows may warn you the first time: choose More info, then Run anyway.</li>
+          </ul>
+          <h4>Improved</h4>
+          <ul>
+            <li>On the Mac, the menu bar's status reads "Peeking behind the blur" while you peek, including a timed peek from <code>focal peek</code>.</li>
+          </ul>
+          <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.3.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.2.0...v1.3.0">Every change since 1.2.0</a></p>
+        </article>
+
+        <article class="release" id="v1.2.0" data-version="1.2.0" data-date="6 December 2026" aria-labelledby="v1.2.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.2.0">1.2.0</a>
-            <span class="badge current">Current</span>
+            <span class="badge current" hidden>Current</span>
             <time datetime="2026-12-06">6 December 2026</time>
           </div>
           <h2 class="rel-title" id="v1.2.0-title">Check for updates</h2>
@@ -326,7 +347,7 @@ time { color: var(--dimmer); font-size: 14px; }
           <div class="kind">
             <div class="eg"><b class="roll" aria-label="2"><i aria-hidden="true"><span>1</span><span>2</span></i></b>.0.0</div>
             <h3>Major: big changes</h3>
-            <p>Rare. Only for a change you'd need to know about first, such as a new settings format or a newer minimum macOS.</p>
+            <p>Rare. Only for a change you'd need to know about first, such as a new settings format or a newer minimum version of macOS or Windows.</p>
           </div>
         </div>
 
@@ -335,12 +356,13 @@ time { color: var(--dimmer); font-size: 14px; }
           <li>The changes are merged into the main branch on GitHub, reviewed in a pull request.</li>
           <li>One app is built for Apple silicon and Intel Macs, signed with an Apple Developer ID.</li>
           <li>Apple notarizes it, checking it for malicious software, and the disk image around it too.</li>
-          <li>It's published as a GitHub release, tagged with its version and listing the download's SHA-256 checksum.</li>
+          <li>The Windows installer is built from the same code. During the beta it isn't code-signed.</li>
+          <li>It's published as a GitHub release, tagged with its version and listing each download's SHA-256 checksum.</li>
           <li>It's added to this page, and the site's download buttons fetch it from then on.</li>
         </ol>
 
         <h3 class="sub">Updating</h3>
-        <p>Focal never contacts the network, so it doesn't check for updates itself. Instead, from version 1.2.0, <b>Check for Updates…</b> in Focal's menu or in More settings › About opens this page in your browser, and the page tells you whether a newer version is out. To update, download the newest version from the <a href="/#get">home page</a> and replace Focal in Applications; your settings stay where they are. To hear about new versions, choose Watch › Custom › Releases on <a href="https://github.com/ellaboevans/focal">GitHub</a>.</p>
+        <p>Focal never contacts the network, so it doesn't check for updates itself. Instead, from version 1.2.0, <b>Check for Updates…</b> in Focal's menu or in More settings › About opens this page in your browser, and the page tells you whether a newer version is out. To update on a Mac, download the newest version from the <a href="/#get">home page</a> and replace Focal in Applications. On Windows, download the newest installer and run it: it closes Focal, updates it and starts it again. Either way, your settings stay where they are. To hear about new versions, choose Watch › Custom › Releases on <a href="https://github.com/ellaboevans/focal">GitHub</a>.</p>
       </section>
     </div>
 
@@ -350,14 +372,15 @@ time { color: var(--dimmer); font-size: 14px; }
         <div class="now">
           <img src="img/icon-256.png" width="48" height="48" alt="">
           <div>
-            <div class="now-version" data-current-version>1.2.0</div>
-            <div class="now-date" data-current-date>Released 6 December 2026</div>
+            <div class="now-version" data-current-version>1.3.0</div>
+            <div class="now-date" data-current-date>Released 7 December 2026</div>
           </div>
         </div>
       </div>
       <nav class="card" aria-label="Releases">
         <div class="card-label">Releases</div>
         <ul class="toc">
+          <li><a href="#v1.3.0"><span class="v">1.3.0</span><span>Focal for Windows (beta)</span></a></li>
           <li><a href="#v1.2.0"><span class="v">1.2.0</span><span>Check for updates</span></a></li>
           <li><a href="#v1.1.0"><span class="v">1.1.0</span><span>The first signed download</span></a></li>
           <li><a href="#v1.0.0"><span class="v">1.0.0</span><span>Focal for Mac</span></a></li>
@@ -370,7 +393,7 @@ time { color: var(--dimmer); font-size: 14px; }
 
 <footer>
   <div class="wrap">
-    <p class="made"><img src="img/favicon-64.png" alt=""><span>Focal <span data-current-version>1.2.0</span> · Made by Evans Elabo ·</span><a href="https://www.linkedin.com/in/evanselabo">Follow on LinkedIn</a></p>
+    <p class="made"><img src="img/favicon-64.png" alt=""><span>Focal <span data-current-version>1.3.0</span> · Made by Evans Elabo ·</span><a href="https://www.linkedin.com/in/evanselabo">Follow on LinkedIn</a></p>
     <p><a href="https://github.com/ellaboevans/focal">GitHub</a> · <a href="https://github.com/ellaboevans/focal/blob/main/LICENSE">MIT licence</a></p>
   </div>
 </footer>
@@ -439,6 +462,10 @@ time { color: var(--dimmer); font-size: 14px; }
     const title = box.querySelector(".yours-title");
     const sub = box.querySelector(".yours-sub");
     const btn = box.querySelector(".yours-btn");
+    // Check for Updates opens this page in the browser on the same computer.
+    const platform = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent;
+    const onWindows = /win/i.test(platform);
+    if (onWindows) btn.href = "https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe";
     const order = cmp(have, latest);
     let since = 0;
     document.querySelectorAll(".release").forEach((r) => {
@@ -457,7 +484,9 @@ time { color: var(--dimmer); font-size: 14px; }
     if (order < 0) {
       title.textContent = `You have Focal ${have.text}. Focal ${latest.text} is out.`;
       const marked = since === 1 ? "What's new is marked below. " : since > 1 ? `The ${since} releases since yours are marked below. ` : "";
-      sub.textContent = `${marked}Download it and replace Focal in Applications; your settings stay where they are.`;
+      sub.textContent = onWindows
+        ? `${marked}Download the installer and run it; your settings stay where they are.`
+        : `${marked}Download it and replace Focal in Applications; your settings stay where they are.`;
       btn.textContent = `Download ${latest.text}`;
     } else if (order === 0) {
       title.textContent = "You're up to date.";
