@@ -12,7 +12,17 @@ mod env;
 mod hotkeys;
 mod login;
 mod overlay;
+mod remote;
 mod tray;
 mod windowlist;
 
 pub use app::run;
+
+/// Let the command line print to the terminal it was started from:
+/// `focal.exe` is a windowed program, so it has no console of its own.
+pub fn attach_console() {
+    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    unsafe {
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}

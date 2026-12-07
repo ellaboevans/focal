@@ -3,7 +3,6 @@
 // No console window on Windows: Focal lives in the tray.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-#[cfg(unix)]
 mod cli;
 mod logger;
 
@@ -15,15 +14,19 @@ fn main() {
         println!("focal {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    // A `focal://` URL that should start Focal: on Windows each URL
+    // starts `focal.exe` with it, and a running Focal takes it over the
+    // pipe instead (macOS hands URLs to the running app itself).
+    let mut url = None;
     // With a command, this is the command line talking to the running Focal.
     if !args.is_empty() {
-        #[cfg(unix)]
-        std::process::exit(cli::run(&args));
-        #[cfg(not(unix))]
-        {
-            eprintln!("focal: the command line is not built for Windows yet (roadmap Phase 2)");
-            std::process::exit(1);
+        #[cfg(windows)]
+        focal_windows::attach_console();
+        let is_url = args.len() == 1 && args[0].to_ascii_lowercase().starts_with("focal:");
+        if !(cfg!(windows) && is_url && !cli::is_running()) {
+            std::process::exit(cli::run(&args));
         }
+        url = args.into_iter().next();
     }
     logger::init();
     let _lock = match single_instance() {
@@ -33,7 +36,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    run();
+    run(url);
 }
 
 /// One Focal per user: a second copy would stack a second set of overlays.
@@ -48,16 +51,16 @@ fn single_instance() -> Result<File, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn run() {
+fn run(_url: Option<String>) {
     focal_macos::run();
 }
 
 #[cfg(windows)]
-fn run() {
-    focal_windows::run();
+fn run(url: Option<String>) {
+    focal_windows::run(url);
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn run() {
+fn run(_url: Option<String>) {
     log::error!("Focal runs on macOS and Windows only");
 }

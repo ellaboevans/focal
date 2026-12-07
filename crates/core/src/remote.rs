@@ -251,6 +251,20 @@ pub fn socket_path() -> PathBuf {
     crate::settings::default_path().with_file_name("focal.sock")
 }
 
+/// Where the running Focal listens for the command line on Windows: a
+/// named pipe per user (`\\.\pipe\focal-<user>`), which only that user
+/// may open (the adapter sets its access list).
+pub fn pipe_name() -> String {
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    pipe_name_for(&user)
+}
+
+fn pipe_name_for(user: &str) -> String {
+    // A pipe name may hold any character but a backslash; keep it plain.
+    let user: String = user.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' }).collect();
+    format!(r"\\.\pipe\focal-{user}")
+}
+
 /// The help's text, with the lines that differ per platform filled in.
 macro_rules! help {
     ($urls:literal, $ignore:literal) => {
@@ -315,6 +329,12 @@ pub const HELP: &str = help!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipe_names_are_plain() {
+        assert_eq!(pipe_name_for("Evans"), r"\\.\pipe\focal-Evans");
+        assert_eq!(pipe_name_for(r"a b\c"), r"\\.\pipe\focal-a_b_c");
+    }
 
     fn edit(path: &str) -> Edit {
         match parse(path) {

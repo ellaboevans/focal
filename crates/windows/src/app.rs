@@ -8,7 +8,8 @@ use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use focal_core::color::Rgb;
-use focal_core::controller::{self, FRAME, NoWindowGrace, REBUILD_DELAY, TICK};
+use focal_core::controller::{self, FRAME, Memory, NoWindowGrace, REBUILD_DELAY, SAVE_DELAY, SaveEcho, TICK};
+use focal_core::remote::Request;
 use focal_core::settings::{self, SettingsFile};
 use focal_core::{Action, Bypass, Command, Engine, Snapshot, Source, Suspension, Target};
 use windows::System::DispatcherQueueController;
@@ -27,7 +28,8 @@ use crate::env::Preferences;
 use crate::overlay::{self, DisplayOverlays};
 use crate::tray::{self, Item, Tray};
 use crate::windowlist::{self, Kind};
-use crate::{hotkeys, login};
+use crate::remote::{WM_REMOTE, WM_REMOTE_QUIT};
+use crate::{hotkeys, login, remote};
 
 const MAIN_CLASS: PCWSTR = w!("FocalMain");
 
@@ -38,6 +40,10 @@ const TIMER_FOLLOW_UP: usize = 3;
 const TIMER_GRACE: usize = 4;
 const TIMER_REBUILD: usize = 5;
 const TIMER_OBSERVE: usize = 6;
+/// Save settings changed by a command, once they stop changing.
+const TIMER_SAVE: usize = 7;
+/// End a peek asked for by a command.
+const TIMER_PEEK: usize = 8;
 
 /// Windows often reports a new foreground window before raising it (spike
 /// S5): look again this long after each foreground change (ms).
@@ -70,6 +76,11 @@ struct Controller {
     described: String,
     tray: Tray,
     own_pid: i32,
+    /// What commands turn back on (gradient edge, monochrome level).
+    memory: Memory,
+    written: SaveEcho,
+    /// Who asked for the running peek.
+    peek_source: Source,
 }
 
 thread_local! {
@@ -307,6 +318,7 @@ impl Controller {
 
     fn tick(&mut self) {
         if let Some(text) = self.settings_rx.try_iter().last()
+            && !self.written.is_echo(&text)
             && let Some((s, r)) = controller::reload(&self.engine, &text)
         {
             self.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile);
@@ -334,6 +346,49 @@ impl Controller {
         self.observe();
     }
 
+    /// The settings as the user edits them: the dark look's when in use.
+    fn editable(&self) -> settings::Settings {
+        self.engine.settings().editing_view(self.engine.environment().dark)
+    }
+
+    /// Apply edited settings now; save them once they stop changing.
+    fn change_settings(&mut self, view: settings::Settings) {
+        let (s, r) = controller::from_view(&self.engine, view);
+        self.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+        unsafe { SetTimer(Some(self.main), TIMER_SAVE, (SAVE_DELAY * 1000.0) as u32, None) };
+    }
+
+    /// A request from a URL or the command line (ADR-016). Replies with
+    /// the state afterwards.
+    fn remote(&mut self, request: Request, source: Source) -> std::result::Result<serde_json::Value, String> {
+        match request {
+            Request::Status => {}
+            // Reply first: quitting ends the process.
+            Request::Command(Command::Quit) => unsafe {
+                let _ = PostMessageW(Some(self.main), WM_REMOTE_QUIT, WPARAM((source == Source::Url) as usize), LPARAM(0));
+            },
+            Request::Command(command) => self.handle(command, source),
+            Request::IgnoreFrontmost(switch) => {
+                if let Some(command) = controller::ignore_frontmost(&self.engine.status(), self.engine.settings(), switch)? {
+                    self.handle(command, source);
+                }
+            }
+            Request::Edit(edit) => {
+                if let Some(s) = self.memory.apply_edit(&edit, &self.editable()) {
+                    self.change_settings(s);
+                }
+            }
+            Request::Peek(seconds) => {
+                let command = controller::start_peek(&self.engine)?;
+                self.handle(command, source);
+                self.peek_source = source;
+                unsafe { SetTimer(Some(self.main), TIMER_PEEK, (seconds * 1000.0).round() as u32, None) };
+            }
+        }
+        self.update_status();
+        Ok(focal_core::status::json(&self.engine.status(), &self.editable()))
+    }
+
     fn timer(&mut self, id: usize) {
         match id {
             TIMER_TICK => self.tick(),
@@ -343,6 +398,11 @@ impl Controller {
                 self.observe();
             }
             TIMER_REBUILD => self.rebuild(),
+            TIMER_SAVE => match self.file.write_all(self.engine.settings()) {
+                Ok(text) => self.written.saved(text),
+                Err(e) => log::error!("could not save settings: {e}"),
+            },
+            TIMER_PEEK => self.handle(Command::Resume(Suspension::Peek), self.peek_source),
             // One-shot timers: observe once more.
             TIMER_FOLLOW_UP | TIMER_OBSERVE => self.observe(),
             _ => {}
@@ -377,7 +437,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
     match msg {
         WM_TIMER => {
             let id = wparam.0;
-            if matches!(id, TIMER_FOLLOW_UP | TIMER_OBSERVE | TIMER_GRACE | TIMER_REBUILD) {
+            if matches!(id, TIMER_FOLLOW_UP | TIMER_OBSERVE | TIMER_GRACE | TIMER_REBUILD | TIMER_SAVE | TIMER_PEEK) {
                 unsafe {
                     let _ = KillTimer(Some(hwnd), id);
                 }
@@ -403,6 +463,22 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                     with(|c| c.menu_chosen(id));
                 }
             }
+            LRESULT(0)
+        }
+        WM_REMOTE => {
+            let job = unsafe { remote::take(lparam) };
+            match with(|c| c.remote(job.request.clone(), job.source)) {
+                Some(answer) => {
+                    let _ = job.reply.send(answer);
+                }
+                // Busy (a menu is open, say): try again on a later turn.
+                None => remote::retry(hwnd, job),
+            }
+            LRESULT(0)
+        }
+        WM_REMOTE_QUIT => {
+            let source = if wparam.0 == 1 { Source::Url } else { Source::Cli };
+            with(|c| c.handle(Command::Quit, source));
             LRESULT(0)
         }
         m if m != 0 && m == TASKBAR_CREATED.get() => {
@@ -472,7 +548,7 @@ const EVENTS: [(u32, u32); 5] = [
     (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
 ];
 
-fn start() -> Result<DispatcherQueueController> {
+fn start(url: Option<String>) -> Result<DispatcherQueueController> {
     unsafe {
         if let Err(e) = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) {
             log::warn!("per-monitor DPI awareness: {e}");
@@ -508,6 +584,7 @@ fn start() -> Result<DispatcherQueueController> {
     engine.set_environment(prefs.environment());
     let accent = prefs.accent();
     let startup = engine.startup_actions();
+    let memory = Memory::new(engine.settings());
     let controller = Controller {
         main,
         instance,
@@ -527,6 +604,9 @@ fn start() -> Result<DispatcherQueueController> {
         described: String::new(),
         tray: Tray::new(main),
         own_pid: std::process::id() as i32,
+        memory,
+        written: SaveEcho::default(),
+        peek_source: Source::Cli,
     };
     APP.with(|a| *a.borrow_mut() = Some(controller));
 
@@ -537,17 +617,29 @@ fn start() -> Result<DispatcherQueueController> {
         }
     }
     unsafe { SetTimer(Some(main), TIMER_TICK, (TICK * 1000.0) as u32, None) };
+    remote::register_urls();
+    remote::listen(main);
     with(|c| {
         for action in startup {
             c.run_action(action);
         }
         c.observe();
+        // The `focal://` URL that started Focal.
+        if let Some(url) = url {
+            log::info!("url: {url}");
+            match focal_core::remote::parse(&url).and_then(|r| c.remote(r, Source::Url)) {
+                Ok(_) => {}
+                Err(e) => log::warn!("url {url}: {e}"),
+            }
+        }
     });
     Ok(queue)
 }
 
-pub fn run() {
-    let _queue = match start() {
+/// Run Focal until it quits. `url`: a `focal://` URL that started it, to
+/// carry out once it is up.
+pub fn run(url: Option<String>) {
+    let _queue = match start(url) {
         Ok(q) => q,
         Err(e) => {
             log::error!("Focal could not start: {e}");
