@@ -20,7 +20,7 @@ pub fn describe(status: &Status) -> String {
             Suspension::DisplayRebuild => "Paused: displays are changing",
             Suspension::Sleep => "Paused: asleep",
             Suspension::SessionInactive => "Paused: session inactive",
-            Suspension::Peek => "Peeking: release Shift to blur again",
+            Suspension::Peek => "Peeking behind the blur",
             Suspension::FileDrag => "Paused: dragging a file",
             Suspension::CornerPeek => "Peeking: move out of the corner to blur again",
         }
@@ -180,7 +180,7 @@ mod tests {
         s.bypass = Some(Bypass::IgnoredApp("org.example.Editor".into()));
         assert_eq!(describe(&s), "Paused: Editor is ignored");
         s.suspended = vec![Suspension::Peek];
-        assert_eq!(describe(&s), "Peeking: release Shift to blur again", "a suspension comes before a bypass");
+        assert_eq!(describe(&s), "Peeking behind the blur", "a suspension comes before a bypass");
         s.enabled = false;
         assert_eq!(describe(&s), "Blur is off");
         let mut s = status();
