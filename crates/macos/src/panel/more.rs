@@ -241,24 +241,7 @@ const RESET_WAIT: f64 = 3.0;
 /// Put card `card`'s settings back to the defaults, and only that card's:
 /// the blur level (on the quick panel) and the texture stay put for LOOK.
 pub fn reset(s: &mut Settings, card: usize) {
-    let d = Settings::default();
-    match card {
-        0 => {
-            let e = &mut s.effect;
-            e.blur_free = d.effect.blur_free;
-            e.tint = d.effect.tint;
-            e.tint_opacity = d.effect.tint_opacity;
-            e.monochrome = d.effect.monochrome;
-            e.opacity = d.effect.opacity;
-            e.fade_ms = d.effect.fade_ms;
-        }
-        1 => s.gradient = d.gradient,
-        2 => {
-            s.effect.texture = d.effect.texture;
-            s.effect.texture_strength = d.effect.texture_strength;
-        }
-        _ => {}
-    }
+    s.reset_card(card);
 }
 
 /// "graphite" as "Graphite".
@@ -1515,36 +1498,6 @@ mod tests {
         assert_eq!(field(ROWS.len() as isize), None);
     }
 
-    #[test]
-    fn reset_touches_only_its_card() {
-        let d = Settings::default();
-        let mut changed = d.clone();
-        changed.effect.blur = d.effect.blur + 7;
-        changed.effect.tint = "#123456".into();
-        changed.effect.monochrome = d.effect.monochrome + 20;
-        changed.effect.fade_ms = d.effect.fade_ms + 100;
-        changed.effect.texture_strength = d.effect.texture_strength + 9;
-        changed.gradient.reach = d.gradient.reach + 11;
-        changed.rules.ignored_apps = vec!["com.example.app".into()];
-
-        let mut s = changed.clone();
-        reset(&mut s, 0);
-        assert_eq!((s.effect.tint.as_str(), s.effect.monochrome, s.effect.fade_ms), (d.effect.tint.as_str(), d.effect.monochrome, d.effect.fade_ms));
-        // The blur level and the texture are not on the LOOK card.
-        assert_eq!((s.effect.blur, s.effect.texture_strength), (changed.effect.blur, changed.effect.texture_strength));
-        assert_eq!(s.gradient, changed.gradient);
-
-        let mut s = changed.clone();
-        reset(&mut s, 1);
-        assert_eq!(s.gradient, d.gradient);
-        assert_eq!(s.effect, changed.effect);
-
-        let mut s = changed.clone();
-        reset(&mut s, 2);
-        assert_eq!(s.effect.texture_strength, d.effect.texture_strength);
-        assert_eq!((s.effect.tint.as_str(), s.gradient), (changed.effect.tint.as_str(), changed.gradient));
-        assert_eq!(s.rules.ignored_apps, changed.rules.ignored_apps);
-    }
 
     #[test]
     fn swatches_and_shortcuts() {
