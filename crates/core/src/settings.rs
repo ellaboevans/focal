@@ -390,6 +390,30 @@ impl Settings {
         view
     }
 
+    /// Put one card of the settings UI back to the defaults, and only that
+    /// card's settings: 0 = LOOK (but not the blur level, which has a
+    /// control of its own, or the texture), 1 = GRADIENT, 2 = TEXTURE.
+    pub fn reset_card(&mut self, card: usize) {
+        let d = Settings::default();
+        match card {
+            0 => {
+                let e = &mut self.effect;
+                e.blur_free = d.effect.blur_free;
+                e.tint = d.effect.tint;
+                e.tint_opacity = d.effect.tint_opacity;
+                e.monochrome = d.effect.monochrome;
+                e.opacity = d.effect.opacity;
+                e.fade_ms = d.effect.fade_ms;
+            }
+            1 => self.gradient = d.gradient,
+            2 => {
+                self.effect.texture = d.effect.texture;
+                self.effect.texture_strength = d.effect.texture_strength;
+            }
+            _ => {}
+        }
+    }
+
     /// Turn the dark look on or off. Turned on, it starts as a copy of the
     /// look in use, so nothing changes until it is edited.
     pub fn set_dark_look(&mut self, on: bool) {
@@ -760,6 +784,37 @@ fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_touches_only_its_card() {
+        let d = Settings::default();
+        let mut changed = d.clone();
+        changed.effect.blur = d.effect.blur + 7;
+        changed.effect.tint = "#123456".into();
+        changed.effect.monochrome = d.effect.monochrome + 20;
+        changed.effect.fade_ms = d.effect.fade_ms + 100;
+        changed.effect.texture_strength = d.effect.texture_strength + 9;
+        changed.gradient.reach = d.gradient.reach + 11;
+        changed.rules.ignored_apps = vec!["com.example.app".into()];
+
+        let mut s = changed.clone();
+        s.reset_card(0);
+        assert_eq!((s.effect.tint.as_str(), s.effect.monochrome, s.effect.fade_ms), (d.effect.tint.as_str(), d.effect.monochrome, d.effect.fade_ms));
+        // The blur level and the texture are not on the LOOK card.
+        assert_eq!((s.effect.blur, s.effect.texture_strength), (changed.effect.blur, changed.effect.texture_strength));
+        assert_eq!(s.gradient, changed.gradient);
+
+        let mut s = changed.clone();
+        s.reset_card(1);
+        assert_eq!(s.gradient, d.gradient);
+        assert_eq!(s.effect, changed.effect);
+
+        let mut s = changed.clone();
+        s.reset_card(2);
+        assert_eq!(s.effect.texture_strength, d.effect.texture_strength);
+        assert_eq!((s.effect.tint.as_str(), s.gradient), (changed.effect.tint.as_str(), changed.gradient));
+        assert_eq!(s.rules.ignored_apps, changed.rules.ignored_apps);
+    }
 
     #[test]
     fn default_file_matches_defaults() {

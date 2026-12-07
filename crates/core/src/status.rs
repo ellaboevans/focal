@@ -20,7 +20,7 @@ pub fn describe(status: &Status) -> String {
             Suspension::DisplayRebuild => "Paused: displays are changing",
             Suspension::Sleep => "Paused: asleep",
             Suspension::SessionInactive => "Paused: session inactive",
-            Suspension::Peek => "Peeking: release Shift to blur again",
+            Suspension::Peek => "Peeking behind the blur",
             Suspension::FileDrag => "Paused: dragging a file",
             Suspension::CornerPeek => "Peeking: move out of the corner to blur again",
         }
@@ -42,6 +42,59 @@ fn app_name(status: &Status) -> String {
         .as_ref()
         .and_then(|a| a.name.clone().or_else(|| a.id.clone()))
         .unwrap_or_else(|| "this app".into())
+}
+
+/// The words of the menu-bar (tray) menu for this state. The adapter adds
+/// the toggle's hotkey its own way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuText {
+    /// "Turn Blur Off" or "Turn Blur On".
+    pub toggle: String,
+    pub ignore: String,
+    pub ignore_enabled: bool,
+    pub pin: String,
+    pub pin_enabled: bool,
+    pub unpin_all: String,
+    pub unpin_all_enabled: bool,
+}
+
+pub fn menu_text(status: &Status) -> MenuText {
+    let front = status.frontmost.as_ref();
+    let ignored = matches!(status.bypass, Some(Bypass::IgnoredApp(_)));
+    let ignore = match front.and_then(|a| a.name.clone().or_else(|| a.id.clone())) {
+        Some(name) if ignored => format!("Stop Ignoring “{name}”"),
+        Some(name) => format!("Ignore “{name}”"),
+        None => "Ignore App".into(),
+    };
+    // Pinned windows stay sharp whichever app is in front.
+    let pin = match front.and_then(|a| a.name.clone()) {
+        Some(name) if status.focused_pinned => format!("Unpin This “{name}” Window"),
+        Some(name) => format!("Pin This “{name}” Window"),
+        None if status.focused_pinned => "Unpin This Window".into(),
+        None => "Pin This Window".into(),
+    };
+    let unpin_all = match status.pins {
+        0 | 1 => "Unpin All Windows".to_string(),
+        n => format!("Unpin All {n} Windows"),
+    };
+    MenuText {
+        toggle: if status.enabled { "Turn Blur Off" } else { "Turn Blur On" }.into(),
+        ignore,
+        ignore_enabled: front.is_some_and(|a| a.id.is_some()),
+        pin,
+        pin_enabled: front.is_some() && status.bypass.is_none(),
+        unpin_all,
+        unpin_all_enabled: status.pins > 0,
+    }
+}
+
+/// The icon's tooltip: the state, and the hotkey that toggles it.
+pub fn tooltip(status: &Status, toggle_hint: Option<&str>) -> String {
+    let text = describe(status);
+    match toggle_hint {
+        Some(hk) => format!("Focal: {text} ({hk} to toggle)"),
+        None => format!("Focal: {text}"),
+    }
 }
 
 /// The state as `focal status` reports it, with the effect settings in use.
@@ -127,7 +180,7 @@ mod tests {
         s.bypass = Some(Bypass::IgnoredApp("org.example.Editor".into()));
         assert_eq!(describe(&s), "Paused: Editor is ignored");
         s.suspended = vec![Suspension::Peek];
-        assert_eq!(describe(&s), "Peeking: release Shift to blur again", "a suspension comes before a bypass");
+        assert_eq!(describe(&s), "Peeking behind the blur", "a suspension comes before a bypass");
         s.enabled = false;
         assert_eq!(describe(&s), "Blur is off");
         let mut s = status();
@@ -136,6 +189,21 @@ mod tests {
         s.frontmost = None;
         s.bypass = Some(Bypass::NoFocusedWindow);
         assert_eq!(describe(&s), "Paused: this app has no window");
+    }
+
+    #[test]
+    fn menu_names_the_app_in_front() {
+        let mut s = status();
+        let m = menu_text(&s);
+        assert_eq!((m.toggle.as_str(), m.ignore.as_str(), m.pin.as_str()), ("Turn Blur Off", "Ignore “Editor”", "Pin This “Editor” Window"));
+        assert!(m.ignore_enabled && m.pin_enabled && !m.unpin_all_enabled);
+        s.bypass = Some(Bypass::IgnoredApp("org.example.Editor".into()));
+        s.pins = 3;
+        s.enabled = false;
+        let m = menu_text(&s);
+        assert_eq!((m.toggle.as_str(), m.ignore.as_str(), m.unpin_all.as_str()), ("Turn Blur On", "Stop Ignoring “Editor”", "Unpin All 3 Windows"));
+        assert!(!m.pin_enabled && m.unpin_all_enabled);
+        assert_eq!(tooltip(&status(), Some("⌃⌥⌘F")), "Focal: Blur is on (⌃⌥⌘F to toggle)");
     }
 
     #[test]

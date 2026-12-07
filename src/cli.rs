@@ -1,8 +1,8 @@
 //! The `focal` command line (ADR-016): sends one command to the running
-//! Focal over its socket and prints the answer. See `focal help`.
+//! Focal over its socket (a named pipe on Windows) and prints the answer.
+//! See `focal help`.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use focal_core::remote::{self, HELP};
@@ -56,11 +56,42 @@ fn get(keys: &[String]) -> i32 {
     0
 }
 
+/// Whether a Focal is running to take commands.
+#[allow(dead_code)] // Used only by focal.exe on Windows.
+pub fn is_running() -> bool {
+    connect().is_ok()
+}
+
+#[cfg(unix)]
+fn connect() -> Result<std::os::unix::net::UnixStream, String> {
+    let stream = std::os::unix::net::UnixStream::connect(remote::socket_path()).map_err(|_| not_running())?;
+    stream.set_read_timeout(Some(TIMEOUT)).map_err(|e| e.to_string())?;
+    Ok(stream)
+}
+
+/// Focal answers one client at a time; the pipe is busy meanwhile.
+#[cfg(windows)]
+fn connect() -> Result<std::fs::File, String> {
+    const ERROR_PIPE_BUSY: i32 = 231;
+    let started = std::time::Instant::now();
+    loop {
+        match std::fs::OpenOptions::new().read(true).write(true).open(remote::pipe_name()) {
+            Ok(pipe) => return Ok(pipe),
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && started.elapsed() < TIMEOUT => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => return Err(not_running()),
+        }
+    }
+}
+
+fn not_running() -> String {
+    format!("Focal is not running; start it with: {}", focal_core::platform::START_HINT)
+}
+
 /// Send `command` and return the state Focal reports afterwards.
 fn send(command: &str) -> Result<Value, String> {
-    let path = remote::socket_path();
-    let stream = UnixStream::connect(&path).map_err(|_| format!("Focal is not running; start it with: {}", focal_core::platform::START_HINT))?;
-    stream.set_read_timeout(Some(TIMEOUT)).map_err(|e| e.to_string())?;
+    let stream = connect()?;
     let mut out = &stream;
     writeln!(out, "{}", json!({ "command": command })).map_err(|e| format!("could not send the command: {e}"))?;
     let mut line = String::new();

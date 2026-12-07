@@ -112,6 +112,13 @@ pub fn start_peek(engine: &Engine) -> Result<Command, String> {
     Ok(Command::Suspend(Suspension::Peek))
 }
 
+/// The changelog, told which version is running. Focal makes no network
+/// requests (ADR-026), so it can't check for updates itself: the page, in
+/// the browser, compares this version with the latest release.
+pub fn updates_url() -> String {
+    format!("https://tryfocal.elabo.me/changelog?have={}", env!("CARGO_PKG_VERSION"))
+}
+
 /// Holds off "the front app has no window" for [`NO_WINDOW_GRACE`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NoWindowGrace {
