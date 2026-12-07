@@ -280,7 +280,6 @@ slint::slint! {
         callback show-log();
         callback check-updates();
 
-        property <string> not-yet: "Coming to Windows in a later beta";
         property <[string]> pages: ["Look", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Ignored apps", "General", "About"];
 
         keys := FocusScope {
@@ -429,8 +428,8 @@ slint::slint! {
                                 edited => { root.edited(); }
                             }
                             ChoiceRow { title: "Corner Peek"; detail: "Push the pointer into the corner to peek"; choices: ["Off", "Top left", "Top right", "Bottom left", "Bottom right"]; index <=> root.corner; edited => { root.edited(); } }
-                            SwitchRow { title: "Hide while dragging a file"; detail: "So you can see where to drop it. " + root.not-yet; ready: false; checked <=> root.file-drag; edited => { root.edited(); } }
-                            ChoiceRow { title: "Turning on and off"; detail: root.not-yet; ready: false; choices: ["Fade", "From the pointer"]; index <=> root.reveal; edited => { root.edited(); } }
+                            SwitchRow { title: "Hide while dragging a file"; detail: "So you can see where to drop it"; checked <=> root.file-drag; edited => { root.edited(); } }
+                            ChoiceRow { title: "Turning on and off"; choices: ["Fade", "From the pointer"]; index <=> root.reveal; edited => { root.edited(); } }
                         }
                     }
 

@@ -10,7 +10,8 @@ use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2};
-use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetCursorPos, IsWindowVisible};
+use windows::core::w;
 
 /// Sampling while the pointer moves. Windows timers run on a 15.6 ms tick,
 /// so this gives about 64 Hz; the shake detector copes (see the tests).
@@ -27,6 +28,8 @@ pub struct Pointer {
     pub y: i32,
     /// DIPs: physical pixels over the scale of the display it is on.
     pub dip: (f64, f64),
+    /// That display's scale (1 at 96 DPI).
+    pub scale: f64,
     pub buttons: bool,
     pub shift: bool,
 }
@@ -50,9 +53,29 @@ pub fn read() -> Option<Pointer> {
         x: p.x,
         y: p.y,
         dip: (f64::from(p.x) / scale, f64::from(p.y) / scale),
+        scale,
         buttons: [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2].into_iter().any(down),
         shift: down(VK_SHIFT),
     })
+}
+
+/// Whether something is being dragged with a picture under the pointer:
+/// files from File Explorer or the desktop, and most apps' drags. Windows
+/// has no drag pasteboard to look at, as macOS has; while a drag is on,
+/// the shell shows its image in a window of this class (not documented,
+/// but long-standing). Cheap: a few top-level windows are looked at.
+pub fn drag_image_shown() -> bool {
+    let mut after = None;
+    while let Ok(h) = unsafe { FindWindowExW(None, after, w!("SysDragImage"), None) } {
+        if h.is_invalid() {
+            break;
+        }
+        if unsafe { IsWindowVisible(h) }.as_bool() {
+            return true;
+        }
+        after = Some(h);
+    }
+    false
 }
 
 #[cfg(test)]
