@@ -13,7 +13,7 @@ use objc2_foundation::{NSData, NSObjectProtocol, NSRect, NSSize, NSString, ns_st
 
 use focal_core::settings::ClickAction;
 use focal_core::status::describe;
-use focal_core::{Bypass, Command, Status};
+use focal_core::{Command, Status};
 
 use crate::app;
 
@@ -175,10 +175,7 @@ impl StatusBar {
                 }
                 None => button.setTitle(ns_string!("◐")),
             }
-            let tip = match &toggle_hint {
-                Some(hk) => format!("Focal: {text} ({hk} to toggle)"),
-                None => format!("Focal: {text}"),
-            };
+            let tip = focal_core::status::tooltip(status, toggle_hint.as_deref());
             button.setToolTip(Some(&NSString::from_str(&tip)));
             // VoiceOver: "Focal, blur is on, button", whichever glyph shows.
             button.setAccessibilityLabel(Some(ns_string!("Focal")));
@@ -190,36 +187,18 @@ impl StatusBar {
             button.setAccessibilityHelp(Some(&NSString::from_str(&help)));
         }
         self.state.setTitle(&NSString::from_str(&text));
-        let toggle = if status.enabled { "Turn Blur Off" } else { "Turn Blur On" };
+        let m = focal_core::status::menu_text(status);
         let toggle = match &toggle_hint {
-            Some(hk) => format!("{toggle}    {hk}"),
-            None => toggle.to_string(),
+            Some(hk) => format!("{}    {hk}", m.toggle),
+            None => m.toggle,
         };
         self.toggle.setTitle(&NSString::from_str(&toggle));
-        let front = status.frontmost.as_ref();
-        let ignored = matches!(status.bypass, Some(Bypass::IgnoredApp(_)));
-        let ignore = match front.and_then(|a| a.name.clone().or_else(|| a.id.clone())) {
-            Some(name) if ignored => format!("Stop Ignoring “{name}”"),
-            Some(name) => format!("Ignore “{name}”"),
-            None => "Ignore App".into(),
-        };
-        self.ignore.setTitle(&NSString::from_str(&ignore));
-        self.ignore.setEnabled(front.is_some_and(|a| a.id.is_some()));
-        // Pinned windows stay sharp whichever app is in front.
-        let pin = match front.and_then(|a| a.name.clone()) {
-            Some(name) if status.focused_pinned => format!("Unpin This “{name}” Window"),
-            Some(name) => format!("Pin This “{name}” Window"),
-            None if status.focused_pinned => "Unpin This Window".into(),
-            None => "Pin This Window".into(),
-        };
-        self.pin.setTitle(&NSString::from_str(&pin));
-        self.pin.setEnabled(front.is_some() && status.bypass.is_none());
-        let unpin_all = match status.pins {
-            0 | 1 => "Unpin All Windows".to_string(),
-            n => format!("Unpin All {n} Windows"),
-        };
-        self.unpin_all.setTitle(&NSString::from_str(&unpin_all));
-        self.unpin_all.setEnabled(status.pins > 0);
+        self.ignore.setTitle(&NSString::from_str(&m.ignore));
+        self.ignore.setEnabled(m.ignore_enabled);
+        self.pin.setTitle(&NSString::from_str(&m.pin));
+        self.pin.setEnabled(m.pin_enabled);
+        self.unpin_all.setTitle(&NSString::from_str(&m.unpin_all));
+        self.unpin_all.setEnabled(m.unpin_all_enabled);
         self.login.setState(if launch_at_login { NSControlStateValueOn } else { NSControlStateValueOff });
     }
 
