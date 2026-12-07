@@ -144,11 +144,9 @@ pub fn pop_window_menu(menu: &objc2_app_kit::NSMenu, view: &NSView) {
 /// The creator's LinkedIn profile, linked from the About card.
 pub const CREATOR_URL: &str = "https://www.linkedin.com/in/evanselabo";
 
-/// The changelog, told which version is running. Focal makes no network
-/// requests (ADR-026), so it can't check for updates itself: the page, in
-/// the browser, compares this version with the latest release.
+/// The changelog, told which version is running (shared with Windows).
 pub fn updates_url() -> String {
-    format!("https://tryfocal.elabo.me/changelog?have={}", env!("CARGO_PKG_VERSION"))
+    focal_core::controller::updates_url()
 }
 
 const WIDTH: CGFloat = 344.0;
