@@ -7,6 +7,7 @@
 use std::cell::Cell;
 
 use focal_core::color::{Rgb, TintColor};
+use focal_core::plan::{MAX_RADIUS, MIN_RADIUS};
 use focal_core::{EffectParams, Fader};
 use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::UI::Color;
@@ -25,9 +26,35 @@ use crate::displays::Screen;
 use crate::effect::{Effect, GAUSSIAN_BLUR, Prop, SATURATION, Value};
 use crate::windowlist;
 
-/// Our blur on top of the system's: the core's radius (0.5–80 pt) as a
-/// Direct2D standard deviation. The system blur is the floor (spike S6).
-const STDDEV_PER_RADIUS: f64 = 0.5;
+/// The host backdrop comes already blurred by the system (spike S6), so
+/// our own blur can only add to it. To get near the Mac's "0 is sharp",
+/// the blur slider is split at this level (0–100):
+/// - below it, the blurred backdrop fades in over the sharp screen, from
+///   none at 0 to all of it here (a blend, not a lighter blur);
+/// - above it, our Gaussian blur adds up to `MAX_EXTRA_STDDEV` on top.
+///
+/// 35 was picked by eye against 60 (about where the system blur matches
+/// the Mac's radius): it keeps the blended range short (2026-12-07).
+const BLUR_FLOOR: f64 = 35.0;
+/// Direct2D standard deviation of our own blur at blur 100.
+const MAX_EXTRA_STDDEV: f64 = 40.0;
+
+/// The core's blur radius as the slider level, 0–100.
+fn slider_level(radius: f64) -> f64 {
+    let t = ((radius - MIN_RADIUS) / (MAX_RADIUS - MIN_RADIUS)).clamp(0.0, 1.0);
+    t.sqrt() * 100.0
+}
+
+/// For a blur radius: how much of the blurred backdrop shows (0–1), and
+/// our extra blur on top of it.
+fn backdrop_and_blur(radius: f64) -> (f64, f64) {
+    let level = slider_level(radius);
+    if level <= BLUR_FLOOR {
+        (level / BLUR_FLOOR, 0.0)
+    } else {
+        (1.0, (level - BLUR_FLOOR) / (100.0 - BLUR_FLOOR) * MAX_EXTRA_STDDEV)
+    }
+}
 
 pub const CLASS: PCWSTR = w!("FocalOverlay");
 
@@ -56,6 +83,8 @@ fn effect_brush(c: &Compositor) -> Result<CompositionEffectBrush> {
 #[derive(Clone, Copy, PartialEq)]
 struct Look {
     blur: f32,
+    /// How much of the blurred backdrop shows.
+    backdrop: f32,
     saturation: f32,
     blur_free: bool,
     tint: (u8, u8, u8, u8),
@@ -143,8 +172,10 @@ impl Overlay {
             TintColor::Rgb(c) => c,
         };
         let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let (backdrop, blur) = backdrop_and_blur(e.blur_radius);
         let look = Look {
-            blur: (e.blur_radius * STDDEV_PER_RADIUS) as f32,
+            blur: blur as f32,
+            backdrop: backdrop as f32,
             saturation: (1.0 - e.desaturate).clamp(0.0, 1.0) as f32,
             blur_free: e.blur_free,
             tint: (byte(e.tint_alpha), byte(color.r), byte(color.g), byte(color.b)),
@@ -159,7 +190,8 @@ impl Overlay {
             props.InsertScalar(&HSTRING::from("Saturation.Saturation"), look.saturation)?;
             // Blur-free: no backdrop, only the tint. (The host backdrop
             // comes blurred, so there is no sharp-but-grey on Windows.)
-            self.backdrop.SetIsVisible(!look.blur_free)?;
+            self.backdrop.SetIsVisible(!look.blur_free && look.backdrop > 0.0)?;
+            self.backdrop.SetOpacity(look.backdrop)?;
             let (a, r, g, b) = look.tint;
             self.tint.SetColor(Color { A: a, R: r, G: g, B: b })
         })();
@@ -294,5 +326,25 @@ impl DisplayOverlays {
         for o in &self.slots {
             o.close();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use focal_core::plan::blur_radius;
+
+    #[test]
+    fn the_slider_fades_in_then_blurs() {
+        assert!((slider_level(blur_radius(42)) - 42.0).abs() < 1e-9);
+        let floor = BLUR_FLOOR;
+        // 0: sharp. The floor: all of the system blur, nothing added.
+        assert_eq!(backdrop_and_blur(blur_radius(0)), (0.0, 0.0));
+        let (shown, extra) = backdrop_and_blur(blur_radius(floor as i64));
+        assert!(shown > 0.95 && extra < 1.0, "{shown} {extra}");
+        // Half-way to the floor: half of the backdrop.
+        let (shown, _) = backdrop_and_blur(blur_radius((floor / 2.0) as i64));
+        assert!((shown - 0.5).abs() < 0.05, "{shown}");
+        assert_eq!(backdrop_and_blur(blur_radius(100)), (1.0, MAX_EXTRA_STDDEV));
     }
 }
