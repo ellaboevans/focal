@@ -56,3 +56,18 @@ If Apple rejects a submission, the script prints Apple's log, which names each p
 Check when the certificate runs out with `security find-certificate -c "Developer ID Application" -p | openssl x509 -noout -enddate`. Downloads signed before then keep working, because each signature carries Apple's timestamp. For new releases after it, the Account Holder makes a new certificate and you import it the same way.
 
 If `security find-identity -v -p codesigning` lists the certificate as not valid ("0 valid identities"), the Mac is missing Apple's intermediate certificate, which Xcode would normally install. Download "Developer ID - G2" from https://www.apple.com/certificateauthority/ and add it with `security add-certificates -k ~/Library/Keychains/login.keychain-db DeveloperIDG2CA.cer`.
+
+## Windows
+
+`scripts/release-windows.ps1` makes `dist/Focal-Setup.exe`, the Windows download. It's a per-user installer: it needs no administrator rights and installs Focal in `%LOCALAPPDATA%\Programs\Focal`. It adds a Start menu shortcut, puts the `focal` command on the user's PATH, and registers `focal://` links. The uninstaller in Settings › Apps › Installed apps removes all of that and turns Launch at login off. It keeps the settings (`%APPDATA%\Focal`) and the log (`%LOCALAPPDATA%\Focal`). The installer is defined in `packaging/windows/focal.iss`.
+
+The `focal` command is `focal-cli.exe`, installed as `focal.com`. Windows runs `.com` before `.exe`, so `focal status` in a terminal reaches the console program and prints its answer, while `focal.exe` (the app) stays a windowed program.
+
+The beta isn't code-signed (ADR-025), so Windows SmartScreen warns the first time someone runs the installer ("More info" › "Run anyway").
+
+1. One-time: install [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`) and the Rust toolchain.
+2. On Windows, with the version already set in `Cargo.toml`, run `powershell -ExecutionPolicy Bypass -File scripts\release-windows.ps1`. It builds the release programs, then the installer, and writes the SHA-256 next to it.
+3. Try it as a downloader would. Run `dist\Focal-Setup.exe`, start Focal from the Start menu, open a new terminal and run `focal status`. Then uninstall it from Installed apps and check that the Start menu entry, the `focal` command and `focal://` links are gone.
+4. Add it to the release with the Mac download: `gh release upload v1.2.3 dist/Focal-Setup.exe dist/Focal-Setup.exe.sha256`. The newest one is then always at https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe.
+
+The icon is `assets/focal.ico`, made from the 1024 px image in `assets/AppIcon.icns`. `build.rs` puts it and the version into `focal.exe` and `focal-cli.exe`.

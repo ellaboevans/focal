@@ -17,7 +17,7 @@ use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
 use focal_core::settings::{self, ClickAction, DisplayMode, Edge, Reveal, ScreenCorner, Settings, SettingsFile, Texture};
 use slint::platform::Key;
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow};
 use windows::core::{HSTRING, w};
@@ -28,6 +28,17 @@ use crate::windowlist;
 slint::slint! {
     #[edition = "1.19"]
     import { Slider, Switch, ComboBox, Button, LineEdit, ScrollView, Palette } from "std-widgets.slint";
+
+    // An app group as the window shows it.
+    export struct GroupView {
+        name: string,
+        // What to call it: its name, or its apps.
+        title: string,
+        apps: [string],
+        open: bool,
+        // "Add an app…", then the running apps not in it.
+        choices: [string],
+    }
 
     // One setting: its name (and a line about it) on the left, its
     // control on the right. `ready: false` greys out what Windows can't
@@ -216,6 +227,7 @@ slint::slint! {
 
     export component SettingsWindow inherits Window {
         title: "Focal Settings";
+        icon: @image-url("../../../assets/focal.png");
         preferred-width: 860px;
         preferred-height: 640px;
         min-width: 640px;
@@ -262,9 +274,12 @@ slint::slint! {
         in property <[string]> shortcuts;
         in-out property <int> recording: -1;
         in property <string> shortcut-error;
-        // IGNORED APPS
+        // APPS: ignored, and groups.
         in property <[string]> ignored;
         in property <[string]> running;
+        in property <[GroupView]> groups;
+        // "New group with…", then the running apps.
+        in property <[string]> group-starters;
         // The card whose Reset waits for a second press ("" for none).
         in property <string> confirming;
 
@@ -276,12 +291,17 @@ slint::slint! {
         callback ignore-running(int);
         callback unignore(int);
         callback refresh-running();
+        callback new-group(int);
+        callback add-to-group(int, int);
+        callback remove-from-group(int, int);
+        callback delete-group(int);
+        callback rename-group(int, string);
+        callback toggle-group(int);
         callback edit-file();
         callback show-log();
         callback check-updates();
 
-        property <string> not-yet: "Coming to Windows in a later beta";
-        property <[string]> pages: ["Look", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Ignored apps", "General", "About"];
+        property <[string]> pages: ["Look", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Apps", "General", "About"];
 
         keys := FocusScope {
             key-pressed(event) => {
@@ -417,22 +437,20 @@ slint::slint! {
                         }
                         Card {
                             title: "POINTER";
-                            note: root.not-yet;
-                            SwitchRow { title: "Shake to toggle"; detail: "Shake the pointer to turn it on or off"; ready: false; checked <=> root.shake; edited => { root.edited(); } }
-                            SwitchRow { title: "Hold Shift and shake to peek"; detail: "See behind the blur while Shift is down"; ready: false; checked <=> root.shake-peek; edited => { root.edited(); } }
+                            SwitchRow { title: "Shake to toggle"; detail: "Shake the pointer to turn it on or off"; checked <=> root.shake; edited => { root.edited(); } }
+                            SwitchRow { title: "Hold Shift and shake to peek"; detail: "See behind the blur while Shift is down"; checked <=> root.shake-peek; edited => { root.edited(); } }
                             SliderRow {
                                 title: "Sensitivity";
                                 detail: root.sensitivity >= 8 ? "8 and above can trigger in normal use" : "";
-                                ready: false;
                                 minimum: 1;
                                 maximum: 10;
                                 unit: "";
                                 value <=> root.sensitivity;
                                 edited => { root.edited(); }
                             }
-                            ChoiceRow { title: "Corner Peek"; detail: "Push the pointer into the corner to peek"; ready: false; choices: ["Off", "Top left", "Top right", "Bottom left", "Bottom right"]; index <=> root.corner; edited => { root.edited(); } }
-                            SwitchRow { title: "Hide while dragging a file"; detail: "So you can see where to drop it"; ready: false; checked <=> root.file-drag; edited => { root.edited(); } }
-                            ChoiceRow { title: "Turning on and off"; ready: false; choices: ["Fade", "From the pointer"]; index <=> root.reveal; edited => { root.edited(); } }
+                            ChoiceRow { title: "Corner Peek"; detail: "Push the pointer into the corner to peek"; choices: ["Off", "Top left", "Top right", "Bottom left", "Bottom right"]; index <=> root.corner; edited => { root.edited(); } }
+                            SwitchRow { title: "Hide while dragging a file"; detail: "So you can see where to drop it"; checked <=> root.file-drag; edited => { root.edited(); } }
+                            ChoiceRow { title: "Turning on and off"; choices: ["Fade", "From the pointer"]; index <=> root.reveal; edited => { root.edited(); } }
                         }
                     }
 
@@ -464,7 +482,7 @@ slint::slint! {
                     }
 
                     if root.page == 5: Page {
-                        heading: "Ignored apps";
+                        heading: "Apps";
                         Card {
                             title: "IGNORED APPS";
                             if root.ignored.length == 0: Row { title: "No ignored apps"; detail: "While an ignored app is in front, Focal doesn't blur."; }
@@ -486,6 +504,79 @@ slint::slint! {
                                     accessible-label: "Ignore a running app";
                                     selected => {
                                         if self.current-index > 0 { root.ignore-running(self.current-index); }
+                                        self.current-index = 0;
+                                    }
+                                }
+                            }
+                        }
+                        Card {
+                            title: "APP GROUPS";
+                            if root.groups.length == 0: Row {
+                                title: "No app groups";
+                                detail: "Apps in a group stay sharp together: use one and the others' front windows stay clear too.";
+                            }
+                            for group[g] in root.groups: VerticalLayout {
+                                Row {
+                                    LineEdit {
+                                        width: 180px;
+                                        text: group.name;
+                                        placeholder-text: "Name this group";
+                                        accessible-label: "Name of the group " + group.title;
+                                        edited(text) => { root.rename-group(g, text); }
+                                    }
+                                    Text {
+                                        text: group.apps.length + (group.apps.length == 1 ? " app" : " apps");
+                                        vertical-alignment: center;
+                                        opacity: 0.7;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Button {
+                                        text: group.open ? "Close" : "Open";
+                                        accessible-label: (group.open ? "Close" : "Open") + " the group " + group.title;
+                                        clicked => { root.toggle-group(g); }
+                                    }
+                                }
+                                if group.open: VerticalLayout {
+                                    padding-left: 16px;
+                                    for app[j] in group.apps: Row {
+                                        title: app;
+                                        Button {
+                                            text: "Remove";
+                                            accessible-label: "Remove " + app + " from " + group.title;
+                                            clicked => { root.remove-from-group(g, j); }
+                                        }
+                                    }
+                                    Row {
+                                        ComboBox {
+                                            width: 220px;
+                                            model: group.choices;
+                                            current-index: 0;
+                                            enabled: group.choices.length > 1;
+                                            accessible-label: "Add a running app to " + group.title;
+                                            selected => {
+                                                if self.current-index > 0 { root.add-to-group(g, self.current-index); }
+                                                self.current-index = 0;
+                                            }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Button {
+                                            text: "Delete group";
+                                            accessible-label: "Delete the group " + group.title;
+                                            clicked => { root.delete-group(g); }
+                                        }
+                                    }
+                                }
+                            }
+                            Row {
+                                title: "New group";
+                                ComboBox {
+                                    width: 220px;
+                                    model: root.group-starters;
+                                    current-index: 0;
+                                    enabled: root.group-starters.length > 1;
+                                    accessible-label: "Start a new app group with a running app";
+                                    selected => {
+                                        if self.current-index > 0 { root.new-group(self.current-index); }
                                         self.current-index = 0;
                                     }
                                 }
@@ -561,6 +652,41 @@ struct State {
     reset_timer: slint::Timer,
     /// App IDs behind the "Ignore a running app" choices, after the first.
     running: Vec<String>,
+    /// Every running app with a window (Focal left out), for groups.
+    apps: Vec<String>,
+    /// The open group, if any: one at a time.
+    open_group: Option<usize>,
+    /// App IDs behind each group's "Add an app…" choices, after the first.
+    group_choices: Vec<Vec<String>>,
+    /// The groups as shown, and what each row was made from. Only rows
+    /// that changed are replaced, so a name being typed keeps its field.
+    groups: Rc<VecModel<GroupView>>,
+    shown_groups: Vec<GroupRow>,
+}
+
+/// What a group row shows.
+#[derive(Clone, PartialEq)]
+struct GroupRow {
+    name: String,
+    title: String,
+    apps: Vec<String>,
+    open: bool,
+    choices: Vec<String>,
+}
+
+impl GroupRow {
+    fn view(&self) -> GroupView {
+        let strings = |v: &[String]| ModelRc::new(VecModel::from(v.iter().map(SharedString::from).collect::<Vec<_>>()));
+        let mut choices = vec!["Add an app…".to_string()];
+        choices.extend(self.choices.iter().cloned());
+        GroupView {
+            name: self.name.as_str().into(),
+            title: self.title.as_str().into(),
+            apps: strings(&self.apps),
+            open: self.open,
+            choices: strings(&choices),
+        }
+    }
 }
 
 /// Open the settings window, or bring the open one to the front.
@@ -602,7 +728,13 @@ fn show() -> Result<(), slint::PlatformError> {
         confirming: None,
         reset_timer: slint::Timer::default(),
         running: Vec::new(),
+        apps: Vec::new(),
+        open_group: None,
+        group_choices: Vec::new(),
+        groups: Rc::new(VecModel::default()),
+        shown_groups: Vec::new(),
     }));
+    ui.set_groups(ModelRc::from(state.borrow().groups.clone()));
     push(&ui, &state.borrow());
     connect(&ui, &state);
 
@@ -732,6 +864,8 @@ fn connect(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         refresh_running(&ui, &mut st.borrow_mut());
     });
 
+    connect_groups(ui, state);
+
     let st = state.clone();
     ui.on_edit_file(move || open_in_notepad(&st.borrow().file.path));
     ui.on_show_log(|| {
@@ -789,6 +923,7 @@ fn external_changes(ui: &SettingsWindow, state: &Rc<RefCell<State>>, rx: &Receiv
     }
     if changed {
         push(ui, &s);
+        show_running(ui, &mut s);
     }
 }
 
@@ -1010,24 +1145,157 @@ fn shortcut_text_raw(spec: &str) -> String {
     spec.split('+').map(capitalise).collect::<Vec<_>>().join("+")
 }
 
-/// Fill "Ignore a running app" with the apps that have windows, not yet
-/// ignored, Focal left out.
+/// Look at the running apps again (when the Apps page opens, and after
+/// an edit there), and fill the choices that list them.
 fn refresh_running(ui: &SettingsWindow, s: &mut State) {
-    let mut ids: Vec<String> = Vec::new();
+    let mut apps: Vec<String> = Vec::new();
     for w in windowlist::app_windows(&[]) {
         if let Some(id) = windowlist::exe_name(w.pid)
-            && !ids.iter().any(|x| x.eq_ignore_ascii_case(&id))
-            && !s.current.is_ignored(&id)
+            && !apps.iter().any(|x| x.eq_ignore_ascii_case(&id))
             && !id.eq_ignore_ascii_case("focal.exe")
         {
-            ids.push(id);
+            apps.push(id);
         }
     }
-    ids.sort_by_key(|id| id.to_ascii_lowercase());
+    apps.sort_by_key(|id| id.to_ascii_lowercase());
+    s.apps = apps;
+    show_running(ui, s);
+}
+
+/// "Ignore a running app": the running apps not yet ignored. "New group
+/// with…": all of them.
+fn show_running(ui: &SettingsWindow, s: &mut State) {
+    let ids: Vec<String> = s.apps.iter().filter(|id| !s.current.is_ignored(id)).cloned().collect();
     let mut choices: Vec<SharedString> = vec!["Choose an app…".into()];
     choices.extend(ids.iter().map(SharedString::from));
     s.running = ids;
     ui.set_running(ModelRc::new(VecModel::from(choices)));
+    let mut starters: Vec<SharedString> = vec!["New group with…".into()];
+    starters.extend(s.apps.iter().map(SharedString::from));
+    ui.set_group_starters(ModelRc::new(VecModel::from(starters)));
+    show_groups(s);
+}
+
+/// What to call a group: its name, or its apps.
+fn group_title(g: &settings::Group) -> String {
+    if !g.name.trim().is_empty() {
+        return g.name.trim().to_string();
+    }
+    g.apps.join(" + ")
+}
+
+/// The group rows, updated in place where they changed.
+fn show_groups(s: &mut State) {
+    let groups = &s.current.rules.groups;
+    if s.open_group.is_some_and(|g| g >= groups.len()) {
+        s.open_group = None;
+    }
+    s.group_choices = groups.iter().map(|g| s.apps.iter().filter(|id| !g.contains(id)).cloned().collect()).collect();
+    let rows: Vec<GroupRow> = groups
+        .iter()
+        .zip(&s.group_choices)
+        .enumerate()
+        .map(|(i, (g, choices))| GroupRow {
+            name: g.name.clone(),
+            title: group_title(g),
+            apps: g.apps.clone(),
+            open: s.open_group == Some(i),
+            choices: choices.clone(),
+        })
+        .collect();
+    if rows.len() != s.shown_groups.len() {
+        s.groups.set_vec(rows.iter().map(GroupRow::view).collect::<Vec<_>>());
+    } else {
+        for (i, (row, shown)) in rows.iter().zip(&s.shown_groups).enumerate() {
+            if row != shown {
+                s.groups.set_row_data(i, row.view());
+            }
+        }
+    }
+    s.shown_groups = rows;
+}
+
+fn connect_groups(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
+    // Each edit: a copy of the settings with the groups changed, or
+    // `None` to change nothing.
+    fn edit(ui: &slint::Weak<SettingsWindow>, state: &Rc<RefCell<State>>, f: impl FnOnce(&mut State, &mut Settings) -> bool) {
+        let Some(ui) = ui.upgrade() else { return };
+        let mut next = state.borrow().current.clone();
+        if !f(&mut state.borrow_mut(), &mut next) {
+            return;
+        }
+        commit(&ui, state, next);
+        show_running(&ui, &mut state.borrow_mut());
+    }
+
+    let (weak, st) = (ui.as_weak(), state.clone());
+    ui.on_new_group(move |choice| {
+        edit(&weak, &st, |s, next| {
+            let Some(id) = s.apps.get(choice as usize - 1).cloned() else { return false };
+            next.rules.groups.push(settings::Group { name: String::new(), apps: vec![id] });
+            // Open it, ready for the next app.
+            s.open_group = Some(next.rules.groups.len() - 1);
+            true
+        });
+    });
+    let (weak, st) = (ui.as_weak(), state.clone());
+    ui.on_add_to_group(move |g, choice| {
+        edit(&weak, &st, |s, next| {
+            let Some(id) = s.group_choices.get(g as usize).and_then(|c| c.get(choice as usize - 1)).cloned() else { return false };
+            match next.rules.groups.get_mut(g as usize) {
+                Some(group) if !group.contains(&id) => {
+                    group.apps.push(id);
+                    true
+                }
+                _ => false,
+            }
+        });
+    });
+    let (weak, st) = (ui.as_weak(), state.clone());
+    ui.on_remove_from_group(move |g, j| {
+        // A group left empty is dropped as the settings are checked.
+        edit(&weak, &st, |s, next| match next.rules.groups.get_mut(g as usize) {
+            Some(group) if (j as usize) < group.apps.len() => {
+                group.apps.remove(j as usize);
+                if group.apps.is_empty() {
+                    s.open_group = None;
+                }
+                true
+            }
+            _ => false,
+        });
+    });
+    let (weak, st) = (ui.as_weak(), state.clone());
+    ui.on_delete_group(move |g| {
+        edit(&weak, &st, |s, next| {
+            if g as usize >= next.rules.groups.len() {
+                return false;
+            }
+            next.rules.groups.remove(g as usize);
+            s.open_group = None;
+            true
+        });
+    });
+    let (weak, st) = (ui.as_weak(), state.clone());
+    ui.on_rename_group(move |g, name| {
+        edit(&weak, &st, |_, next| {
+            let name = name.trim().to_string();
+            match next.rules.groups.get_mut(g as usize) {
+                Some(group) if group.name != name => {
+                    group.name = name;
+                    true
+                }
+                _ => false,
+            }
+        });
+    });
+    let (weak, st) = (ui.as_weak(), state.clone());
+    ui.on_toggle_group(move |g| {
+        let Some(ui) = weak.upgrade() else { return };
+        let mut s = st.borrow_mut();
+        s.open_group = if s.open_group == Some(g as usize) { None } else { Some(g as usize) };
+        show_running(&ui, &mut s);
+    });
 }
 
 fn open_in_notepad(path: &std::path::Path) {

@@ -12,6 +12,7 @@ mod env;
 mod hotkeys;
 mod login;
 mod overlay;
+mod pointer;
 mod remote;
 mod settings_window;
 mod texture;

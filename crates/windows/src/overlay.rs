@@ -19,8 +19,9 @@ use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource};
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    CompositionBrush, CompositionColorBrush, CompositionEffectBrush, CompositionEffectSourceParameter, CompositionLinearGradientBrush,
-    CompositionMaskBrush, CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
+    CompositionBrush, CompositionColorBrush, CompositionColorGradientStop, CompositionEffectBrush, CompositionEffectSourceParameter,
+    CompositionLinearGradientBrush, CompositionMappingMode, CompositionMaskBrush, CompositionRadialGradientBrush, CompositionStretch, Compositor,
+    ContainerVisual, SpriteVisual,
 };
 use windows::Win32::Foundation::{COLORREF, E_ACCESSDENIED, ERROR_INVALID_WINDOW_HANDLE, HINSTANCE, HWND};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
@@ -149,14 +150,38 @@ fn masked(c: &Compositor, source: &CompositionBrush, mask: &CompositionBrush) ->
     Ok(brush)
 }
 
+/// How soft the reveal's edge is, in DIPs (as on macOS, in points).
+pub const REVEAL_FEATHER: f64 = 160.0;
+
+/// Where a show or hide that grows from the pointer has got to, for one
+/// overlay: a circle about the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RevealCircle {
+    /// The pointer, in screen pixels.
+    pub origin: (f64, f64),
+    /// Where the edge is; it softens over `feather` inside this.
+    pub radius: f64,
+    /// Every point of every display is within this of `origin`.
+    pub reach: f64,
+    pub feather: f64,
+    /// The overlay shows inside the circle (it is turning on), or outside
+    /// it (turning off, the clear circle growing).
+    pub inside: bool,
+}
+
 /// The hole picture: a small visual tree, white where the overlay shows
 /// and black in the holes, drawn into a surface (see `cut`). Steps
 /// are painted in order with opaque colours, so a window above a hole
-/// fills it back in (as the core's mask steps ask).
+/// fills it back in (as the core's mask steps ask). The reveal from the
+/// pointer goes on top: a radial gradient, clear where the overlay shows.
 struct Holes {
     /// The tree drawn into the surface: a white background first.
     tree: ContainerVisual,
     background: SpriteVisual,
+    /// The reveal: hidden unless one is running.
+    circle: SpriteVisual,
+    ring: CompositionRadialGradientBrush,
+    stops: Vec<CompositionColorGradientStop>,
     surface: windows::UI::Composition::CompositionVisualSurface,
     /// The display's top-left, in screen pixels.
     origin: (f64, f64),
@@ -173,10 +198,42 @@ impl Holes {
         background.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         background.SetBrush(&c.CreateColorBrushWithColor(Color { A: 255, R: 255, G: 255, B: 255 })?)?;
         tree.Children()?.InsertAtBottom(&background)?;
+        let ring = c.CreateRadialGradientBrush()?;
+        ring.SetMappingMode(CompositionMappingMode::Absolute)?;
+        let mut stops = Vec::new();
+        for _ in 0..4 {
+            let stop = c.CreateColorGradientStop()?;
+            ring.ColorStops()?.Append(&stop)?;
+            stops.push(stop);
+        }
+        let circle = c.CreateSpriteVisual()?;
+        circle.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        circle.SetBrush(&ring)?;
+        circle.SetIsVisible(false)?;
+        tree.Children()?.InsertAtTop(&circle)?;
         let surface = c.CreateVisualSurface()?;
         surface.SetSourceVisual(&tree)?;
         surface.SetSourceSize(size)?;
-        Ok(Self { tree, background, surface, origin: (f64::from(r.left), f64::from(r.top)), shown: Default::default() })
+        Ok(Self { tree, background, circle, ring, stops, surface, origin: (f64::from(r.left), f64::from(r.top)), shown: Default::default() })
+    }
+
+    /// Show the reveal's circle, or (`None`) hide it.
+    fn set_circle(&self, circle: Option<RevealCircle>) -> Result<()> {
+        let Some(c) = circle else { return self.circle.SetIsVisible(false) };
+        // A circle big enough that the whole display is inside it.
+        let big = c.reach + c.feather;
+        self.ring.SetEllipseCenter(Vector2 { X: (c.origin.0 - self.origin.0) as f32, Y: (c.origin.1 - self.origin.1) as f32 })?;
+        self.ring.SetEllipseRadius(Vector2 { X: big as f32, Y: big as f32 })?;
+        let inner = ((c.radius - c.feather).max(0.0) / big).min(1.0);
+        let outer = (c.radius.max(0.0) / big).clamp(inner, 1.0);
+        // Black clears the overlay: outside the circle while it turns on,
+        // inside while it turns off.
+        let (a, b) = if c.inside { (0, 255) } else { (255, 0) };
+        for (stop, (offset, alpha)) in self.stops.iter().zip([(0.0, a), (inner, a), (outer, b), (1.0, b)]) {
+            stop.SetOffset(offset as f32)?;
+            stop.SetColor(Color { A: alpha, R: 0, G: 0, B: 0 })?;
+        }
+        self.circle.SetIsVisible(true)
     }
 
     /// A brush showing the picture, one per effect that uses it. Stretched
@@ -211,6 +268,7 @@ impl Holes {
             shape.SetClip(&c.CreateRectangleClipWithSidesAndRadius(0.0, 0.0, w, h, round, round, round, round)?)?;
             children.InsertAtTop(&shape)?;
         }
+        children.InsertAtTop(&self.circle)?;
         Ok(())
     }
 }
@@ -285,6 +343,13 @@ pub struct Overlay {
     /// texture. The holes cost a surface and more effects, so only an
     /// overlay that has holes uses them.
     brushes: [[CompositionMaskBrush; 2]; 3],
+    /// Whether the holed brushes could be made: without them, no holes
+    /// and no reveal from the pointer.
+    cuts: bool,
+    /// What the holes picture has: holes, a reveal.
+    has_holes: Cell<bool>,
+    revealing: Cell<bool>,
+    /// Whether the layers use the holed brushes.
     holed: Cell<bool>,
     look: Cell<Option<Look>>,
     level: Cell<f32>,
@@ -355,6 +420,7 @@ impl Overlay {
         })()
         .inspect_err(|e| log::warn!("windows kept sharp beside the focused one won't show: {e}"))
         .ok();
+        let cuts = holed.is_some();
         let (effect, tint, tiles, brushes) = match holed {
             Some((e, t, x, b)) => (vec![effect, e], vec![tint, t], vec![tiles, x], [[plain[0].clone(), b[0].clone()], [plain[1].clone(), b[1].clone()], [plain[2].clone(), b[2].clone()]]),
             None => (vec![effect], vec![tint], vec![tiles], [[plain[0].clone(), plain[0].clone()], [plain[1].clone(), plain[1].clone()], [plain[2].clone(), plain[2].clone()]]),
@@ -385,6 +451,9 @@ impl Overlay {
             tiles,
             holes,
             brushes,
+            cuts,
+            has_holes: Cell::new(false),
+            revealing: Cell::new(false),
             holed: Cell::new(false),
             look: Cell::new(None),
             level: Cell::new(0.0),
@@ -475,18 +544,45 @@ impl Overlay {
         let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
         let applied = (|| -> Result<()> {
             self.holes.set(&self.compositor, steps, scale)?;
-            let holed = !steps.is_empty();
-            if self.holed.replace(holed) != holed {
-                let i = usize::from(holed);
-                self.backdrop.SetBrush(&self.brushes[0][i])?;
-                self.tint_visual.SetBrush(&self.brushes[1][i])?;
-                self.texture.SetBrush(&self.brushes[2][i])?;
-            }
-            Ok(())
+            self.has_holes.set(!steps.is_empty());
+            self.use_holed()
         })();
         if let Err(e) = applied {
             log::warn!("holes not applied: {e}");
         }
+    }
+
+    /// Show only part of the overlay, a circle about the pointer, while it
+    /// turns on or off (`None`: all of it).
+    pub fn set_reveal(&self, circle: Option<RevealCircle>) {
+        if circle.is_none() && !self.revealing.get() {
+            return;
+        }
+        let applied = (|| -> Result<()> {
+            self.holes.set_circle(circle)?;
+            self.revealing.set(circle.is_some());
+            self.use_holed()
+        })();
+        if let Err(e) = applied {
+            log::warn!("reveal not drawn: {e}");
+        }
+    }
+
+    /// Whether this overlay can draw the reveal from the pointer.
+    pub fn can_reveal(&self) -> bool {
+        self.cuts
+    }
+
+    /// Use the holed brushes while the picture has holes or a reveal.
+    fn use_holed(&self) -> Result<()> {
+        let holed = self.has_holes.get() || self.revealing.get();
+        if self.holed.replace(holed) != holed {
+            let i = usize::from(holed);
+            self.backdrop.SetBrush(&self.brushes[0][i])?;
+            self.tint_visual.SetBrush(&self.brushes[1][i])?;
+            self.texture.SetBrush(&self.brushes[2][i])?;
+        }
+        Ok(())
     }
 
     /// The whole overlay's opacity, 0–1.
@@ -575,6 +671,32 @@ impl Overlay {
     }
 }
 
+/// A reveal from the pointer, the same for every display: where the
+/// pointer was when it started, in screen pixels, how far it is to the
+/// farthest display corner, and how soft the edge is (pixels).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sweep {
+    pub origin: (f64, f64),
+    pub reach: f64,
+    pub feather: f64,
+}
+
+impl Sweep {
+    /// From the pointer at `origin`, on a display at `scale`, across
+    /// `screens`.
+    pub fn new(origin: (f64, f64), scale: f64, screens: &[Screen]) -> Self {
+        let reach = screens
+            .iter()
+            .flat_map(|s| {
+                let r = s.rect;
+                [(r.left, r.top), (r.right, r.top), (r.left, r.bottom), (r.right, r.bottom)]
+                    .map(|(x, y)| (f64::from(x) - origin.0).hypot(f64::from(y) - origin.1))
+            })
+            .fold(0.0, f64::max);
+        Self { origin, reach, feather: REVEAL_FEATHER * scale }
+    }
+}
+
 /// A display's two overlay windows and the fades between them.
 pub struct DisplayOverlays {
     pub display: u32,
@@ -593,13 +715,16 @@ impl DisplayOverlays {
 
     /// Draw the fader's state at `now`. `mask`: the holes for the slot
     /// that follows the plan; a slot fading out keeps the holes it had.
-    /// `reorder`: also put the tracking slot back below its window if the
-    /// order changed (after an observation). Returns whether a window moved.
-    pub fn draw(&self, now: f64, effect: &EffectParams, accent: Rgb, mask: &[MaskStep], reorder: bool) -> bool {
+    /// `reveal`: the pointer, if showing and hiding grow from it instead
+    /// of fading. `reorder`: also put the tracking slot back below its
+    /// window if the order changed (after an observation). Returns whether
+    /// a window moved.
+    pub fn draw(&self, now: f64, effect: &EffectParams, accent: Rgb, mask: &[MaskStep], reveal: Option<Sweep>, reorder: bool) -> bool {
         let mut moved = false;
         for (o, v) in self.slots.iter().zip(self.fader.view(now)) {
             if v.level <= 0.0 {
                 o.hide();
+                o.set_reveal(None);
                 o.set_alpha(0.0);
                 continue;
             }
@@ -607,7 +732,21 @@ impl DisplayOverlays {
             if v.tracks {
                 o.set_holes(mask);
             }
-            o.set_alpha(v.level * effect.opacity);
+            // A show or hide on its own sweeps from the pointer; a
+            // crossfade between windows always fades. The shape before
+            // the alpha: an overlay coming on screen must start empty.
+            match reveal.filter(|_| v.alone && v.level < 1.0 && o.can_reveal()) {
+                Some(s) => {
+                    let span = s.reach + s.feather;
+                    let (radius, inside) = if v.rising { (v.level * span, true) } else { ((1.0 - v.level) * span, false) };
+                    o.set_reveal(Some(RevealCircle { origin: s.origin, radius, reach: s.reach, feather: s.feather, inside }));
+                    o.set_alpha(effect.opacity);
+                }
+                None => {
+                    o.set_reveal(None);
+                    o.set_alpha(v.level * effect.opacity);
+                }
+            }
             if !o.is_visible() || (reorder && v.tracks) {
                 moved |= matches!(o.place(v.below), Placed::Moved);
             }
