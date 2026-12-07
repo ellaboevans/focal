@@ -12,9 +12,11 @@ pub mod fade;
 pub mod geometry;
 pub mod hotkey;
 pub mod plan;
+pub mod platform;
 pub mod remote;
 pub mod settings;
 pub mod shake;
+pub mod status;
 pub mod texture;
 
 pub use command::{Command, Source, Suspension};

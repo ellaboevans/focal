@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use dispatch2::DispatchQueue;
 use focal_core::remote::{self, Request};
-use focal_core::{Source, Status};
+use focal_core::Source;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_foundation::{MainThreadMarker, NSAppleEventDescriptor, NSAppleEventManager, NSObject};
@@ -170,63 +170,4 @@ fn answer(line: &str, runner: Runner) -> Value {
         Ok(Some(Err(e))) => json!({ "ok": false, "error": e }),
         _ => json!({ "ok": false, "error": "Focal is busy; try again" }),
     }
-}
-
-/// The state as the command line reports it.
-pub fn status_json(status: &Status, description: &str, settings: &focal_core::Settings) -> Value {
-    let state = if !status.enabled {
-        "off"
-    } else if status.suspended.iter().any(|s| matches!(s, focal_core::Suspension::Peek | focal_core::Suspension::CornerPeek)) {
-        "peeking"
-    } else if !status.suspended.is_empty() || status.bypass.is_some() {
-        "paused"
-    } else {
-        "on"
-    };
-    let bypass = status.bypass.as_ref().map(|b| match b {
-        focal_core::Bypass::IgnoredApp(_) => "ignored-app",
-        focal_core::Bypass::NoFocusedWindow => "no-focused-window",
-        focal_core::Bypass::NoFrontmostApp => "no-frontmost-app",
-        focal_core::Bypass::Desktop => "desktop",
-    });
-    let suspended: Vec<&str> = status
-        .suspended
-        .iter()
-        .map(|s| match s {
-            focal_core::Suspension::DisplayRebuild => "display-rebuild",
-            focal_core::Suspension::Sleep => "sleep",
-            focal_core::Suspension::SessionInactive => "session-inactive",
-            focal_core::Suspension::Peek => "peek",
-            focal_core::Suspension::FileDrag => "file-drag",
-            focal_core::Suspension::CornerPeek => "corner-peek",
-        })
-        .collect();
-    let frontmost = status.frontmost.as_ref().map(|a| {
-        json!({
-            "name": a.name,
-            "id": a.id,
-            "pid": a.pid,
-            "ignored": a.id.as_deref().is_some_and(|id| settings.is_ignored(id)),
-        })
-    });
-    json!({
-        "version": env!("CARGO_PKG_VERSION"),
-        "state": state,
-        "enabled": status.enabled,
-        "description": description,
-        "suspended": suspended,
-        "bypass": bypass,
-        "blur_unavailable": status.blur_unavailable,
-        "frontmost": frontmost,
-        "effect": settings.effect,
-        "gradient": settings.gradient,
-        "ignored_apps": settings.rules.ignored_apps,
-        "app_wide": settings.rules.app_wide,
-        "groups": settings.rules.groups,
-        "pinned_windows": status.pins,
-        "focused_pinned": status.focused_pinned,
-        "corner_peek": focal_core::settings::corner_name(settings.gestures.corner_peek),
-        "dark_look": settings.general.dark_look,
-        "reveal": focal_core::settings::reveal_name(settings.general.reveal),
-    })
 }

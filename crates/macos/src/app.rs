@@ -590,7 +590,7 @@ impl Controller {
         self.update_status(false);
         let status = self.engine.status();
         // The look in use, as the commands that change it see it.
-        Ok(remote::status_json(&status, &statusbar::describe(&status), &self.editable()))
+        Ok(focal_core::status::json(&status, &self.editable()))
     }
 
     fn reveal(&self, path: &std::path::Path, edit: bool) {
@@ -826,7 +826,7 @@ impl Controller {
         let login = self.engine.settings().general.launch_at_login;
         let hint = self.engine.resolved().hotkeys.toggle.map(|h| h.to_string());
         let front = status.frontmost.as_ref().and_then(|a| a.name.clone()).unwrap_or_default();
-        let key = (statusbar::describe(&status), login, hint.clone(), front);
+        let key = (focal_core::status::describe(&status), login, hint.clone(), front);
         if self.status_cache.as_ref().map(|k| &k.0) != Some(&key.0) {
             log::info!("{}", key.0);
         }
