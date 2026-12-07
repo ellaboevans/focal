@@ -37,6 +37,11 @@ focal-macos.workspace = true
 [target.'cfg(windows)'.dependencies]
 focal-windows.workspace = true
 
+# The icon and version details in focal.exe (build.rs). Only Windows
+# builds need the resource compiler.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
 # Dependencies without debug info: a much smaller target/
 # folder and faster links, while our own crates keep line tables.
 [profile.dev]
