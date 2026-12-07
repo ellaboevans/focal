@@ -1,5 +1,7 @@
 //! Focal: blur everything but the window in use. This binary picks the
 //! platform adapter; all behaviour lives in `focal-core`.
+// No console window on Windows: Focal lives in the tray.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(unix)]
 mod cli;

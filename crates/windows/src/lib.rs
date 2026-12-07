@@ -10,7 +10,9 @@ mod displays;
 mod effect;
 mod env;
 mod hotkeys;
+mod login;
 mod overlay;
+mod tray;
 mod windowlist;
 
 pub use app::run;

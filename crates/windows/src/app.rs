@@ -18,15 +18,16 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{NIN_SELECT, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
 use crate::displays::{self, Screen};
 use crate::env::Preferences;
-use crate::hotkeys;
 use crate::overlay::{self, DisplayOverlays};
+use crate::tray::{self, Item, Tray};
 use crate::windowlist::{self, Kind};
+use crate::{hotkeys, login};
 
 const MAIN_CLASS: PCWSTR = w!("FocalMain");
 
@@ -67,11 +68,24 @@ struct Controller {
     app_ids: HashMap<i32, Option<String>>,
     /// The last status line, to log changes.
     described: String,
+    tray: Tray,
+    own_pid: i32,
 }
 
 thread_local! {
     static APP: RefCell<Option<Controller>> = const { RefCell::new(None) };
     static MAIN: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+    /// Explorer broadcasts this when the taskbar is (re)created.
+    static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Open a page in the default browser. Focal itself never goes online
+/// (ADR-026): the browser does.
+fn open_link(link: &str) {
+    let shown = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(link), None, None, SW_SHOWNORMAL) };
+    if shown.0 as isize <= 32 {
+        log::error!("could not open {link}");
+    }
 }
 
 /// Run `f` on the controller, or `None` if it is busy (a re-entrant call).
@@ -106,11 +120,7 @@ impl Controller {
                 }
             }
             Action::RegisterHotkeys(h) => hotkeys::register(self.main, &h),
-            Action::SetLaunchAtLogin(on) => {
-                if on {
-                    log::warn!("launch at login is not available on Windows yet");
-                }
-            }
+            Action::SetLaunchAtLogin(on) => login::set(on),
             // No settings window yet: open the file in Notepad.
             Action::OpenSettings => {
                 let path = HSTRING::from(self.file.path.as_os_str());
@@ -120,6 +130,7 @@ impl Controller {
                 }
             }
             Action::Quit => {
+                self.tray.remove();
                 for d in &self.overlays {
                     d.close();
                 }
@@ -139,9 +150,10 @@ impl Controller {
         let windows = windowlist::app_windows(&ours);
         let fg = unsafe { GetForegroundWindow() };
         let previous = self.engine.snapshot().frontmost.clone();
-        let frontmost = if fg.is_invalid() || ours.contains(&fg) || windowlist::kind(fg) == Kind::Shell {
-            // The shell in front (Start, Alt-Tab, the taskbar): keep what
-            // was there. Ordering below it would cover every app.
+        let frontmost = if fg.is_invalid() || windowlist::pid_of(fg) == self.own_pid || windowlist::kind(fg) == Kind::Shell {
+            // The shell in front (Start, Alt-Tab, the taskbar), or our own
+            // tray menu: keep what was there. Ordering below the shell
+            // would cover every app.
             previous
         } else {
             Some(windowlist::app(windowlist::pid_of(fg)))
@@ -179,11 +191,87 @@ impl Controller {
             d.fader.set(target, now, duration);
         }
         self.draw(true);
-        let text = focal_core::status::describe(&self.engine.status());
+        self.update_status();
+    }
+
+    fn toggle_hint(&self) -> Option<String> {
+        self.engine.resolved().hotkeys.toggle.map(|h| h.to_string())
+    }
+
+    /// Log a new state, and show it on the tray icon.
+    fn update_status(&mut self) {
+        let status = self.engine.status();
+        let text = focal_core::status::describe(&status);
         if text != self.described {
             log::info!("{text}");
             self.described = text;
         }
+        let tip = focal_core::status::tooltip(&status, self.toggle_hint().as_deref());
+        self.tray.update(tray::glyph(&status), &tip);
+    }
+
+    /// The tray menu for the state now.
+    fn menu(&self) -> Vec<Item> {
+        let status = self.engine.status();
+        let m = focal_core::status::menu_text(&status);
+        let toggle = match self.toggle_hint() {
+            // A tab puts the hotkey on the right, as menus show shortcuts.
+            Some(hk) => format!("{}\t{hk}", m.toggle),
+            None => m.toggle,
+        };
+        let action = |id, label: String, enabled| Item::Action { id, label, enabled, checked: false };
+        vec![
+            Item::Text(focal_core::status::describe(&status)),
+            Item::Separator,
+            action(tray::ID_TOGGLE, toggle, true),
+            Item::Separator,
+            action(tray::ID_IGNORE, m.ignore, m.ignore_enabled),
+            Item::Separator,
+            Item::Action {
+                id: tray::ID_LOGIN,
+                label: "Launch at Login".into(),
+                enabled: true,
+                checked: self.engine.settings().general.launch_at_login,
+            },
+            action(tray::ID_SETTINGS, "Settings…".into(), true),
+            Item::Separator,
+            Item::Text(format!("Focal {}", env!("CARGO_PKG_VERSION"))),
+            action(tray::ID_UPDATES, "Check for Updates…".into(), true),
+            action(tray::ID_QUIT, "Quit Focal".into(), true),
+        ]
+    }
+
+    fn menu_chosen(&mut self, id: u32) {
+        match id {
+            tray::ID_TOGGLE => self.handle(Command::Toggle, Source::Menu),
+            tray::ID_IGNORE => self.handle(Command::ToggleIgnoreFrontmost, Source::Menu),
+            tray::ID_LOGIN => {
+                let next = !self.engine.settings().general.launch_at_login;
+                if let Err(e) = self.file.write_bool("general", "launch_at_login", next) {
+                    log::error!("could not save launch_at_login: {e}");
+                    return;
+                }
+                // Apply now rather than on the watcher's next poll.
+                if let Ok(text) = std::fs::read_to_string(&self.file.path)
+                    && let Some((s, r)) = controller::reload(&self.engine, &text)
+                {
+                    self.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+                }
+            }
+            tray::ID_SETTINGS => self.handle(Command::OpenSettings, Source::Menu),
+            tray::ID_UPDATES => open_link(&controller::updates_url()),
+            tray::ID_QUIT => self.handle(Command::Quit, Source::Menu),
+            _ => {}
+        }
+    }
+
+    /// A click on the tray icon: toggle, or `true` to show the menu.
+    fn tray_clicked(&mut self, secondary: bool) -> bool {
+        let wants_menu = secondary || self.engine.settings().general.menu_bar_click == focal_core::settings::ClickAction::Menu;
+        if !wants_menu {
+            self.handle(Command::Toggle, Source::Menu);
+        }
+        wants_menu
     }
 
     /// Draw every display now; keep frames coming while a fade runs.
@@ -299,6 +387,28 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             }
             LRESULT(0)
         }
+        tray::WM_TRAY => {
+            // Version 4: the event is in the low word.
+            let event = (lparam.0 & 0xffff) as u32;
+            let secondary = match event {
+                // NIN_KEYSELECT (NIN_SELECT | NINF_KEY) is missing from the bindings.
+                NIN_SELECT | 0x401 => false,
+                WM_CONTEXTMENU => true,
+                _ => return LRESULT(0),
+            };
+            if with(|c| c.tray_clicked(secondary)) == Some(true) {
+                // Shown outside the controller: the menu runs a message loop.
+                let items = with(|c| c.menu()).unwrap_or_default();
+                if let Some(id) = tray::pop_menu(hwnd, &items) {
+                    with(|c| c.menu_chosen(id));
+                }
+            }
+            LRESULT(0)
+        }
+        m if m != 0 && m == TASKBAR_CREATED.get() => {
+            with(|c| c.tray.recreate());
+            LRESULT(0)
+        }
         WM_HOTKEY => {
             if let Some(command) = hotkeys::command(wparam.0 as i32) {
                 with(|c| c.handle(command, Source::Hotkey));
@@ -310,7 +420,11 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
-            with(Controller::check_environment);
+            with(|c| {
+                c.check_environment();
+                // A light or dark taskbar: glyphs to match.
+                c.tray.refresh();
+            });
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_POWERBROADCAST => {
@@ -381,6 +495,7 @@ fn start() -> Result<DispatcherQueueController> {
         CreateWindowExW(WS_EX_TOOLWINDOW, MAIN_CLASS, w!("Focal"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)?
     };
     MAIN.set(main);
+    TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
 
     let file = SettingsFile::new(settings::default_path());
     let (settings, resolved) = controller::load(&file);
@@ -410,6 +525,8 @@ fn start() -> Result<DispatcherQueueController> {
         accent,
         app_ids: HashMap::new(),
         described: String::new(),
+        tray: Tray::new(main),
+        own_pid: std::process::id() as i32,
     };
     APP.with(|a| *a.borrow_mut() = Some(controller));
 
