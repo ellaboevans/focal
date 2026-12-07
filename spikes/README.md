@@ -8,8 +8,8 @@ Phase 0 prototypes from docs/09-roadmap.md. Each spike answers one question, liv
 | S2 | macOS cut-out mask | Passed at 60 Hz (about 1 frame lag, 1.8% CPU dragging, 1.0% idle); found focus stealing, see ADR-033; manual drag check pending, see [RESULT](cutout-mask/RESULT.md) |
 | S3 | macOS blur radius and saturation | Passed: radius and saturation adjustable through the material's backdrop filters; values reset on appearance/material rebuild and must be re-applied (about 0.2 ms); see [RESULT](blur-radius-saturation/RESULT.md) |
 | S4 | macOS order-relative alternative | Passed: overlay can be ordered directly below other processes' windows (8–16 ms, holds); recommended as the default with the S2 mask as fallback; see [RESULT](order-relative/RESULT.md) |
-| S5 | Windows z-order insertion | Not started |
-| S6 | Windows Acrylic backdrop | Not started |
+| S5 | Windows z-order insertion | **Mostly done** in `windows-backdrop`: holds with three rules (place again after 50 ms, skip shell surfaces, pause for elevated). Two monitors (per-screen and global) pass too. Open: Battery Saver, the Word case; see [RESULT](windows-backdrop/RESULT.md) |
+| S6 | Windows Acrylic backdrop | **Done:** host backdrop + effects (extra blur, monochrome) works on a click-through overlay. S5 z-order checks pass with three rules; multi-monitor and the Word case are open. See [RESULT](windows-backdrop/RESULT.md) |
 | S7 | Windows Tier B capture | Not started |
 | S8 | Shake detector | Passed on one trackpad session: effectively 11/12 shakes, 0 false triggers, ~0.5 s latency at sensitivity 5; soak test and mouse recording pending; built into `focal_core::shake`; see [RESULT](shake-detector/RESULT.md) |
 | S9 | Rust UI/shell feasibility | Passed (24/24 automated): status item and menu work under Prohibited without taking focus; Settings as a separate Slint process chosen over a policy switch (0.33–0.38 s to open, focus returns in ≤12 ms, 23–33 MB while open); real clicks confirmed; see [RESULT](menubar-shell/RESULT.md) |
