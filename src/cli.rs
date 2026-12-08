@@ -57,7 +57,7 @@ fn get(keys: &[String]) -> i32 {
 }
 
 /// Whether a Focal is running to take commands.
-#[allow(dead_code)] // Used only by focal.exe on Windows.
+#[allow(dead_code)] // Used only on Windows and Linux.
 pub fn is_running() -> bool {
     connect().is_ok()
 }

@@ -34,7 +34,7 @@ Every concept is "something sharp in a blurred world", drawn by `assets/icon/mak
 
 ## Run it on your Mac
 
-You need macOS 14 or later and Rust 1.89 or later (`rustup`), plus the Xcode Command Line Tools (`xcode-select --install`). The build scripts check for both: if either is missing or Rust is too old, they offer to install or update it (`--yes` to agree without being asked, for example in CI).
+You need macOS 14 or later and Rust 1.95 or later (`rustup`), plus the Xcode Command Line Tools (`xcode-select --install`). The build scripts check for both: if either is missing or Rust is too old, they offer to install or update it (`--yes` to agree without being asked, for example in CI).
 
     git clone https://github.com/ellaboevans/focal.git && cd focal
     ./scripts/install-app.sh      # build, sign and copy Focal.app to /Applications (restarts it if running)
@@ -97,7 +97,7 @@ The installer puts the `focal` command on your PATH, so the [automation](#automa
 
 ### Build it on Windows
 
-You need Rust 1.89 or later with the `x86_64-pc-windows-msvc` toolchain ([rustup](https://rustup.rs)), and Visual Studio Build Tools with the C++ workload and the Windows SDK. Run these on Windows itself, not inside WSL:
+You need Rust 1.95 or later with the `x86_64-pc-windows-msvc` toolchain ([rustup](https://rustup.rs)), and Visual Studio Build Tools with the C++ workload and the Windows SDK. Run these on Windows itself, not inside WSL:
 
     git clone https://github.com/ellaboevans/focal.git
     cd focal

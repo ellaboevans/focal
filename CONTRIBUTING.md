@@ -101,7 +101,7 @@ grammar lives in `crates/core/src/remote.rs`; the macOS server side is in
 You'll need:
 
 - **macOS 14 or later** (the macOS adapter is all that builds today).
-- **Rust 1.89 or later** via [`rustup`](https://rustup.rs). The toolchain and
+- **Rust 1.95 or later** via [`rustup`](https://rustup.rs). The toolchain and
   components (`rustfmt`, `clippy`) come with it.
 - **Xcode Command Line Tools**: `xcode-select --install`.
 

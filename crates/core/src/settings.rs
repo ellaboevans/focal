@@ -172,7 +172,8 @@ impl Default for Gestures {
 #[serde(default)]
 pub struct Rules {
     /// Apps that switch the blur off while they are frontmost (bundle ID on
-    /// macOS, program file name on Windows: see `platform::APP_ID`).
+    /// macOS, program file name on Windows, app ID on Linux: see
+    /// `platform::APP_ID`).
     pub ignored_apps: Vec<String>,
     /// App-wide focus: every window of the app in use stays sharp, not
     /// just its front one (ADR-015).
@@ -283,8 +284,9 @@ impl Default for Displays {
 impl Default for Rules {
     fn default() -> Self {
         // Finder (File Explorer) owns the desktop; blurring "everything but
-        // Finder" is never wanted.
-        Self { ignored_apps: vec![crate::platform::DEFAULT_IGNORED_APP.into()], app_wide: false, groups: Vec::new() }
+        // Finder" is never wanted. Linux has no such app.
+        let ignored_apps = crate::platform::DEFAULT_IGNORED_APPS.iter().map(|a| a.to_string()).collect();
+        Self { ignored_apps, app_wide: false, groups: Vec::new() }
     }
 }
 
@@ -503,7 +505,7 @@ corner_peek = "off"         # push the pointer into this corner to peek: "off", 
 }
 
 /// The file written on first run: every setting at its default, explained.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub const DEFAULT_FILE: &str = default_file!(
     r##"menu_bar_click = "toggle"   # left click on the menu-bar icon: "toggle" or "menu"
 "##,
@@ -538,8 +540,28 @@ pin = "ctrl+alt+shift+p"        # pin the window in front so it stays sharp, or 
 "##
 );
 
+/// The file written on first run: every setting at its default, explained.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub const DEFAULT_FILE: &str = default_file!(
+    r##"menu_bar_click = "toggle"   # left click on the tray icon: "toggle" or "menu"
+"##,
+    r##"# Apps that switch the blur off while they are in front (app IDs: the
+# name of the app's .desktop file without the extension).
+ignored_apps = []
+"##,
+    r##"# groups = [{ name = "Coding", apps = ["code", "google-chrome"] }]
+"##,
+    r##"# Modifiers: ctrl, alt, shift, super. Use "" to disable.
+toggle = "ctrl+alt+shift+f"
+ignore_app = "ctrl+alt+shift+e"
+settings = "ctrl+alt+shift+comma"
+pin = "ctrl+alt+shift+p"        # pin the window in front so it stays sharp, or unpin it
+"##
+);
+
 /// Where the settings file lives: `~/Library/Application Support/Focal`
-/// on macOS, `%APPDATA%\\Focal` on Windows.
+/// on macOS, `%APPDATA%\\Focal` on Windows, `$XDG_CONFIG_HOME/focal`
+/// (`~/.config/focal`) on Linux.
 pub fn default_path() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
     if cfg!(windows) {
@@ -548,7 +570,7 @@ pub fn default_path() -> PathBuf {
     } else if cfg!(target_os = "macos") {
         home.join("Library/Application Support/Focal/settings.toml")
     } else {
-        home.join(".config/focal/settings.toml")
+        crate::platform::xdg_dir("XDG_CONFIG_HOME", ".config").join("focal/settings.toml")
     }
 }
 
@@ -828,7 +850,7 @@ mod tests {
         let (s, _, _) = parse("[effect]\nblur = 10\n").unwrap();
         assert_eq!(s.effect.blur, 10);
         assert_eq!(s.effect.tint_opacity, 15);
-        assert_eq!(s.rules.ignored_apps, vec![crate::platform::DEFAULT_IGNORED_APP]);
+        assert_eq!(s.rules.ignored_apps, crate::platform::DEFAULT_IGNORED_APPS);
     }
 
     #[test]

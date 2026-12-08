@@ -1,5 +1,6 @@
-# Build, lint and test on both platforms, so a change on one side that
-# breaks the other shows up on the pull request.
+# Build, lint and test on every platform, so a change on one side that
+# breaks another shows up on the pull request. Linux has no adapter yet:
+# its job keeps the core and the command line building and tested there.
 name: CI
 
 on:
@@ -35,6 +36,8 @@ jobs:
             os: macos-latest
           - name: Windows
             os: windows-latest
+          - name: Linux
+            os: ubuntu-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

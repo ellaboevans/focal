@@ -38,7 +38,8 @@ impl log::Log for Logger {
 }
 
 /// `~/Library/Logs/Focal` on macOS, `%LOCALAPPDATA%\Focal` on Windows
-/// (where HOME is usually unset).
+/// (where HOME is usually unset), `$XDG_STATE_HOME/focal`
+/// (`~/.local/state/focal`) on Linux: the XDG spec's place for logs.
 pub fn log_path() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
     if cfg!(windows) {
@@ -47,7 +48,7 @@ pub fn log_path() -> PathBuf {
     } else if cfg!(target_os = "macos") {
         home.join("Library/Logs/Focal/focal.log")
     } else {
-        home.join(".focal/focal.log")
+        focal_core::platform::xdg_dir("XDG_STATE_HOME", ".local/state").join("focal/focal.log")
     }
 }
 
