@@ -600,8 +600,10 @@ impl Overlay {
 
     /// Order directly below window `below`, or just above the desktop
     /// when `None`. Showing a hidden window raises it to the top, so it is
-    /// shown first and then placed (spike S5).
-    pub fn place(&self, below: Option<u64>) -> Placed {
+    /// shown first and then placed (spike S5). `between`: windows of ours
+    /// that belong between the two (the app strip's), so they don't count
+    /// as being out of place.
+    pub fn place(&self, below: Option<u64>, between: &[HWND]) -> Placed {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         let after = match below {
             Some(id) => {
@@ -622,7 +624,7 @@ impl Overlay {
         unsafe {
             if !self.is_visible() {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNA);
-            } else if after == self.hwnd || GetWindow(self.hwnd, GW_HWNDPREV).ok() == Some(after) {
+            } else if after == self.hwnd || directly_below(self.hwnd, after, between) {
                 return Placed::Already;
             }
             match SetWindowPos(self.hwnd, Some(after), 0, 0, 0, 0, flags) {
@@ -671,6 +673,20 @@ impl Overlay {
     }
 }
 
+/// Whether `hwnd` sits directly below `target`, allowing only `between`
+/// in between.
+fn directly_below(hwnd: HWND, target: HWND, between: &[HWND]) -> bool {
+    let mut above = unsafe { GetWindow(hwnd, GW_HWNDPREV) }.ok();
+    for _ in 0..=between.len() {
+        match above {
+            Some(w) if w == target => return true,
+            Some(w) if between.contains(&w) => above = unsafe { GetWindow(w, GW_HWNDPREV) }.ok(),
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// A reveal from the pointer, the same for every display: where the
 /// pointer was when it started, in screen pixels, how far it is to the
 /// farthest display corner, and how soft the edge is (pixels).
@@ -717,9 +733,10 @@ impl DisplayOverlays {
     /// that follows the plan; a slot fading out keeps the holes it had.
     /// `reveal`: the pointer, if showing and hiding grow from it instead
     /// of fading. `reorder`: also put the tracking slot back below its
-    /// window if the order changed (after an observation). Returns whether
-    /// a window moved.
-    pub fn draw(&self, now: f64, effect: &EffectParams, accent: Rgb, mask: &[MaskStep], reveal: Option<Sweep>, reorder: bool) -> bool {
+    /// window if the order changed (after an observation). `between`: see
+    /// `Overlay::place`. Returns whether a window moved.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&self, now: f64, effect: &EffectParams, accent: Rgb, mask: &[MaskStep], reveal: Option<Sweep>, reorder: bool, between: &[HWND]) -> bool {
         let mut moved = false;
         for (o, v) in self.slots.iter().zip(self.fader.view(now)) {
             if v.level <= 0.0 {
@@ -748,7 +765,7 @@ impl DisplayOverlays {
                 }
             }
             if !o.is_visible() || (reorder && v.tracks) {
-                moved |= matches!(o.place(v.below), Placed::Moved);
+                moved |= matches!(o.place(v.below, between), Placed::Moved);
             }
         }
         moved

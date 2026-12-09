@@ -5,7 +5,7 @@ use focal_core::plan::Environment;
 use windows::UI::Color;
 use windows::UI::ViewManagement::{UIColorType, UISettings};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
-use windows::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
 
 pub struct Preferences {
     ui: Option<UISettings>,
@@ -40,6 +40,16 @@ impl Preferences {
             .map(rgb)
             .unwrap_or(Rgb { r: 0.0, g: 0.47, b: 0.84 })
     }
+}
+
+/// Whether Windows' animation effects are on (Settings › Accessibility ›
+/// Visual effects): off is Windows' Reduce Motion.
+pub fn animations_enabled() -> bool {
+    let mut animate = windows::core::BOOL(1);
+    let read = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut animate).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0))
+    };
+    read.is_err() || animate.as_bool()
 }
 
 fn high_contrast() -> bool {

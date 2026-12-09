@@ -9,6 +9,8 @@
 use crate::geometry::{DisplayId, Rect, Snapshot, WindowId};
 use crate::plan::Plan;
 
+pub mod motion;
+
 /// Smaller windows are parts of a window (a full-screen browser lists its
 /// toolbar as its own strip), not windows to switch to.
 const MIN_SIDE: f64 = 120.0;
@@ -25,6 +27,9 @@ pub struct StripApp {
     pub pid: i32,
     /// How many of its windows are behind the blur.
     pub windows: usize,
+    /// The nearest of them to the front. Windows can bring one window
+    /// forward; macOS only the whole app.
+    pub front: WindowId,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,7 +81,7 @@ pub fn behind(snapshot: &Snapshot, plan: &Plan) -> Option<Strip> {
         }
         match apps.iter_mut().find(|a| a.pid == w.pid) {
             Some(a) => a.windows += 1,
-            None => apps.push(StripApp { pid: w.pid, windows: 1 }),
+            None => apps.push(StripApp { pid: w.pid, windows: 1, front: w.id }),
         }
     }
     if apps.is_empty() {
@@ -159,6 +164,7 @@ mod tests {
         // only its second window counts. The terminal's sliver and the
         // editor's own second window (the app in front) are left out.
         assert_eq!(apps(&strip), vec![(300, 1), (200, 1)]);
+        assert_eq!(strip.apps.iter().map(|a| a.front).collect::<Vec<_>>(), vec![30, 21]);
         assert_eq!(strip.clear, vec![snap.windows[0].frame]);
 
         // Focused only: display 2 is blurred all over, the browser's front

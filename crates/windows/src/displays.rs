@@ -3,7 +3,8 @@
 
 use focal_core::{Display, Rect};
 use windows::Win32::Foundation::{LPARAM, RECT};
-use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::core::BOOL;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,6 +29,24 @@ pub fn screens() -> Vec<Screen> {
         let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut rects as *mut _ as isize));
     }
     rects.into_iter().enumerate().map(|(i, rect)| Screen { id: i as u32, rect }).collect()
+}
+
+/// The part of `screen` clear of the taskbar. Read when asked: the
+/// taskbar can move or hide at any time.
+pub fn work_area(screen: &Screen) -> RECT {
+    let monitor = unsafe { MonitorFromRect(&screen.rect, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() { info.rcWork } else { screen.rect }
+}
+
+/// `screen`'s scale: 1 at 96 DPI (100%), 1.5 at 150%.
+pub fn scale(screen: &Screen) -> f64 {
+    let monitor = unsafe { MonitorFromRect(&screen.rect, MONITOR_DEFAULTTONEAREST) };
+    let (mut x, mut y) = (96u32, 96u32);
+    if unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) }.is_err() || x == 0 {
+        x = 96;
+    }
+    f64::from(x) / 96.0
 }
 
 pub fn to_rect(r: RECT) -> Rect {

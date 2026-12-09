@@ -45,3 +45,19 @@ The first build changed the strip in one jump. Switching apps changes the list t
 - **Reduce Motion.** Every change goes straight to its end.
 
 This replaces the consequence "The strip appears and goes at once".
+
+## Amendment: Windows (2026-12-09)
+The strip is on Windows too, with the same design: apps, not thumbnails, off by default, `general.app_strip`, the same switch (Settings › Displays) and command. Windows could show real previews without a permission (DWM thumbnails), but one design on both platforms came first; previews stay a possible later step, as "Revisit when" says.
+- **Shared.** What is listed, where the strip goes and how it moves are in the core (`focal_core::strip`, `focal_core::strip::motion`), unit tested there. The Windows adapter only draws (`crates/windows/src/strip.rs`). The macOS strip keeps its own copy of the motion, written against AppKit views; moving it onto the shared timeline is left for later.
+- **A click brings one window forward**, the app's nearest to the front, as a taskbar button does. Windows allows this without a permission; macOS can only bring the whole app.
+- **Two windows.** One draws: the overlay's kind (click-through, compositor-drawn), as wide as the row the strip sits in, so nothing about it changes while the glass moves inside it. An invisible one over the glass takes the clicks. Both sit directly below the window in use, above the overlay, and neither activates (the Windows form of ADR-033).
+- **Drawing.** The glass is the host backdrop (the system's blur) under a tint. Each chip is drawn once with Direct2D and DirectWrite into a Composition surface; moving and fading it is the compositor's work. Names come from the program's version resource ("Google Chrome"), icons from the program file.
+- **Not yet verified.** This was written and type-checked on a Mac (`cargo clippy --target x86_64-pc-windows-msvc`). It had not run on Windows when this was written: the first run is the owner's test.
+
+Known limits on Windows:
+- Store apps that share a host process (`ApplicationFrameHost.exe`: Settings, Calculator) show as one entry with the host's icon.
+- The strip sits centred along the top or bottom, so a maximised window, or windows snapped side by side, leave no room and there is no strip.
+- Narrator cannot read the strip: it is drawn by the compositor and has no UI Automation tree yet. The taskbar and Alt-Tab remain the accessible way to switch.
+- It will not show while the window in use runs as administrator (the blur pauses then too).
+
+This replaces the consequence "Windows and Linux have no strip. The setting is only written to the macOS settings file": Linux has none.

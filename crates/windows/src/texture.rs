@@ -49,6 +49,25 @@ thread_local! {
     static TILES: RefCell<Option<Option<Tiles>>> = const { RefCell::new(None) };
 }
 
+/// The tiles and their device, made on first use; `None` if the GPU
+/// device could not be.
+fn tiles<'a>(cell: &'a mut Option<Option<Tiles>>, c: &Compositor) -> Option<&'a mut Tiles> {
+    cell.get_or_insert_with(|| match graphics_device(c) {
+        Ok(device) => Some(Tiles { device, surfaces: Vec::new() }),
+        Err(e) => {
+            log::warn!("textures and the app strip are unavailable: {e}");
+            None
+        }
+    })
+    .as_mut()
+}
+
+/// The graphics device every drawn surface shares (the tiles here, the
+/// app strip's chips). `None` if it could not be made.
+pub fn device(c: &Compositor) -> Option<CompositionGraphicsDevice> {
+    TILES.with(|cell| tiles(&mut cell.borrow_mut(), c).map(|t| t.device.clone()))
+}
+
 /// The tile surface for `t`, drawn on first use. `None` for no texture, or
 /// if the GPU device could not be made.
 pub fn surface(c: &Compositor, t: Texture) -> Option<CompositionDrawingSurface> {
@@ -57,15 +76,7 @@ pub fn surface(c: &Compositor, t: Texture) -> Option<CompositionDrawingSurface> 
     }
     TILES.with(|cell| {
         let mut cell = cell.borrow_mut();
-        let tiles = cell
-            .get_or_insert_with(|| match graphics_device(c) {
-                Ok(device) => Some(Tiles { device, surfaces: Vec::new() }),
-                Err(e) => {
-                    log::warn!("textures unavailable: {e}");
-                    None
-                }
-            })
-            .as_mut()?;
+        let tiles = tiles(&mut cell, c)?;
         if let Some((_, s)) = tiles.surfaces.iter().find(|(k, _)| *k == t) {
             return Some(s.clone());
         }

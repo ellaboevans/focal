@@ -86,6 +86,7 @@ How it differs from the Mac version:
 - **Settings** open in a window (Settings… in the menu, or the shortcut below) instead of the glass panel. They're saved to `%APPDATA%\Focal\settings.toml`, which you can edit by hand like the Mac's. The log is `%LOCALAPPDATA%\Focal\focal.log`.
 - **File Explorer** is ignored by default, like Finder on the Mac.
 - **Hiding while dragging** works for any drag that shows an image, not only files.
+- **Apps behind the blur** (Settings › Displays › List the apps behind the blur) works as on the Mac, except that a click brings forward that app's front window rather than all its windows. A maximised window, or windows snapped side by side, leave no room for the strip.
 - Windows' own taskbar, Start, Alt-Tab and always-on-top windows stay above the blur.
 
 | Shortcut | Action |
