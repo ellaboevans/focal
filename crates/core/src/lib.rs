@@ -18,6 +18,7 @@ pub mod remote;
 pub mod settings;
 pub mod shake;
 pub mod status;
+pub mod strip;
 pub mod texture;
 
 pub use command::{Command, Source, Suspension};

@@ -36,6 +36,7 @@ pub enum Field {
     TextureStrength,
     FocusedOnly,
     AppWide,
+    AppStrip,
     Shake,
     Peek,
     Sensitivity,
@@ -98,7 +99,7 @@ fn seconds(v: i64) -> String {
 }
 
 /// Every row, by tag: a control's tag is its index here.
-const ROWS: [Row; 23] = [
+const ROWS: [Row; 24] = [
     Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
     Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
@@ -120,6 +121,12 @@ const ROWS: [Row; 23] = [
         field: Field::AppWide,
         title: "Every window of the app in use",
         detail: Some("Not just its front window"),
+        kind: Kind::Switch,
+    },
+    Row {
+        field: Field::AppStrip,
+        title: "List the apps behind the blur",
+        detail: Some("Click one on the blur to switch to it"),
         kind: Kind::Switch,
     },
     Row { field: Field::Shake, title: "Shake to toggle", detail: Some("Shake the pointer to turn it on or off"), kind: Kind::Switch },
@@ -159,9 +166,9 @@ const SECTIONS: [(&str, std::ops::Range<usize>); 6] = [
     ("LOOK", 0..6),
     ("GRADIENT", 6..9),
     ("TEXTURE", 9..11),
-    ("DISPLAYS", 11..13),
-    ("GESTURES", 13..19),
-    ("GENERAL", 19..23),
+    ("DISPLAYS", 11..14),
+    ("GESTURES", 14..20),
+    ("GENERAL", 20..24),
 ];
 
 pub fn field(tag: isize) -> Option<Field> {
@@ -185,6 +192,7 @@ pub fn value(s: &Settings, f: Field) -> i64 {
         Field::TextureStrength => s.effect.texture_strength,
         Field::FocusedOnly => b(s.displays.mode == DisplayMode::Global),
         Field::AppWide => b(s.rules.app_wide),
+        Field::AppStrip => b(s.general.app_strip),
         Field::Shake => b(s.gestures.shake_toggle),
         Field::Peek => b(s.gestures.shake_peek),
         Field::Sensitivity => s.gestures.sensitivity,
@@ -216,6 +224,7 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
         Field::TextureStrength => s.effect.texture_strength = v,
         Field::FocusedOnly => s.displays.mode = if on { DisplayMode::Global } else { DisplayMode::PerScreen },
         Field::AppWide => s.rules.app_wide = on,
+        Field::AppStrip => s.general.app_strip = on,
         Field::Shake => s.gestures.shake_toggle = on,
         Field::Peek => s.gestures.shake_peek = on,
         Field::Sensitivity => s.gestures.sensitivity = v,

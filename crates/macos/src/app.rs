@@ -15,7 +15,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification, NSColor,
-    NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSColorSpace, NSEvent, NSEventMask, NSEventModifierFlags, NSPasteboard, NSPasteboardNameDrag, NSRunningApplication, NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplicationActivationOptions, NSColorSpace, NSEvent, NSEventMask, NSEventModifierFlags, NSPasteboard, NSPasteboardNameDrag, NSRunningApplication, NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
     NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
     NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceSessionDidResignActiveNotification,
@@ -39,7 +39,7 @@ use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, S
 use crate::displays::{self, Screen};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::overlay::DisplaySpaces;
-use crate::panel::{self, Panel, PanelAction, PanelState};
+use crate::panel::{self, AppStrip, Panel, PanelAction, PanelState, StripEntry};
 use crate::windowlist::Hit;
 use crate::remote;
 use crate::statusbar::{self, StatusBar};
@@ -135,6 +135,11 @@ struct Controller {
     /// While the left button is down: the drag pasteboard's count at the
     /// press, and whether a file drag has begun since.
     drag_watch: Option<DragWatch>,
+    /// The strip of apps behind the blur (ADR-035), what it was last laid
+    /// out for, and the window it sits below while it shows.
+    strip: AppStrip,
+    strip_shown: Option<focal_core::strip::Strip>,
+    strip_below: Option<u64>,
 }
 
 struct DragWatch {
@@ -231,6 +236,33 @@ pub fn panel_action(action: PanelAction) {
     if with(move |c| c.panel_action(action)).is_none() {
         DispatchQueue::main().exec_async(move || panel_action(again));
     }
+}
+
+/// How long an app gets to come forward before it is asked again.
+const ACTIVATE_WAIT: f64 = 0.35;
+
+/// An app of the strip was clicked: bring it forward, every window, as
+/// the Dock and the app switcher do. (One window of it can't be picked:
+/// that needs Accessibility access, ADR-009.)
+pub fn strip_clicked(pid: i32) {
+    let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else { return };
+    let name = app.localizedName().map(|n| n.to_string()).unwrap_or_default();
+    let sent = app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    log::info!("app strip: switching to {name} (pid {pid}, request sent: {sent})");
+    // macOS may turn down a request from an app that is not in front
+    // (cooperative activation, macOS 14 and later; S9). Opening the app
+    // again, as a click on its Dock icon does, always brings it forward.
+    let block = RcBlock::new(move |_t: NonNull<NSTimer>| {
+        let front = NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier());
+        if front == Some(pid) {
+            return;
+        }
+        let Some(url) = app.bundleURL() else { return };
+        log::info!("app strip: {name} did not come forward; opening it instead");
+        let configuration = objc2_app_kit::NSWorkspaceOpenConfiguration::configuration();
+        NSWorkspace::sharedWorkspace().openApplicationAtURL_configuration_completionHandler(&url, &configuration, None);
+    });
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(ACTIVATE_WAIT, false, &block) };
 }
 
 pub fn close_panel() {
@@ -349,6 +381,7 @@ impl Controller {
                 for d in &self.overlays {
                     d.close();
                 }
+                self.strip.close();
                 log::info!("quit");
                 std::process::exit(0);
             }
@@ -425,6 +458,7 @@ impl Controller {
         }
         self.masks = plan.overlays.iter().map(|o| (o.display, o.mask.clone())).collect();
         self.drawn = Some((plan.effect, accent));
+        self.update_strip(&plan);
         if self.draw(now, true) {
             log::debug!("overlays re-ordered: {:?}", plan.overlays);
         }
@@ -434,12 +468,22 @@ impl Controller {
     /// Draw every display at `now`, and keep frames coming while a fade runs.
     fn draw(&mut self, now: f64, reorder: bool) -> bool {
         let Some((effect, accent)) = self.drawn else { return false };
-        let ours: Vec<u64> = self.overlays.iter().flat_map(DisplaySpaces::numbers).collect();
+        // The strip sits between an overlay and its window: one of ours.
+        let ours: Vec<u64> = self.overlays.iter().flat_map(DisplaySpaces::numbers).chain([self.strip.number()]).collect();
         let mut moved = false;
         for d in &self.overlays {
             let mask = self.masks.iter().find(|(id, _)| *id == d.display).map_or(&[][..], |(_, m)| m.as_slice());
             let reveal = self.reveal_from.filter(|_| sweeps(self.engine.settings()));
             moved |= d.current().draw(now, &effect, accent, mask, reveal, &self.stack, &ours, reorder);
+        }
+        if let Some(below) = self.strip_below {
+            // An overlay that moved went directly below the window, above
+            // the strip, and the list does not show that yet. Between
+            // observations the list is old, so only that case is acted on.
+            let stack = (reorder && !moved).then_some(self.stack.as_slice());
+            if reorder || moved || !self.strip.is_visible() {
+                self.strip.place(below, stack);
+            }
         }
         let animating = self.overlays.iter().any(|d| d.current().fader.animating(now));
         match (&self.frame_timer, animating) {
@@ -456,6 +500,53 @@ impl Controller {
             _ => {}
         }
         moved
+    }
+
+    /// Show the apps behind the blur on the display in use, or hide the
+    /// strip: it is off, there is no blur, or nothing is behind it.
+    fn update_strip(&mut self, plan: &focal_core::Plan) {
+        let wanted = self.engine.settings().general.app_strip;
+        let model = wanted.then(|| focal_core::strip::behind(self.engine.snapshot(), plan)).flatten();
+        if model.is_none() || model != self.strip_shown || self.strip.look_changed() {
+            self.strip_below = model.as_ref().and_then(|m| self.lay_out_strip(m));
+            self.strip_shown = model;
+        }
+        if self.strip_below.is_none() {
+            self.strip.hide();
+        }
+    }
+
+    /// Draw `model`'s apps and put the strip where it fits. Returns the
+    /// window to order it below, or `None` if there is nothing to show or
+    /// no room for it.
+    fn lay_out_strip(&mut self, model: &focal_core::strip::Strip) -> Option<u64> {
+        // Apps as the Dock and the app switcher list them: background
+        // helpers have windows too, but are not apps to switch to.
+        let apps: Vec<StripEntry> = model
+            .apps
+            .iter()
+            .filter_map(|a| {
+                let app = NSRunningApplication::runningApplicationWithProcessIdentifier(a.pid)?;
+                if app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+                    return None;
+                }
+                let name = app.localizedName().or_else(|| app.bundleIdentifier())?.to_string();
+                Some(StripEntry { pid: a.pid, name, windows: a.windows })
+            })
+            .collect();
+        if apps.is_empty() {
+            return None;
+        }
+        let screen = self.screens.iter().find(|s| s.id == model.display)?;
+        let area = displays::usable(self.mtm, screen)?;
+        let (w, h) = self.strip.set(&apps);
+        let Some(frame) = focal_core::strip::place(area, w, h, &model.clear) else {
+            log::debug!("app strip: no room on display {} beside the window in use", model.display);
+            return None;
+        };
+        self.strip.move_to(displays::to_cocoa(screen, frame));
+        log::debug!("app strip: {:?} on display {} at {frame:?}", apps.iter().map(|a| (a.name.as_str(), a.windows)).collect::<Vec<_>>(), model.display);
+        Some(model.below)
     }
 
     /// The settings as the panel, URLs and the command line edit them:
@@ -1085,6 +1176,10 @@ impl Controller {
         for d in self.overlays.drain(..) {
             d.close();
         }
+        // Laid out again for the new displays at the next observation.
+        self.strip.hide();
+        self.strip_shown = None;
+        self.strip_below = None;
         self.screens = displays::screens(self.mtm);
         self.overlays = self.screens.iter().map(|s| DisplaySpaces::new(self.mtm, s)).collect();
         self.stack.clear();
@@ -1152,6 +1247,9 @@ pub fn run() {
         corner: CornerPeek::default(),
         reveal_from: None,
         drag_watch: None,
+        strip: AppStrip::new(mtm),
+        strip_shown: None,
+        strip_below: None,
     };
     controller.update_sampler();
     controller.engine.set_environment(display_environment());

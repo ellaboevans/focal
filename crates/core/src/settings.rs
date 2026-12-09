@@ -41,6 +41,9 @@ pub struct General {
     pub dark_look: bool,
     /// How the blur comes and goes when it turns on or off (F11).
     pub reveal: Reveal,
+    /// Show the apps behind the blur in a strip on it; a click brings one
+    /// forward (ADR-035). macOS only for now.
+    pub app_strip: bool,
 }
 
 /// How the blur appears and disappears.
@@ -249,7 +252,7 @@ impl Effect {
 
 impl Default for General {
     fn default() -> Self {
-        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle, dark_look: false, reveal: Reveal::Fade }
+        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle, dark_look: false, reveal: Reveal::Fade, app_strip: false }
     }
 }
 
@@ -508,6 +511,7 @@ corner_peek = "off"         # push the pointer into this corner to peek: "off", 
 #[cfg(target_os = "macos")]
 pub const DEFAULT_FILE: &str = default_file!(
     r##"menu_bar_click = "toggle"   # left click on the menu-bar icon: "toggle" or "menu"
+app_strip = false           # true: list the apps behind the blur in a strip on it; click one to bring it forward
 "##,
     r##"# Apps that switch the blur off while they are in front (bundle IDs).
 ignored_apps = ["com.apple.finder"]
@@ -730,6 +734,10 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("general", "menu_bar_click", click_name(s.general.menu_bar_click).into())?;
     set("general", "dark_look", s.general.dark_look.into())?;
     set("general", "reveal", reveal_name(s.general.reveal).into())?;
+    // Only macOS has the strip: other platforms' files don't gain the key.
+    if cfg!(target_os = "macos") {
+        set("general", "app_strip", s.general.app_strip.into())?;
+    }
     let looks: &[(&str, &Effect)] = if dark_table { &[("effect", &s.effect), ("dark", &s.dark)] } else { &[("effect", &s.effect)] };
     for (table, e) in looks {
         set(table, "blur", e.blur.into())?;

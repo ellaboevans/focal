@@ -52,6 +52,8 @@ pub enum Edit {
     DarkLook(Switch),
     /// How the blur shows and hides: a fade, or a sweep from the pointer.
     Reveal(Reveal),
+    /// The strip of apps behind the blur (ADR-035).
+    AppStrip(Switch),
 }
 
 /// What the adapter remembers to turn a switch back on: the last gradient
@@ -100,6 +102,7 @@ impl Edit {
             Edit::CornerPeek(c) => s.gestures.corner_peek = *c,
             Edit::DarkLook(sw) => s.set_dark_look(sw.resolve(s.general.dark_look)),
             Edit::Reveal(r) => s.general.reveal = *r,
+            Edit::AppStrip(sw) => s.general.app_strip = sw.resolve(s.general.app_strip),
         }
     }
 }
@@ -165,6 +168,7 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["reveal-all" | "app-wide", s] => Request::Edit(Edit::AppWide(switch(s)?)),
         ["corner", c] | ["corner-peek", c] => Request::Edit(Edit::CornerPeek(corner(c)?)),
         ["dark-look", s] => Request::Edit(Edit::DarkLook(switch(s)?)),
+        ["app-strip" | "strip", s] => Request::Edit(Edit::AppStrip(switch(s)?)),
         ["reveal", "fade"] => Request::Edit(Edit::Reveal(Reveal::Fade)),
         ["reveal", "cursor" | "pointer"] => Request::Edit(Edit::Reveal(Reveal::Cursor)),
         ["reveal", r] => return Err(format!("\"{r}\" is not a reveal: use fade or cursor")),
@@ -390,6 +394,8 @@ mod tests {
         assert_eq!(edit("dark-look/toggle"), Edit::DarkLook(Switch::Toggle));
         assert_eq!(edit("reveal/cursor"), Edit::Reveal(Reveal::Cursor));
         assert_eq!(edit("reveal/fade"), Edit::Reveal(Reveal::Fade));
+        assert_eq!(edit("app-strip/on"), Edit::AppStrip(Switch::On));
+        assert_eq!(edit("strip/toggle"), Edit::AppStrip(Switch::Toggle));
         assert_eq!(parse("peek/2.5"), Ok(Request::Peek(2.5)));
         assert_eq!(parse("pin"), Ok(Request::Command(Command::PinFocused(true))));
         assert_eq!(parse("focal://unpin"), Ok(Request::Command(Command::PinFocused(false))));
