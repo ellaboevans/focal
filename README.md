@@ -87,6 +87,7 @@ How it differs from the Mac version:
 - **File Explorer** is ignored by default, like Finder on the Mac.
 - **Hiding while dragging** works for any drag that shows an image, not only files.
 - Windows' own taskbar, Start, Alt-Tab and always-on-top windows stay above the blur.
+- **Apps behind the blur** (Settings › Displays, off by default) works as on the Mac. A click raises that app's front window behind the blur, not all of its windows.
 
 | Shortcut | Action |
 |---|---|

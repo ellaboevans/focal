@@ -42,7 +42,7 @@ pub struct General {
     /// How the blur comes and goes when it turns on or off (F11).
     pub reveal: Reveal,
     /// Show the apps behind the blur in a strip on it; a click brings one
-    /// forward (ADR-035). macOS only for now.
+    /// forward (ADR-035). macOS and Windows.
     pub app_strip: bool,
 }
 
@@ -530,6 +530,7 @@ pin = "ctrl+alt+cmd+p"          # pin the window in front so it stays sharp, or 
 #[cfg(windows)]
 pub const DEFAULT_FILE: &str = default_file!(
     r##"menu_bar_click = "toggle"   # left click on the tray icon: "toggle" or "menu"
+app_strip = false           # true: list the apps behind the blur in a strip on it; click one to bring it forward
 "##,
     r##"# Apps that switch the blur off while they are in front (program file names).
 ignored_apps = ["explorer.exe"]
@@ -734,8 +735,8 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("general", "menu_bar_click", click_name(s.general.menu_bar_click).into())?;
     set("general", "dark_look", s.general.dark_look.into())?;
     set("general", "reveal", reveal_name(s.general.reveal).into())?;
-    // Only macOS has the strip: other platforms' files don't gain the key.
-    if cfg!(target_os = "macos") {
+    // Only macOS and Windows have the strip: Linux files don't gain the key.
+    if cfg!(any(target_os = "macos", windows)) {
         set("general", "app_strip", s.general.app_strip.into())?;
     }
     let looks: &[(&str, &Effect)] = if dark_table { &[("effect", &s.effect), ("dark", &s.dark)] } else { &[("effect", &s.effect)] };

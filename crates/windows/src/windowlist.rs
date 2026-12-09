@@ -2,7 +2,8 @@
 //! The rules come from spike S5 (`spikes/windows-backdrop/RESULT.md`).
 
 use focal_core::{App, Window};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, RECT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
@@ -135,8 +136,8 @@ pub fn full_screen_topmost(fg: HWND, monitors: &[RECT]) -> Option<Window> {
     monitors.iter().any(covers).then(|| Window { id: fg.0 as u64, pid: pid_of(fg), frame: to_rect(f) })
 }
 
-/// The program's file name (`chrome.exe`): the app ID on Windows.
-pub fn exe_name(pid: i32) -> Option<String> {
+/// The program's full path (`C:\\…\\chrome.exe`).
+pub fn exe_path(pid: i32) -> Option<String> {
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32) }.ok()?;
     let mut buf = [0u16; 1024];
     let mut len = buf.len() as u32;
@@ -145,8 +146,122 @@ pub fn exe_name(pid: i32) -> Option<String> {
         let _ = CloseHandle(process);
     }
     ok.ok()?;
-    let path = String::from_utf16_lossy(&buf[..len as usize]);
-    path.rsplit('\\').next().map(str::to_string)
+    Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+/// The program's file name (`chrome.exe`): the app ID on Windows.
+pub fn exe_name(pid: i32) -> Option<String> {
+    exe_path(pid)?.rsplit('\\').next().map(str::to_string)
+}
+
+/// What to call an app in the app strip: the program's description
+/// ("Google Chrome"), as Task Manager shows it. Store apps all run in the
+/// Application Frame Host, so for those it is the window's title
+/// ("Settings"). Failing both, the program's name without `.exe`.
+pub fn display_name(pid: i32, window: HWND) -> String {
+    if hosts_store_apps(pid) {
+        // The app inside the frame, by its own program, else the title.
+        let named = hosted_app(window).and_then(exe_path).and_then(|p| file_description(&p));
+        return named.or_else(|| window_title(window)).unwrap_or_else(|| "App".into());
+    }
+    let path = exe_path(pid);
+    let file = path.as_deref().and_then(|p| p.rsplit('\\').next()).unwrap_or_default().to_ascii_lowercase();
+    let stem = || app(pid).name.unwrap_or_else(|| "App".into());
+    match file.as_str() {
+        // Its description says "Windows Explorer"; its windows are File Explorer.
+        "explorer.exe" => "File Explorer".into(),
+        _ => path.as_deref().and_then(file_description).unwrap_or_else(stem),
+    }
+}
+
+/// Whether `pid` is the Application Frame Host, which draws the frames of
+/// every Store app (Settings, Calculator…). They all share its process, so
+/// the strip shows them as one app, named after the one nearest the front.
+pub fn hosts_store_apps(pid: i32) -> bool {
+    exe_name(pid).is_some_and(|n| n.eq_ignore_ascii_case("ApplicationFrameHost.exe"))
+}
+
+/// The process of the Store app inside frame `window`: its content is a
+/// child window of the app's own process.
+fn hosted_app(window: HWND) -> Option<i32> {
+    let frame_pid = pid_of(window);
+    let mut child = unsafe { FindWindowExW(Some(window), None, windows::core::w!("Windows.UI.Core.CoreWindow"), None) }.ok()?;
+    for _ in 0..8 {
+        if child.is_invalid() {
+            return None;
+        }
+        let pid = pid_of(child);
+        if pid != frame_pid {
+            return Some(pid);
+        }
+        child = unsafe { FindWindowExW(Some(window), Some(child), windows::core::w!("Windows.UI.Core.CoreWindow"), None) }.ok()?;
+    }
+    None
+}
+
+/// A window's title. No permission is needed on Windows.
+fn window_title(window: HWND) -> Option<String> {
+    let mut buf = [0u16; 256];
+    let n = unsafe { GetWindowTextW(window, &mut buf) };
+    let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]).trim().to_string();
+    (!title.is_empty()).then_some(title)
+}
+
+/// The FileDescription in a program's version resource.
+fn file_description(path: &str) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    let path = windows::core::HSTRING::from(path);
+    let size = unsafe { GetFileVersionInfoSizeW(&path, None) };
+    if size == 0 {
+        return None;
+    }
+    let mut data = vec![0u8; size as usize];
+    unsafe { GetFileVersionInfoW(&path, None, size, data.as_mut_ptr().cast()) }.ok()?;
+    let query = |key: &str| -> Option<&[u8]> {
+        let mut ptr = std::ptr::null_mut();
+        let mut len = 0u32;
+        let key = windows::core::HSTRING::from(key);
+        unsafe { VerQueryValueW(data.as_ptr().cast(), &key, &mut ptr, &mut len) }.as_bool().then_some(())?;
+        (!ptr.is_null() && len > 0).then(|| unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len as usize) })
+    };
+    // The language and code page the resource lists first, then the two
+    // US English blocks most programs use, in case the list doesn't match.
+    let listed = query("\\VarFileInfo\\Translation").and_then(|t| {
+        Some(format!("{:04x}{:04x}", u16::from_le_bytes([*t.first()?, *t.get(1)?]), u16::from_le_bytes([*t.get(2)?, *t.get(3)?])))
+    });
+    let bytes = listed
+        .into_iter()
+        .chain(["040904b0".to_string(), "040904e4".to_string()])
+        .find_map(|block| query(&format!("\\StringFileInfo\\{block}\\FileDescription")))?;
+    // UTF-16, `len` in characters with the terminator: read up to it.
+    let words: Vec<u16> = unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<u16>(), bytes.len()) }.iter().copied().take_while(|c| *c != 0).collect();
+    let name = String::from_utf16_lossy(&words).trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+/// An icon for `window`'s app, as Alt-Tab picks it: the window's own, its
+/// class's, or else its program's. `owned`: the caller must destroy it.
+pub fn icon(window: HWND, pid: i32) -> Option<(HICON, bool)> {
+    unsafe {
+        let mut result = 0usize;
+        // A hung app must not hang Focal: give up after 50 ms.
+        let sent = SendMessageTimeoutW(window, WM_GETICON, WPARAM(ICON_BIG as usize), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 50, Some(&mut result));
+        if sent.0 != 0 && result != 0 {
+            return Some((HICON(result as *mut _), false));
+        }
+        let class = GetClassLongPtrW(window, GCLP_HICON);
+        if class != 0 {
+            return Some((HICON(class as *mut _), false));
+        }
+    }
+    // A Store app's frame: the icon of the app inside it.
+    let owner = if hosts_store_apps(pid) { hosted_app(window).unwrap_or(pid) } else { pid };
+    let path = windows::core::HSTRING::from(exe_path(owner)?);
+    let mut info = SHFILEINFOW::default();
+    let found = unsafe {
+        SHGetFileInfoW(&path, windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0), Some(&mut info), size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON)
+    };
+    (found != 0 && !info.hIcon.is_invalid()).then_some((info.hIcon, true))
 }
 
 /// The app of process `pid`, named after its program (`chrome`).

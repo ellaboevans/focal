@@ -84,7 +84,7 @@ pub fn surface(c: &Compositor, t: Texture) -> Option<CompositionDrawingSurface> 
 
 /// A Composition graphics device on a Direct2D device (hardware, or WARP
 /// if there is no usable GPU).
-fn graphics_device(c: &Compositor) -> Result<CompositionGraphicsDevice> {
+pub fn graphics_device(c: &Compositor) -> Result<CompositionGraphicsDevice> {
     let d3d = d3d_device(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| d3d_device(D3D_DRIVER_TYPE_WARP))?;
     let dxgi: IDXGIDevice = d3d.cast()?;
     let factory: ID2D1Factory1 = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };

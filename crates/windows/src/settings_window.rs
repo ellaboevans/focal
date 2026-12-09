@@ -258,6 +258,7 @@ slint::slint! {
         // DISPLAYS
         in-out property <int> display-mode;
         in-out property <bool> app-wide;
+        in-out property <bool> app-strip;
         // GESTURES
         in-out property <bool> shake;
         in-out property <bool> shake-peek;
@@ -419,6 +420,15 @@ slint::slint! {
                                 title: "Every window of the app in use";
                                 detail: "Not just its front window";
                                 checked <=> root.app-wide;
+                                edited => { root.edited(); }
+                            }
+                        }
+                        Card {
+                            title: "APPS BEHIND THE BLUR";
+                            SwitchRow {
+                                title: "List the apps behind the blur";
+                                detail: "Click one on the blur to switch to it";
+                                checked <=> root.app-strip;
                                 edited => { root.edited(); }
                             }
                         }
@@ -959,6 +969,7 @@ fn push(ui: &SettingsWindow, s: &State) {
     ui.set_texture_strength(e.texture_strength as f32);
     ui.set_display_mode((view.displays.mode == DisplayMode::Global) as i32);
     ui.set_app_wide(view.rules.app_wide);
+    ui.set_app_strip(view.general.app_strip);
     let g = &view.gestures;
     ui.set_shake(g.shake_toggle);
     ui.set_shake_peek(g.shake_peek);
@@ -1008,6 +1019,7 @@ fn read(ui: &SettingsWindow, view: &mut Settings) {
     view.gradient.softness = round(ui.get_softness());
     view.displays.mode = if ui.get_display_mode() == 1 { DisplayMode::Global } else { DisplayMode::PerScreen };
     view.rules.app_wide = ui.get_app_wide();
+    view.general.app_strip = ui.get_app_strip();
     let g = &mut view.gestures;
     g.shake_toggle = ui.get_shake();
     g.shake_peek = ui.get_shake_peek();
