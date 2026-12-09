@@ -246,8 +246,14 @@ fn seconds(text: &str) -> Result<f64, String> {
 }
 
 /// Where the running Focal listens for the command line: a socket beside
-/// the settings file, readable only by its owner.
+/// the settings file, readable only by its owner. On Linux it goes in
+/// `$XDG_RUNTIME_DIR`, the XDG spec's place for sockets, or beside the
+/// settings file when that is unset.
 pub fn socket_path() -> PathBuf {
+    #[cfg(not(any(target_os = "macos", windows)))]
+    if let Some(dir) = crate::platform::xdg_runtime_dir() {
+        return dir.join("focal.sock");
+    }
     crate::settings::default_path().with_file_name("focal.sock")
 }
 
@@ -308,7 +314,7 @@ With no command, Focal starts. With one, it is sent to the running Focal.
 }
 
 /// The command line's help.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub const HELP: &str = help!(
     "The same commands work as URLs: open focal://blur/40
 ",
@@ -323,6 +329,15 @@ pub const HELP: &str = help!(
 ",
     "  ignore <program.exe>       ignore an app by its program file name
                              (unignore too)
+"
+);
+
+/// The command line's help.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub const HELP: &str = help!(
+    "The same commands work as URLs: xdg-open focal://blur/40
+",
+    "  ignore <app-id>            ignore an app by its app ID (unignore too)
 "
 );
 

@@ -1,5 +1,5 @@
 //! Global hotkeys as written in the settings file (ADR-011): `ctrl+alt+cmd+f`
-//! (`win` is the same modifier as `cmd`).
+//! (`win` and `super` are the same modifier as `cmd`).
 //! The adapter maps them to the OS's key codes and registers them.
 
 use std::fmt;
@@ -26,7 +26,7 @@ pub struct Hotkey {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
-    /// Command on macOS, the Windows key on Windows.
+    /// Command on macOS, the Windows key on Windows, Super on Linux.
     pub cmd: bool,
     pub key: Key,
 }
@@ -119,7 +119,7 @@ impl Hotkey {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 impl fmt::Display for Hotkey {
     /// macOS-style symbols, e.g. ⌃⌥⌘F.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -144,11 +144,13 @@ impl fmt::Display for Hotkey {
     }
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 impl fmt::Display for Hotkey {
-    /// Windows-style names, e.g. Ctrl+Alt+Shift+F.
+    /// Windows-style names, e.g. Ctrl+Alt+Shift+F (Linux desktops write
+    /// shortcuts the same way, with Super for the Windows key).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (on, name) in [(self.ctrl, "Ctrl+"), (self.alt, "Alt+"), (self.shift, "Shift+"), (self.cmd, "Win+")] {
+        let cmd = if cfg!(windows) { "Win+" } else { "Super+" };
+        for (on, name) in [(self.ctrl, "Ctrl+"), (self.alt, "Alt+"), (self.shift, "Shift+"), (self.cmd, cmd)] {
             if on {
                 f.write_str(name)?;
             }
@@ -178,10 +180,12 @@ mod tests {
         let hk = parse_hotkey("ctrl+alt+cmd+f").unwrap().unwrap();
         assert!(hk.ctrl && hk.alt && hk.cmd && !hk.shift);
         assert_eq!(hk.key, Key::Char('f'));
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         assert_eq!(hk.to_string(), "⌃⌥⌘F");
         #[cfg(windows)]
         assert_eq!(hk.to_string(), "Ctrl+Alt+Win+F");
+        #[cfg(not(any(target_os = "macos", windows)))]
+        assert_eq!(hk.to_string(), "Ctrl+Alt+Super+F");
         assert_eq!(parse_hotkey("Control + Option + Command + comma").unwrap().unwrap().key, Key::Char(','));
         assert_eq!(parse_hotkey("f13").unwrap().unwrap().key, Key::F(13));
     }
@@ -197,6 +201,7 @@ mod tests {
     #[test]
     fn win_is_cmd() {
         assert_eq!(parse_hotkey("ctrl+win+f"), parse_hotkey("ctrl+cmd+f"));
+        assert_eq!(parse_hotkey("ctrl+super+f"), parse_hotkey("ctrl+cmd+f"));
         let spec = parse_hotkey("ctrl+cmd+f").unwrap().unwrap().spec();
         assert_eq!(spec, format!("ctrl+{}+f", crate::platform::CMD_MODIFIER));
     }

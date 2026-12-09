@@ -20,16 +20,18 @@ fn main() {
         focal_windows::settings();
         return;
     }
-    // A `focal://` URL that should start Focal: on Windows each URL
-    // starts `focal.exe` with it, and a running Focal takes it over the
-    // pipe instead (macOS hands URLs to the running app itself).
+    // A `focal://` URL that should start Focal: on Windows and Linux each
+    // URL starts `focal` with it (Linux through xdg-open), and a running
+    // Focal takes it over the pipe or socket instead (macOS hands URLs to
+    // the running app itself).
     let mut url = None;
     // With a command, this is the command line talking to the running Focal.
     if !args.is_empty() {
         #[cfg(windows)]
         focal_windows::attach_console();
         let is_url = args.len() == 1 && args[0].to_ascii_lowercase().starts_with("focal:");
-        if !(cfg!(windows) && is_url && !cli::is_running()) {
+        let starts_focal = !cfg!(target_os = "macos") && is_url && !cli::is_running();
+        if !starts_focal {
             std::process::exit(cli::run(&args));
         }
         url = args.into_iter().next();
@@ -47,13 +49,23 @@ fn main() {
 
 /// One Focal per user: a second copy would stack a second set of overlays.
 fn single_instance() -> Result<File, String> {
-    let path = logger::log_path().with_file_name("focal.lock");
+    let path = lock_path();
     let file = File::create(&path).map_err(|e| format!("cannot create {}: {e}", path.display()))?;
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err("Focal is already running".into()),
         Err(TryLockError::Error(e)) => Err(format!("cannot lock {}: {e}", path.display())),
     }
+}
+
+/// The lock beside the log; on Linux in `$XDG_RUNTIME_DIR`, the XDG spec's
+/// place for it, unless that is unset.
+fn lock_path() -> std::path::PathBuf {
+    #[cfg(not(any(target_os = "macos", windows)))]
+    if let Some(dir) = focal_core::platform::xdg_runtime_dir() {
+        return dir.join("focal.lock");
+    }
+    logger::log_path().with_file_name("focal.lock")
 }
 
 #[cfg(target_os = "macos")]

@@ -375,11 +375,12 @@ mod tests {
     #[test]
     fn ignore_frontmost_round_trip() {
         let mut e = engine();
+        let defaults: Vec<String> = crate::platform::DEFAULT_IGNORED_APPS.iter().map(|a| a.to_string()).collect();
         let a = e.handle(Command::ToggleIgnoreFrontmost, Source::Hotkey);
-        assert_eq!(a, vec![Action::PersistIgnoredApps(vec![crate::platform::DEFAULT_IGNORED_APP.into(), "com.example.editor".into()])]);
+        assert_eq!(a, vec![Action::PersistIgnoredApps([defaults.clone(), vec!["com.example.editor".into()]].concat())]);
         assert_eq!(e.status().bypass, Some(Bypass::IgnoredApp("com.example.editor".into())));
         let a = e.handle(Command::ToggleIgnoreFrontmost, Source::Hotkey);
-        assert_eq!(a, vec![Action::PersistIgnoredApps(vec![crate::platform::DEFAULT_IGNORED_APP.into()])]);
+        assert_eq!(a, vec![Action::PersistIgnoredApps(defaults)]);
         assert_eq!(e.status().bypass, None);
     }
 
