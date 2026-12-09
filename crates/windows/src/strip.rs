@@ -186,7 +186,7 @@ fn description(path: &str) -> Option<String> {
         return None;
     }
     // Language and code page pairs: the first with a description wins.
-    for pair in words(ptr, len as usize / 2).chunks_exact(2) {
+    for pair in words(ptr, len as usize / 2).as_chunks::<2>().0 {
         let key = HSTRING::from(format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", pair[0], pair[1]));
         let mut text = std::ptr::null_mut();
         let mut chars = 0u32;
