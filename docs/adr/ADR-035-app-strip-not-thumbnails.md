@@ -34,3 +34,14 @@ Option 2, off by default: `general.app_strip`, the switch "List the apps behind 
 - Users ask for real previews often enough to justify option 3.
 - Apple offers window previews or per-window activation without a permission.
 - The strip is wanted on Windows, where DWM thumbnails need no permission (ADR-006 option 3).
+
+## Amendment: motion (2026-12-09)
+The first build changed the strip in one jump. Switching apps changes the list two or three times in quick succession, so it looked shaky. Now every change moves (`Motion` in `crates/macos/src/panel/strip.rs`):
+- **Showing and hiding.** The glass grows from a dot into a circle, then stretches to its width with a slight spring. The chips fade in from the middle out as the glass reaches them. Hiding reverses this, faster. The glass changes size rather than fading, because glass loses its blur below full opacity.
+- **Switching.** Chips are kept by app: they glide to their new places, new ones rise in, and leaving ones float off. A clicked chip lights up at once. A new change starts from wherever the last one had got to.
+- **Moving.** Between top and bottom, or to another display, the strip shrinks away and grows at the new place.
+- **Steadiness.** When there is briefly nothing to list mid-switch, the strip waits 0.3 s before it goes. It stays at the bottom while it can, rather than jumping back to the top. One extra look at the window list 0.12 s after a click lets the strip settle sooner.
+- **Cost.** It uses the panel's display-rate timer, which only runs during a change (about 0.25–0.6 s). Each step sets the frame and opacity of a few layer-backed views; nothing is laid out or redrawn.
+- **Reduce Motion.** Every change goes straight to its end.
+
+This replaces the consequence "The strip appears and goes at once".

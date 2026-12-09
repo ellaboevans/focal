@@ -98,7 +98,11 @@ pub fn behind(snapshot: &Snapshot, plan: &Plan) -> Option<Strip> {
 /// bar and Dock): centred along the top, or along the bottom if a sharp
 /// window (`clear`) is in the way at the top. `None` if both are taken:
 /// the strip is then left out rather than laid over the window in use.
-pub fn place(area: Rect, w: f64, h: f64, clear: &[Rect]) -> Option<Rect> {
+///
+/// `bottom_first`: the strip is at the bottom now. It stays there while
+/// it can, so switching between windows of different shapes doesn't make
+/// it jump up and down.
+pub fn place(area: Rect, w: f64, h: f64, clear: &[Rect], bottom_first: bool) -> Option<Rect> {
     if w + 2.0 * EDGE > area.w || h + 2.0 * EDGE > area.h {
         return None;
     }
@@ -107,7 +111,9 @@ pub fn place(area: Rect, w: f64, h: f64, clear: &[Rect]) -> Option<Rect> {
         let padded = Rect::new(r.x - GAP, r.y - GAP, r.w + 2.0 * GAP, r.h + 2.0 * GAP);
         clear.iter().all(|c| c.intersection_area(&padded) == 0.0)
     };
-    [area.y + EDGE, area.y + area.h - EDGE - h].into_iter().map(|y| Rect::new(x, y, w, h)).find(free)
+    let (top, bottom) = (area.y + EDGE, area.y + area.h - EDGE - h);
+    let order = if bottom_first { [bottom, top] } else { [top, bottom] };
+    order.into_iter().map(|y| Rect::new(x, y, w, h)).find(free)
 }
 
 #[cfg(test)]
@@ -222,18 +228,23 @@ mod tests {
         let (w, h) = (400.0, 44.0);
         let top = Rect::new(655.0, 44.0, w, h);
         let bottom = Rect::new(655.0, 988.0, w, h);
-        assert_eq!(place(area, w, h, &[]), Some(top));
+        assert_eq!(place(area, w, h, &[], false), Some(top));
         // A window lower down leaves the top free.
-        assert_eq!(place(area, w, h, &[Rect::new(100.0, 110.0, 1500.0, 700.0)]), Some(top));
+        assert_eq!(place(area, w, h, &[Rect::new(100.0, 110.0, 1500.0, 700.0)], false), Some(top));
         // So does one that leaves just the strip's height and the gaps.
-        assert_eq!(place(area, w, h, &[Rect::new(100.0, 92.0, 1500.0, 700.0)]), Some(top));
+        assert_eq!(place(area, w, h, &[Rect::new(100.0, 92.0, 1500.0, 700.0)], false), Some(top));
         // One reaching the top (or within the gap of the strip) moves it down.
-        assert_eq!(place(area, w, h, &[Rect::new(100.0, 38.0, 1500.0, 700.0)]), Some(bottom));
-        assert_eq!(place(area, w, h, &[Rect::new(100.0, 90.0, 1500.0, 700.0)]), Some(bottom));
+        assert_eq!(place(area, w, h, &[Rect::new(100.0, 38.0, 1500.0, 700.0)], false), Some(bottom));
+        assert_eq!(place(area, w, h, &[Rect::new(100.0, 90.0, 1500.0, 700.0)], false), Some(bottom));
         // A window beside the strip is not in its way.
-        assert_eq!(place(area, w, h, &[Rect::new(0.0, 38.0, 600.0, 1000.0)]), Some(top));
+        assert_eq!(place(area, w, h, &[Rect::new(0.0, 38.0, 600.0, 1000.0)], false), Some(top));
         // Top and bottom both taken, or a display too small: no strip.
-        assert_eq!(place(area, w, h, &[Rect::new(0.0, 38.0, 1710.0, 1000.0)]), None);
-        assert_eq!(place(Rect::new(0.0, 0.0, 380.0, 600.0), w, h, &[]), None);
+        assert_eq!(place(area, w, h, &[Rect::new(0.0, 38.0, 1710.0, 1000.0)], false), None);
+        assert_eq!(place(Rect::new(0.0, 0.0, 380.0, 600.0), w, h, &[], false), None);
+        // At the bottom already, it stays there while it is free...
+        assert_eq!(place(area, w, h, &[], true), Some(bottom));
+        assert_eq!(place(area, w, h, &[Rect::new(100.0, 110.0, 1500.0, 700.0)], true), Some(bottom));
+        // ...and goes up when a window reaches the bottom.
+        assert_eq!(place(area, w, h, &[Rect::new(100.0, 400.0, 1500.0, 638.0)], true), Some(top));
     }
 }

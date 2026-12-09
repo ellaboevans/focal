@@ -140,6 +140,10 @@ struct Controller {
     strip: AppStrip,
     strip_shown: Option<focal_core::strip::Strip>,
     strip_below: Option<u64>,
+    /// The strip is along the bottom (it stays there while it can).
+    strip_bottom: bool,
+    /// Hides the strip once there has been nothing to list for a moment.
+    strip_hide_timer: Option<Retained<NSTimer>>,
 }
 
 struct DragWatch {
@@ -240,6 +244,12 @@ pub fn panel_action(action: PanelAction) {
 
 /// How long an app gets to come forward before it is asked again.
 const ACTIVATE_WAIT: f64 = 0.35;
+/// How long the strip waits, with nothing to list, before it goes.
+const STRIP_GRACE: f64 = 0.3;
+/// After a click in the strip, look at the windows again this soon: the
+/// app's windows come up a moment after it activates, and the strip
+/// settles sooner than the next regular look (`TICK`).
+const STRIP_SETTLE: f64 = 0.12;
 
 /// An app of the strip was clicked: bring it forward, every window, as
 /// the Dock and the app switcher do. (One window of it can't be picked:
@@ -247,8 +257,17 @@ const ACTIVATE_WAIT: f64 = 0.35;
 pub fn strip_clicked(pid: i32) {
     let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else { return };
     let name = app.localizedName().map(|n| n.to_string()).unwrap_or_default();
+    // Lit at once, after this click is handled: the chip is still tracking
+    // the mouse now.
+    DispatchQueue::main().exec_async(move || {
+        with(|c| c.strip.chosen(pid));
+    });
     let sent = app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
     log::info!("app strip: switching to {name} (pid {pid}, request sent: {sent})");
+    let settle = RcBlock::new(|_t: NonNull<NSTimer>| {
+        with(Controller::request_observation);
+    });
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(STRIP_SETTLE, false, &settle) };
     // macOS may turn down a request from an app that is not in front
     // (cooperative activation, macOS 14 and later; S9). Opening the app
     // again, as a click on its Dock icon does, always brings it forward.
@@ -507,13 +526,44 @@ impl Controller {
     fn update_strip(&mut self, plan: &focal_core::Plan) {
         let wanted = self.engine.settings().general.app_strip;
         let model = wanted.then(|| focal_core::strip::behind(self.engine.snapshot(), plan)).flatten();
-        if model.is_none() || model != self.strip_shown || self.strip.look_changed() {
+        if model.is_none() || model != self.strip_shown || self.strip.look_changed() || self.strip.stale() {
             self.strip_below = model.as_ref().and_then(|m| self.lay_out_strip(m));
             self.strip_shown = model;
         }
-        if self.strip_below.is_none() {
-            self.strip.hide();
+        if self.strip_below.is_some() {
+            if let Some(t) = self.strip_hide_timer.take() {
+                t.invalidate();
+            }
+            return;
         }
+        // Turned off, or the blur is going: the strip goes with it.
+        if !wanted || !self.engine.active() {
+            if let Some(t) = self.strip_hide_timer.take() {
+                t.invalidate();
+            }
+            self.hide_strip();
+            return;
+        }
+        // Switching apps passes through a moment with nothing to list (the
+        // new app is in front, its windows not yet), for an observation or
+        // two. The strip waits that out instead of blinking.
+        if self.strip_hide_timer.is_none() && self.strip.is_showing() {
+            let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+                with(|c| {
+                    c.strip_hide_timer = None;
+                    if c.strip_below.is_none() {
+                        c.hide_strip();
+                    }
+                });
+            });
+            self.strip_hide_timer = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(STRIP_GRACE, false, &block) });
+        }
+    }
+
+    fn hide_strip(&mut self) {
+        self.strip.hide();
+        // Shown again later, it starts along the top.
+        self.strip_bottom = false;
     }
 
     /// Draw `model`'s apps and put the strip where it fits. Returns the
@@ -539,12 +589,13 @@ impl Controller {
         }
         let screen = self.screens.iter().find(|s| s.id == model.display)?;
         let area = displays::usable(self.mtm, screen)?;
-        let (w, h) = self.strip.set(&apps);
-        let Some(frame) = focal_core::strip::place(area, w, h, &model.clear) else {
+        let (w, h) = self.strip.prepare(&apps);
+        let Some(frame) = focal_core::strip::place(area, w, h, &model.clear, self.strip_bottom) else {
             log::debug!("app strip: no room on display {} beside the window in use", model.display);
             return None;
         };
-        self.strip.move_to(displays::to_cocoa(screen, frame));
+        self.strip_bottom = frame.y + frame.h / 2.0 > area.y + area.h / 2.0;
+        self.strip.show(displays::to_cocoa(screen, frame));
         log::debug!("app strip: {:?} on display {} at {frame:?}", apps.iter().map(|a| (a.name.as_str(), a.windows)).collect::<Vec<_>>(), model.display);
         Some(model.below)
     }
@@ -1177,7 +1228,10 @@ impl Controller {
             d.close();
         }
         // Laid out again for the new displays at the next observation.
-        self.strip.hide();
+        self.strip.hide_now();
+        if let Some(t) = self.strip_hide_timer.take() {
+            t.invalidate();
+        }
         self.strip_shown = None;
         self.strip_below = None;
         self.screens = displays::screens(self.mtm);
@@ -1250,6 +1304,8 @@ pub fn run() {
         strip: AppStrip::new(mtm),
         strip_shown: None,
         strip_below: None,
+        strip_bottom: false,
+        strip_hide_timer: None,
     };
     controller.update_sampler();
     controller.engine.set_environment(display_environment());
