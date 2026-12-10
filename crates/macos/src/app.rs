@@ -89,6 +89,8 @@ struct Controller {
     /// The active Space changed: pick each display's overlay pair again
     /// at the next observation.
     space_changed: bool,
+    /// Mission Control is open: the blur is paused.
+    mission_control: bool,
     /// A Space is sliding: observations change nothing until it ends.
     sliding: bool,
     /// Effect and accent from the last render, for fade frames.
@@ -924,6 +926,7 @@ impl Controller {
             DispatchQueue::main().exec_async(move || {
                 let again = with(|c| {
                     c.query_in_flight = false;
+                    c.follow_mission_control(obs.mission_control);
                     if c.wait_for_slide(&obs.desktop) {
                         return false;
                     }
@@ -1121,6 +1124,17 @@ impl Controller {
         self.request_observation();
     }
 
+    /// Pause the blur while Mission Control is open (`Suspension::MissionControl`).
+    fn follow_mission_control(&mut self, open: bool) {
+        if std::mem::replace(&mut self.mission_control, open) == open {
+            return;
+        }
+        log::debug!("Mission Control {}", if open { "opened: pausing the blur" } else { "closed" });
+        let command = if open { Command::Suspend(Suspension::MissionControl) } else { Command::Resume(Suspension::MissionControl) };
+        self.handle(command, Source::System);
+        self.update_status(false);
+    }
+
     /// Whether a Space is sliding (`desktop` from the window list). If so,
     /// change nothing until it ends: mid-slide the list mixes both Spaces'
     /// windows, so a plan would place overlays against windows that are
@@ -1284,6 +1298,7 @@ pub fn run() {
         screens,
         overlays,
         space_changed: false,
+        mission_control: false,
         sliding: false,
         drawn: None,
         frame_timer: None,

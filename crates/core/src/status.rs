@@ -23,6 +23,7 @@ pub fn describe(status: &Status) -> String {
             Suspension::Peek => "Peeking behind the blur",
             Suspension::FileDrag => "Paused: dragging a file",
             Suspension::CornerPeek => "Peeking: move out of the corner to blur again",
+            Suspension::MissionControl => "Paused: Mission Control is open",
         }
         .into();
     }
@@ -124,6 +125,7 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
             Suspension::Peek => "peek",
             Suspension::FileDrag => "file-drag",
             Suspension::CornerPeek => "corner-peek",
+            Suspension::MissionControl => "mission-control",
         })
         .collect();
     let frontmost = status.frontmost.as_ref().map(|a| {

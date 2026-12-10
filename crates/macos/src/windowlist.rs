@@ -6,7 +6,7 @@ use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CFArray, CFString};
 use objc2_core_graphics::{
     CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer,
-    kCGWindowNumber, kCGWindowOwnerPID,
+    kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, ns_string};
 
@@ -30,6 +30,22 @@ pub struct Observation {
     /// Display-sized windows below the normal level (wallpapers): they
     /// show when a Space is sliding (`focal_core::space_sliding`).
     pub desktop: Vec<Rect>,
+    /// Mission Control (or App Exposé) is open: see `is_mission_control`.
+    pub mission_control: bool,
+}
+
+/// The level of Mission Control's shield: the display-sized window it
+/// puts over everything but the Dock while it's open (`ExposeShieldWindow`;
+/// window names need a permission, but owner, level and bounds don't).
+const SHIELD_LEVEL: f64 = 19.0;
+
+/// Whether a window is Mission Control's shield. It belongs to
+/// WindowManager (the Dock on older macOS), one level below the Dock's
+/// own full-screen window.
+fn is_mission_control(owner: Option<&str>, layer: f64, frame: Option<Rect>) -> bool {
+    layer == SHIELD_LEVEL
+        && matches!(owner, Some("WindowManager" | "Dock"))
+        && frame.is_some_and(|f| f.w >= DESKTOP_MIN && f.h >= DESKTOP_MIN)
 }
 
 fn key(k: &CFString) -> &NSString {
@@ -54,6 +70,7 @@ pub fn observe(own_pid: i32) -> Observation {
     let (k_num, k_pid, k_layer, k_alpha, k_bounds) = unsafe {
         (key(kCGWindowNumber), key(kCGWindowOwnerPID), key(kCGWindowLayer), key(kCGWindowAlpha), key(kCGWindowBounds))
     };
+    let k_owner = unsafe { key(kCGWindowOwnerName) };
     for d in array.iter() {
         let (Some(num), Some(pid), Some(layer)) = (number(&d, k_num), number(&d, k_pid), number(&d, k_layer)) else {
             continue;
@@ -75,6 +92,10 @@ pub fn observe(own_pid: i32) -> Observation {
             continue;
         }
         if layer != 0.0 {
+            if layer == SHIELD_LEVEL && !obs.mission_control {
+                let owner = d.objectForKey(k_owner).and_then(|o| o.downcast::<NSString>().ok()).map(|o| o.to_string());
+                obs.mission_control = is_mission_control(owner.as_deref(), layer, bounds());
+            }
             continue;
         }
         obs.stack.push(num as u64);
@@ -164,7 +185,19 @@ pub fn directly_below(stack: &[u64], target: u64, me: u64, ours: &[u64]) -> bool
 
 #[cfg(test)]
 mod tests {
-    use super::directly_below;
+    use super::{directly_below, is_mission_control};
+    use focal_core::Rect;
+
+    #[test]
+    fn recognises_mission_controls_shield() {
+        let screen = Some(Rect::new(0.0, 0.0, 1710.0, 1112.0));
+        assert!(is_mission_control(Some("WindowManager"), 19.0, screen));
+        assert!(is_mission_control(Some("Dock"), 19.0, screen), "older macOS");
+        assert!(!is_mission_control(Some("Dock"), 20.0, screen), "the Dock's own full-screen window");
+        assert!(!is_mission_control(Some("WindowManager"), 14.0, Some(Rect::new(0.0, 0.0, 1710.0, 226.0))), "the Spaces bar");
+        assert!(!is_mission_control(Some("WindowManager"), 19.0, Some(Rect::new(10.0, 10.0, 200.0, 120.0))), "a small window");
+        assert!(!is_mission_control(Some("Some App"), 19.0, screen));
+    }
 
     #[test]
     fn below_check_allows_our_other_overlays_in_between() {

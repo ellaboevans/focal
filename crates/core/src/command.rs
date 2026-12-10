@@ -29,6 +29,11 @@ pub enum Suspension {
     FileDrag,
     /// The pointer is in the Corner Peek corner (ADR-022). Never persisted.
     CornerPeek,
+    /// Mission Control is open (macOS). Once a window is dragged there, the
+    /// system draws the windows and wallpaper where a behind-window blur
+    /// can't see them, so the blur would turn into a flat sheet over the
+    /// whole screen. Mission Control is for picking windows anyway.
+    MissionControl,
 }
 
 #[derive(Clone, Debug, PartialEq)]
