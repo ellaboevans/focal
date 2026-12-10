@@ -15,6 +15,7 @@ mod overlay;
 mod pointer;
 mod remote;
 mod settings_window;
+mod strip;
 mod texture;
 mod tray;
 mod windowlist;

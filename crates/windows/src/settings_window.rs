@@ -258,6 +258,7 @@ slint::slint! {
         // DISPLAYS
         in-out property <int> display-mode;
         in-out property <bool> app-wide;
+        in-out property <bool> app-strip;
         // GESTURES
         in-out property <bool> shake;
         in-out property <bool> shake-peek;
@@ -419,6 +420,15 @@ slint::slint! {
                                 title: "Every window of the app in use";
                                 detail: "Not just its front window";
                                 checked <=> root.app-wide;
+                                edited => { root.edited(); }
+                            }
+                        }
+                        Card {
+                            title: "APPS BEHIND THE BLUR";
+                            SwitchRow {
+                                title: "List the apps behind the blur";
+                                detail: "Click one on the blur to switch to it";
+                                checked <=> root.app-strip;
                                 edited => { root.edited(); }
                             }
                         }
@@ -646,7 +656,7 @@ struct State {
     prefs: Preferences,
     dark: bool,
     /// The text of our last write, to tell it from changes made elsewhere.
-    written: Option<String>,
+    written: focal_core::controller::SaveEcho,
     write_pending: bool,
     confirming: Option<&'static str>,
     reset_timer: slint::Timer,
@@ -723,7 +733,7 @@ fn show() -> Result<(), slint::PlatformError> {
         current,
         prefs,
         dark,
-        written: None,
+        written: Default::default(),
         write_pending: false,
         confirming: None,
         reset_timer: slint::Timer::default(),
@@ -896,7 +906,7 @@ fn commit(ui: &SettingsWindow, state: &Rc<RefCell<State>>, mut next: Settings) {
             let mut s = st.borrow_mut();
             s.write_pending = false;
             match s.file.write_all(&s.current) {
-                Ok(text) => s.written = Some(text),
+                Ok(text) => s.written.saved(text),
                 Err(e) => log::error!("could not save settings: {e}"),
             }
         });
@@ -909,7 +919,7 @@ fn external_changes(ui: &SettingsWindow, state: &Rc<RefCell<State>>, rx: &Receiv
     let mut changed = dark != s.dark;
     s.dark = dark;
     if let Some(text) = rx.try_iter().last()
-        && s.written.as_deref() != Some(text.as_str())
+        && !s.written.is_echo(&text)
         && !s.write_pending
     {
         match settings::parse(&text) {
@@ -959,6 +969,7 @@ fn push(ui: &SettingsWindow, s: &State) {
     ui.set_texture_strength(e.texture_strength as f32);
     ui.set_display_mode((view.displays.mode == DisplayMode::Global) as i32);
     ui.set_app_wide(view.rules.app_wide);
+    ui.set_app_strip(view.general.app_strip);
     let g = &view.gestures;
     ui.set_shake(g.shake_toggle);
     ui.set_shake_peek(g.shake_peek);
@@ -1008,6 +1019,7 @@ fn read(ui: &SettingsWindow, view: &mut Settings) {
     view.gradient.softness = round(ui.get_softness());
     view.displays.mode = if ui.get_display_mode() == 1 { DisplayMode::Global } else { DisplayMode::PerScreen };
     view.rules.app_wide = ui.get_app_wide();
+    view.general.app_strip = ui.get_app_strip();
     let g = &mut view.gestures;
     g.shake_toggle = ui.get_shake();
     g.shake_peek = ui.get_shake_peek();

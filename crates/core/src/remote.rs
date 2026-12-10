@@ -303,6 +303,8 @@ With no command, Focal starts. With one, it is sent to the running Focal.
   gradient top|bottom|left|right|off
   app-wide on|off|toggle     keep every window of the app in use sharp
                              (also: reveal-all)
+  app-strip on|off|toggle    list the apps behind the blur in a strip on
+                             it; click one to switch to it (also: strip)
   peek <seconds>             see behind the blur for a moment
   corner <corner|off>        Corner Peek: top-left, top-right, bottom-left
                              or bottom-right

@@ -135,7 +135,9 @@ fn serve(pipe: HANDLE, main: isize) {
         Err(e) => json!({ "ok": false, "error": format!("could not read the request: {e}") }),
     };
     let _ = writeln!(&*file, "{reply}");
-    let _ = (&*file).flush();
+    // Wait until the client has read the reply: DisconnectNamedPipe drops
+    // what it hasn't read. (File::flush does nothing on Windows.)
+    let _ = file.sync_all();
 }
 
 fn answer(line: &str, main: isize) -> Value {

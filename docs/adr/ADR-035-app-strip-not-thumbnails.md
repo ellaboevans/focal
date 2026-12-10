@@ -45,3 +45,21 @@ The first build changed the strip in one jump. Switching apps changes the list t
 - **Reduce Motion.** Every change goes straight to its end.
 
 This replaces the consequence "The strip appears and goes at once".
+
+## Amendment: Windows (2026-12-09)
+The strip now ships on Windows too, with the same design (`crates/windows/src/strip.rs`). The choice of model is unchanged, but two of the macOS limits don't apply there:
+- **A click raises one window.** Windows needs no permission to bring a window forward. A click raises the app's window nearest the front behind the blur (`StripApp::window`), the way a taskbar click does. It uses `SetForegroundWindow`: Focal's process has just taken the click, so the foreground rules allow it. `SwitchToThisWindow` is the fallback.
+- **Names.** Each app is named by its program's description ("Google Chrome"), as Task Manager shows it. Store apps all run in the Application Frame Host, so for those it is the window's title. Window titles need no permission on Windows.
+
+How it is built:
+- **Window and stacking.** A small non-activating tool window, ordered directly below the window in use, like the overlay (ADR-006). The overlay's placement check passes over the strip, so the two don't swap places on every observation. When the window in use runs as administrator, Windows won't order anything below it, so there is no strip (as there is no blur).
+- **Drawing.** Windows.UI.Composition. The glass is the host backdrop under a tint, clipped to a pill whose size and corner radius follow the glass on the compositor (expression animations). Each chip's icon, name and count are drawn once with Direct2D and DirectWrite into a drawing surface; hover and the lit state are colour animations on a brush behind it.
+- **Motion.** The same motions as on macOS, as Composition keyframe animations. These run on the system compositor, not Focal's thread, and a new one starts from wherever the last had got to. With Windows' animation effects off, every change goes straight to its end.
+- **Clicks.** At rest the window has a rounded region, so only the pill takes clicks. During a motion the window is briefly a little wider than the pill.
+
+Known gaps:
+- Narrator reads the window's title ("Apps behind the blur: …"), but the chips are not separate UI Automation elements yet. There are no tooltips.
+- Store apps (Settings, Calculator…) all run in one host process, so they share one chip, named and drawn after the one nearest the front.
+- During a motion the window is a little wider than the pill, so for that moment a click just beside the pill lands on the strip and does nothing.
+
+This replaces the consequence "Windows and Linux have no strip" for Windows. Linux still has none.

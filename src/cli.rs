@@ -23,9 +23,12 @@ pub fn run(args: &[String]) -> i32 {
     }
     // `focal blur 40`, `focal blur/40` and `focal focal://blur/40` all work.
     let command = args.join("/");
-    let quiet_ok = match remote::parse(&command) {
-        Ok(request) => request != remote::Request::Status,
-        Err(e) => return fail(&e, 2),
+    // A command this copy doesn't know may be one a newer Focal knows (the
+    // command line on the PATH can be older than the Focal running), so
+    // it is still sent, and Focal has the last word.
+    let (quiet_ok, unknown) = match remote::parse(&command) {
+        Ok(request) => (request != remote::Request::Status, None),
+        Err(e) => (true, Some(e)),
     };
     match send(&command) {
         Ok(status) => {
@@ -34,7 +37,13 @@ pub fn run(args: &[String]) -> i32 {
             }
             0
         }
-        Err(e) => fail(&e, 1),
+        Err(e) => match unknown {
+            // Focal isn't running (or couldn't be asked): say what's wrong
+            // with the command, as before.
+            Some(unknown) if e == not_running() => fail(&unknown, 2),
+            Some(_) => fail(&e, 2),
+            None => fail(&e, 1),
+        },
     }
 }
 

@@ -17,7 +17,7 @@ use focal_core::settings::{self, SettingsFile};
 use focal_core::{Action, Bypass, Command, Engine, Snapshot, Source, Suspension, Target};
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Compositor;
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
@@ -32,6 +32,7 @@ use crate::overlay::{self, DisplayOverlays, Sweep};
 use crate::tray::{self, Item, Tray};
 use crate::windowlist::{self, Kind};
 use crate::remote::{WM_REMOTE, WM_REMOTE_QUIT};
+use crate::strip::{self, Strip};
 use crate::{hotkeys, login, pointer, remote};
 
 const MAIN_CLASS: PCWSTR = w!("FocalMain");
@@ -49,6 +50,14 @@ const TIMER_SAVE: usize = 7;
 const TIMER_PEEK: usize = 8;
 /// Pointer sampling for the gestures (fast while it moves, slow when still).
 const TIMER_SAMPLE: usize = 9;
+/// Hide the app strip once there has been nothing to list for a moment.
+/// (`strip::TIMER`, 10, ends its motions.)
+const TIMER_STRIP_GRACE: usize = 11;
+/// Look again when a clicked chip's lit time is over.
+const TIMER_STRIP_LIT: usize = 12;
+/// How long the strip waits, with nothing to list, before it goes (ms):
+/// switching apps passes through a moment with nothing to list.
+const STRIP_GRACE_MS: u32 = 300;
 
 /// Windows often reports a new foreground window before raising it (spike
 /// S5): look again this long after each foreground change (ms).
@@ -99,6 +108,16 @@ struct Controller {
     reveal_from: Option<Sweep>,
     /// A drag is on and the blur is hidden for it.
     file_drag: bool,
+    /// The strip of apps behind the blur (ADR-035), what it was last laid
+    /// out for, and the window it sits below while it shows.
+    strip: Option<Strip>,
+    strip_shown: Option<focal_core::strip::Strip>,
+    strip_below: Option<u64>,
+    /// The strip is along the bottom (it stays there while it can).
+    strip_bottom: bool,
+    strip_grace: bool,
+    /// Apps' names for the strip, by process.
+    app_names: HashMap<i32, String>,
 }
 
 /// Whether the blur shows and hides by growing from the pointer: chosen,
@@ -254,6 +273,9 @@ impl Controller {
                 for d in &self.overlays {
                     d.close();
                 }
+                if let Some(s) = &mut self.strip {
+                    s.close();
+                }
                 log::info!("quit");
                 unsafe { PostQuitMessage(0) };
             }
@@ -261,7 +283,7 @@ impl Controller {
     }
 
     fn ours(&self) -> Vec<HWND> {
-        self.overlays.iter().flat_map(DisplayOverlays::hwnds).collect()
+        self.overlays.iter().flat_map(DisplayOverlays::hwnds).chain(self.strip.as_ref().map(|s| s.hwnd)).collect()
     }
 
     /// Read the screen into the engine and draw the plan.
@@ -283,6 +305,7 @@ impl Controller {
             Some(windowlist::app(windowlist::pid_of(fg)))
         };
         self.app_ids.retain(|pid, _| windows.iter().any(|w| w.pid == *pid));
+        self.app_names.retain(|pid, _| windows.iter().any(|w| w.pid == *pid));
         let mut app_ids = std::collections::BTreeMap::new();
         for w in &windows {
             if let Some(id) = self.app_ids.entry(w.pid).or_insert_with(|| windowlist::exe_name(w.pid)) {
@@ -329,8 +352,137 @@ impl Controller {
         if sweep_started && let Some(p) = pointer::read() {
             self.reveal_from = Some(Sweep::new((f64::from(p.x), f64::from(p.y)), p.scale, &self.screens));
         }
+        self.update_strip(&plan);
         self.draw(true);
         self.update_status();
+    }
+
+    /// Show the apps behind the blur, or hide the strip: it is off, there
+    /// is no blur, or nothing is behind it.
+    fn update_strip(&mut self, plan: &focal_core::Plan) {
+        if self.strip.is_none() {
+            return;
+        }
+        let wanted = self.engine.settings().general.app_strip;
+        let model = wanted.then(|| focal_core::strip::behind(self.engine.snapshot(), plan)).flatten();
+        let look = model.as_ref().and_then(|m| self.strip_look(m.display));
+        let (relook, stale) =
+            self.strip.as_ref().map_or((false, false), |s| (look.is_some_and(|l| s.look_changed(l)), s.stale() || s.lost()));
+        if model.is_none() || model != self.strip_shown || relook || stale {
+            self.strip_below = match (&model, look) {
+                (Some(m), Some(l)) => self.lay_out_strip(m, l),
+                _ => None,
+            };
+            self.strip_shown = model;
+        }
+        if self.strip_below.is_some() {
+            if std::mem::take(&mut self.strip_grace) {
+                unsafe {
+                    let _ = KillTimer(Some(self.main), TIMER_STRIP_GRACE);
+                }
+            }
+            return;
+        }
+        // Turned off, or the blur is going: the strip goes with it.
+        if !wanted || !self.engine.active() {
+            if std::mem::take(&mut self.strip_grace) {
+                unsafe {
+                    let _ = KillTimer(Some(self.main), TIMER_STRIP_GRACE);
+                }
+            }
+            self.hide_strip();
+            return;
+        }
+        // Wait out a moment with nothing to list instead of blinking.
+        if !self.strip_grace && self.strip.as_ref().is_some_and(Strip::is_showing) {
+            self.strip_grace = true;
+            unsafe { SetTimer(Some(self.main), TIMER_STRIP_GRACE, STRIP_GRACE_MS, None) };
+        }
+    }
+
+    fn hide_strip(&mut self) {
+        if let Some(s) = &mut self.strip {
+            s.hide();
+        }
+        // Shown again later, it starts along the top.
+        self.strip_bottom = false;
+    }
+
+    /// How the strip is drawn on display `display`.
+    fn strip_look(&self, display: u32) -> Option<strip::Look> {
+        let screen = self.screens.iter().find(|s| s.id == display)?;
+        let env = self.engine.environment();
+        Some(strip::Look { dark: env.dark, contrast: env.increase_contrast, solid: env.reduce_transparency, scale: screen.scale })
+    }
+
+    /// Draw `model`'s apps and put the strip where it fits. Returns the
+    /// window to order it below, or `None` if there is no room for it.
+    fn lay_out_strip(&mut self, model: &focal_core::strip::Strip, look: strip::Look) -> Option<u64> {
+        let entries: Vec<strip::Entry> = model
+            .apps
+            .iter()
+            .map(|a| {
+                let window = HWND(a.window as *mut _);
+                // Store apps share one host process: name them from their
+                // front window each time rather than once for the process.
+                let name = if windowlist::hosts_store_apps(a.pid) {
+                    windowlist::display_name(a.pid, window)
+                } else {
+                    self.app_names.entry(a.pid).or_insert_with(|| windowlist::display_name(a.pid, window)).clone()
+                };
+                strip::Entry { pid: a.pid, window: a.window, name, windows: a.windows }
+            })
+            .collect();
+        // Windows won't order the strip below a window that runs as
+        // administrator (as with the overlay): leave it out.
+        if windowlist::elevated(HWND(model.below as *mut _)) {
+            return None;
+        }
+        let screen = *self.screens.iter().find(|s| s.id == model.display)?;
+        let area = displays::to_rect(screen.work);
+        let strip = self.strip.as_mut()?;
+        let (w, h) = strip.prepare(&entries, look);
+        let Some(frame) = focal_core::strip::place(area, w, h, &model.clear, self.strip_bottom) else {
+            log::debug!("app strip: no room on display {} beside the window in use", model.display);
+            strip.discard();
+            return None;
+        };
+        self.strip_bottom = frame.y + frame.h / 2.0 > area.y + area.h / 2.0;
+        let (left, top) = (frame.x.round() as i32, frame.y.round() as i32);
+        strip.show(RECT { left, top, right: left + w as i32, bottom: top + h as i32 });
+        log::debug!(
+            "app strip: {:?} on display {} at {frame:?}",
+            entries.iter().map(|e| (e.name.as_str(), e.windows)).collect::<Vec<_>>(),
+            model.display
+        );
+        Some(model.below)
+    }
+
+    /// A mouse message on the strip: a click on a chip raises its app's
+    /// front window behind the blur. Our process just took the click, so
+    /// Windows lets it bring a window to the front.
+    fn strip_mouse(&mut self, msg: u32, x: i32, y: i32) {
+        let Some(strip) = &mut self.strip else { return };
+        let Some((pid, window)) = strip.mouse(msg, x, y) else { return };
+        strip.chosen(pid);
+        // Look again once the chip's lit time is over, so it dims even if
+        // nothing else changes (the window didn't come forward).
+        unsafe { SetTimer(Some(self.main), TIMER_STRIP_LIT, (strip::CHOSEN_TIME * 1000.0) as u32 + 50, None) };
+        let hwnd = HWND(window as *mut _);
+        let name = self.app_names.get(&pid).cloned().unwrap_or_default();
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let raised = SetForegroundWindow(hwnd).as_bool();
+            log::info!("app strip: switching to {name} (window {window:#x}, raised: {raised})");
+            if !raised {
+                // What Alt-Tab uses; it gets through where the foreground
+                // rules turn a plain request down.
+                SwitchToThisWindow(hwnd, true);
+            }
+        }
+        observe_soon();
     }
 
     fn toggle_hint(&self) -> Option<String> {
@@ -422,9 +574,20 @@ impl Controller {
         let now = self.now();
         let plan = self.engine.plan();
         let reveal = self.reveal_from.filter(|_| sweeps(self.engine.settings()));
+        // The strip sits between an overlay and its window. In Global mode
+        // every display's overlay goes below the same window, so they sit
+        // between each other too: all of ours are passed over.
+        let between = self.ours();
         for d in &self.overlays {
             let mask = plan.overlays.iter().find(|o| o.display == d.display).map_or(&[][..], |o| o.mask.as_slice());
-            d.draw(now, &plan.effect, self.accent, mask, reveal, reorder);
+            d.draw(now, &plan.effect, self.accent, mask, reveal, reorder, &between);
+        }
+        if let (Some(below), Some(strip)) = (self.strip_below, &mut self.strip)
+            && !strip.place(below)
+        {
+            // The window in use runs as administrator: no strip below it.
+            self.strip_below = None;
+            self.strip_shown = None;
         }
         let animating = self.overlays.iter().any(|d| d.fader.animating(now));
         if animating != self.animating {
@@ -473,6 +636,12 @@ impl Controller {
         for d in self.overlays.drain(..) {
             d.close();
         }
+        // Laid out again for the new displays at the next observation.
+        if let Some(s) = &mut self.strip {
+            s.hide_now();
+        }
+        self.strip_shown = None;
+        self.strip_below = None;
         self.screens = displays::screens();
         self.overlays = build_overlays(&self.compositor, self.instance, &self.screens);
         log::info!("overlays rebuilt for {} display(s)", self.screens.len());
@@ -538,8 +707,19 @@ impl Controller {
             },
             TIMER_PEEK => self.handle(Command::Resume(Suspension::Peek), self.peek_source),
             TIMER_SAMPLE => self.sample(),
+            TIMER_STRIP_GRACE => {
+                self.strip_grace = false;
+                if self.strip_below.is_none() {
+                    self.hide_strip();
+                }
+            }
+            strip::TIMER => {
+                if let Some(s) = &mut self.strip {
+                    s.motion_done();
+                }
+            }
             // One-shot timers: observe once more.
-            TIMER_FOLLOW_UP | TIMER_OBSERVE => self.observe(),
+            TIMER_FOLLOW_UP | TIMER_OBSERVE | TIMER_STRIP_LIT => self.observe(),
             _ => {}
         }
     }
@@ -572,12 +752,12 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
     match msg {
         WM_TIMER => {
             let id = wparam.0;
-            if matches!(id, TIMER_FOLLOW_UP | TIMER_OBSERVE | TIMER_GRACE | TIMER_REBUILD | TIMER_SAVE | TIMER_PEEK) {
+            if matches!(id, TIMER_FOLLOW_UP | TIMER_OBSERVE | TIMER_GRACE | TIMER_REBUILD | TIMER_SAVE | TIMER_PEEK | TIMER_STRIP_GRACE | TIMER_STRIP_LIT | strip::TIMER) {
                 unsafe {
                     let _ = KillTimer(Some(hwnd), id);
                 }
             }
-            if with(|c| c.timer(id)).is_none() && !matches!(id, TIMER_FRAME | TIMER_TICK | TIMER_SAMPLE) {
+            if with(|c| c.timer(id)).is_none() && !matches!(id, TIMER_FRAME | TIMER_TICK | TIMER_SAMPLE | TIMER_STRIP_GRACE | strip::TIMER) {
                 observe_soon();
             }
             LRESULT(0)
@@ -666,6 +846,23 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
     }
 }
 
+/// The app strip takes clicks, but never focus.
+unsafe extern "system" fn strip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEMOVE | strip::WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_CAPTURECHANGED => {
+            // Signed: with the mouse captured, a point can be left of or
+            // above the window.
+            let (x, y) = (i32::from((lparam.0 & 0xffff) as u16 as i16), i32::from(((lparam.0 >> 16) & 0xffff) as u16 as i16));
+            with(|c| c.strip_mouse(msg, x, y));
+            LRESULT(0)
+        }
+        // Positions are set by Focal for each display's scale.
+        WM_DPICHANGED => LRESULT(0),
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
 fn register_class(instance: HINSTANCE, name: PCWSTR, proc: WNDPROC) -> Result<()> {
     let wc = WNDCLASSW { lpfnWndProc: proc, hInstance: instance, lpszClassName: name, ..Default::default() };
     if unsafe { RegisterClassW(&wc) } == 0 {
@@ -700,6 +897,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
     let instance: HINSTANCE = unsafe { GetModuleHandleW(None)? }.into();
     register_class(instance, MAIN_CLASS, Some(main_proc))?;
     register_class(instance, overlay::CLASS, Some(overlay_proc))?;
+    strip::register(instance, Some(strip_proc))?;
     // Hidden, top-level (not message-only) so it gets broadcasts such as
     // WM_DISPLAYCHANGE and WM_SETTINGCHANGE.
     let main = unsafe {
@@ -714,6 +912,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
     let settings_rx = file.watch();
     let screens = displays::screens();
     let overlays = build_overlays(&compositor, instance, &screens);
+    let strip = Strip::new(&compositor, instance, main).inspect_err(|e| log::warn!("app strip unavailable: {e}")).ok();
     let prefs = Preferences::new();
     let mut engine = Engine::new(settings, resolved);
     engine.set_environment(prefs.environment());
@@ -750,6 +949,12 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
         pointer_moved_ms: 0.0,
         reveal_from: None,
         file_drag: false,
+        strip,
+        strip_shown: None,
+        strip_below: None,
+        strip_bottom: false,
+        strip_grace: false,
+        app_names: HashMap::new(),
     };
     APP.with(|a| *a.borrow_mut() = Some(controller));
 

@@ -2,9 +2,11 @@
 //! where on the blur a strip listing them fits. Both are pure functions of
 //! the snapshot and the plan, so the adapter only draws.
 //!
-//! The strip lists apps, not windows: telling an app's windows apart needs
-//! their titles or pictures (Screen Recording), and raising one of them
-//! needs Accessibility. Focal asks for neither (ADR-009).
+//! The strip lists apps, not windows. On macOS, telling an app's windows
+//! apart needs their titles or pictures (Screen Recording), and raising
+//! one of them needs Accessibility; Focal asks for neither (ADR-009).
+//! Windows needs no permission to raise a window, so there a click raises
+//! the app's front window behind the blur (`StripApp::window`).
 
 use crate::geometry::{DisplayId, Rect, Snapshot, WindowId};
 use crate::plan::Plan;
@@ -25,6 +27,8 @@ pub struct StripApp {
     pub pid: i32,
     /// How many of its windows are behind the blur.
     pub windows: usize,
+    /// The nearest of them to the front: what a click raises on Windows.
+    pub window: WindowId,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,7 +51,8 @@ pub struct Strip {
 /// none. `None` when there is no blur, or nothing behind it.
 ///
 /// The app in front is left out even if some of its windows are blurred:
-/// it is already in front, and Focal cannot raise one window of an app.
+/// it is already in front, and on macOS Focal cannot raise one window of
+/// an app.
 pub fn behind(snapshot: &Snapshot, plan: &Plan) -> Option<Strip> {
     if plan.bypass.is_some() {
         return None;
@@ -76,7 +81,7 @@ pub fn behind(snapshot: &Snapshot, plan: &Plan) -> Option<Strip> {
         }
         match apps.iter_mut().find(|a| a.pid == w.pid) {
             Some(a) => a.windows += 1,
-            None => apps.push(StripApp { pid: w.pid, windows: 1 }),
+            None => apps.push(StripApp { pid: w.pid, windows: 1, window: w.id }),
         }
     }
     if apps.is_empty() {
@@ -148,6 +153,10 @@ mod tests {
         s.apps.iter().map(|a| (a.pid, a.windows)).collect()
     }
 
+    fn fronts(s: &Strip) -> Vec<WindowId> {
+        s.apps.iter().map(|a| a.window).collect()
+    }
+
     #[test]
     fn lists_the_apps_behind_the_blur_front_to_back() {
         let mut s = Settings::default();
@@ -166,6 +175,8 @@ mod tests {
         s.displays.mode = DisplayMode::Global;
         let strip = behind(&snap, &plan(&s, &r, &snap, true)).expect("a strip");
         assert_eq!(apps(&strip), vec![(200, 2), (300, 1)]);
+        // Each app's nearest window to the front is the one a click raises.
+        assert_eq!(fronts(&strip), vec![20, 30]);
     }
 
     #[test]

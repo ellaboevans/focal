@@ -152,8 +152,15 @@ impl SaveEcho {
     }
 
     /// Whether `text`, just read from the file, is our own last save.
-    pub fn is_echo(&self, text: &str) -> bool {
-        self.written.as_deref() == Some(text)
+    /// Other text means the file has moved on: our save can't come back,
+    /// so it is forgotten, and a later file with the same text is applied
+    /// (the settings window switching something off and on again).
+    pub fn is_echo(&mut self, text: &str) -> bool {
+        if self.written.as_deref() == Some(text) {
+            return true;
+        }
+        self.written = None;
+        false
     }
 }
 
@@ -323,7 +330,9 @@ mod tests {
         assert!(!e.is_echo("x"));
         e.saved("x".into());
         assert!(e.is_echo("x"));
+        assert!(e.is_echo("x"), "the watcher may report one save twice");
         assert!(!e.is_echo("y"));
+        assert!(!e.is_echo("x"), "changed and changed back by someone else");
     }
 
     #[test]

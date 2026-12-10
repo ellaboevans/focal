@@ -462,7 +462,9 @@ impl Strip {
     pub fn show(&mut self, frame: NSRect) {
         let Some((items, width)) = self.next.take() else { return };
         let visible = self.window.isVisible();
-        let here = self.at.is_some_and(|at| near(at.origin, frame.origin));
+        // Same centre and height: the strip is where it was, even if an
+        // app joining or leaving changed its width.
+        let here = self.at.is_some_and(|at| near(centre(at), centre(frame)));
         let unchanged = items.len() == self.items.len()
             && items.iter().zip(&self.items).all(|(a, b)| same(&a.view, &b.view));
         if visible && here && unchanged && (width - self.width).abs() < 0.5 && !self.moving() {
@@ -702,6 +704,11 @@ fn same(a: &NSView, b: &NSView) -> bool {
 }
 
 /// Whether two points are the same place, give or take rounding.
+/// The middle of a rectangle's bottom edge: where a centred strip is.
+fn centre(r: NSRect) -> NSPoint {
+    NSPoint::new(r.origin.x + r.size.width / 2.0, r.origin.y)
+}
+
 fn near(a: NSPoint, b: NSPoint) -> bool {
     (a.x - b.x).abs() <= 1.0 && (a.y - b.y).abs() <= 1.0
 }

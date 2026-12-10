@@ -600,8 +600,9 @@ impl Overlay {
 
     /// Order directly below window `below`, or just above the desktop
     /// when `None`. Showing a hidden window raises it to the top, so it is
-    /// shown first and then placed (spike S5).
-    pub fn place(&self, below: Option<u64>) -> Placed {
+    /// shown first and then placed (spike S5). Our windows in `between`
+    /// (the app strip) may sit between the two.
+    pub fn place(&self, below: Option<u64>, between: &[HWND]) -> Placed {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         let after = match below {
             Some(id) => {
@@ -622,7 +623,7 @@ impl Overlay {
         unsafe {
             if !self.is_visible() {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNA);
-            } else if after == self.hwnd || GetWindow(self.hwnd, GW_HWNDPREV).ok() == Some(after) {
+            } else if after == self.hwnd || above(self.hwnd, between) == Some(after) {
                 return Placed::Already;
             }
             match SetWindowPos(self.hwnd, Some(after), 0, 0, 0, 0, flags) {
@@ -669,6 +670,18 @@ impl Overlay {
             let _ = DestroyWindow(self.hwnd);
         }
     }
+}
+
+/// The window directly above `hwnd`, passing over those in `between`.
+pub fn above(hwnd: HWND, between: &[HWND]) -> Option<HWND> {
+    let mut w = hwnd;
+    for _ in 0..8 {
+        w = unsafe { GetWindow(w, GW_HWNDPREV) }.ok().filter(|p| !p.is_invalid())?;
+        if !between.contains(&w) {
+            return Some(w);
+        }
+    }
+    None
 }
 
 /// A reveal from the pointer, the same for every display: where the
@@ -719,7 +732,9 @@ impl DisplayOverlays {
     /// of fading. `reorder`: also put the tracking slot back below its
     /// window if the order changed (after an observation). Returns whether
     /// a window moved.
-    pub fn draw(&self, now: f64, effect: &EffectParams, accent: Rgb, mask: &[MaskStep], reveal: Option<Sweep>, reorder: bool) -> bool {
+    /// `between`: our windows that may sit between an overlay and its window.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&self, now: f64, effect: &EffectParams, accent: Rgb, mask: &[MaskStep], reveal: Option<Sweep>, reorder: bool, between: &[HWND]) -> bool {
         let mut moved = false;
         for (o, v) in self.slots.iter().zip(self.fader.view(now)) {
             if v.level <= 0.0 {
@@ -748,7 +763,7 @@ impl DisplayOverlays {
                 }
             }
             if !o.is_visible() || (reorder && v.tracks) {
-                moved |= matches!(o.place(v.below), Placed::Moved);
+                moved |= matches!(o.place(v.below, between), Placed::Moved);
             }
         }
         moved
