@@ -96,6 +96,21 @@ or with an Apple ID, an app-specific password and the team ID:
   xcrun notarytool store-credentials $profile --apple-id <apple-id> --team-id <team-id>
 docs/releasing.md explains where each value comes from."
   printf 'Using keychain profile %s\n' "$profile"
+
+  # Focal installs only updates signed with this key (ADR-036). A build
+  # without it could never update again, so check before building.
+  step "Checking the update signing key"
+  sparkle=$(scripts/fetch-sparkle.sh)
+  public=$(tr -d '[:space:]' < packaging/macos/sparkle-public-key.txt 2>/dev/null || true)
+  [ -n "$public" ] || fail "No update signing key: packaging/macos/sparkle-public-key.txt is missing.
+Make the key once with $sparkle/bin/generate_keys, which keeps the private
+key in your keychain and prints the public key. Put the public key in that
+file and commit it. docs/releasing.md has the details."
+  in_keychain=$("$sparkle/bin/generate_keys" -p 2>/dev/null || true)
+  [ "$in_keychain" = "$public" ] || fail "The update signing key in your keychain doesn't match packaging/macos/sparkle-public-key.txt.
+Updates signed with it would be refused. If the key was moved, import the
+backup: $sparkle/bin/generate_keys -f <backup file>"
+  printf 'Update key OK.\n'
 fi
 
 step "Building Focal $version for Apple silicon and Intel"
@@ -158,6 +173,17 @@ if ! $dry_run; then
   xcrun stapler validate "$dmg"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
   spctl --assess --type execute --verbose=2 "$app"
+
+  # The signature Focal checks before installing this as an update, for
+  # scripts/add-to-appcast.py once the release is published.
+  step "Signing the disk image for updates"
+  signed=$("$sparkle/bin/sign_update" "$dmg") || fail "sign_update could not sign $dmg with the key in your keychain."
+  signature=$(printf '%s' "$signed" | sed -n 's/.*edSignature="\([^"]*\)".*/\1/p')
+  length=$(printf '%s' "$signed" | sed -n 's/.*length="\([0-9]*\)".*/\1/p')
+  [ -n "$signature" ] && [ -n "$length" ] || fail "sign_update printed something unexpected: $signed"
+  build=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$app/Contents/Info.plist")
+  printf 'version=%s\nbuild=%s\nsignature=%s\nlength=%s\n' "$version" "$build" "$signature" "$length" > "$dmg.sparkle"
+  printf 'Signed for updates (build %s).\n' "$build"
 fi
 
 (cd "$dist" && shasum -a 256 Focal.dmg > Focal.dmg.sha256)
@@ -179,4 +205,9 @@ release, keeping the name Focal.dmg so the download link always works:
   (or, for a release that exists: gh release upload v$version $dmg $dmg.sha256 --clobber)
 
   https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg
+
+Once it's published, offer it to everyone running Focal: add the release to
+the changelog and to the update feed in the same change (docs/releasing.md):
+
+  scripts/add-to-appcast.py $version
 DONE

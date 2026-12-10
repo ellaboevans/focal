@@ -43,6 +43,35 @@ if [ -f assets/AppIcon.icns ]; then
   cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
   icon_key="<key>CFBundleIconFile</key><string>AppIcon</string>"
 fi
+# Updates (ADR-035): Sparkle reads the feed below, and installs only an
+# update signed with the private key that matches this public key (kept
+# out of the repo, in ~/focal-keys). FOCAL_UPDATE_FEED and FOCAL_UPDATE_KEY
+# override both, for testing against a local feed. FOCAL_NO_SPARKLE=1
+# builds without the updater: Check for Updates then opens the changelog.
+update_keys=""
+if [ "${FOCAL_NO_SPARKLE:-}" != 1 ]; then
+  sparkle=$(scripts/fetch-sparkle.sh)
+  mkdir -p "$app/Contents/Frameworks"
+  ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+  # The XPC services are only for sandboxed apps, and Focal isn't one.
+  rm -rf "$app/Contents/Frameworks/Sparkle.framework/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices"
+  feed="${FOCAL_UPDATE_FEED:-https://tryfocal.elabo.me/appcast/macos.xml}"
+  key="${FOCAL_UPDATE_KEY:-$(tr -d '[:space:]' < packaging/macos/sparkle-public-key.txt 2>/dev/null || true)}"
+  # Daily checks are on without Sparkle's "Check automatically?" window
+  # (it would open at login and take focus); the check_for_updates
+  # setting turns them off. Updates never install without a click, so
+  # Sparkle's "install automatically" choice is not offered.
+  update_keys="<key>SUFeedURL</key><string>$feed</string>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUAllowsAutomaticUpdates</key><false/>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>"
+  if [ -n "$key" ]; then
+    update_keys="$update_keys
+<key>SUPublicEDKey</key><string>$key</string>"
+  else
+    printf 'No update signing key (packaging/macos/sparkle-public-key.txt): this build will refuse every update.\n' >&2
+  fi
+fi
 # LSBackgroundOnly: the process never activates, not even at launch, so it
 # can never take focus from the app you are working in (ADR-033). The
 # menu-bar item still works (spike S9).
@@ -61,6 +90,7 @@ $icon_key
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSBackgroundOnly</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+$update_keys
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>io.github.ellaboevans.focal</string>
 <key>CFBundleURLSchemes</key><array><string>focal</string></array>
@@ -97,9 +127,19 @@ fi
 # The hardened runtime is required for notarization, and Focal needs none of
 # the exceptions it can grant (it only receives Apple Events, for focal://
 # links). Release builds also get a secure timestamp, which needs the network.
-if [ "${FOCAL_RELEASE:-}" = 1 ]; then
-  codesign --force --options runtime --timestamp --sign "$identity" "$app"
-else
-  codesign --force --options runtime --sign "$identity" "$app"
+timestamp=""
+[ "${FOCAL_RELEASE:-}" = 1 ] && timestamp="--timestamp"
+sign() {
+  # shellcheck disable=SC2086
+  codesign --force --options runtime $timestamp --sign "$identity" "$@"
+}
+# Inside out: Sparkle's helpers, its framework, then the app (Sparkle's
+# documentation for apps signed outside Xcode).
+framework="$app/Contents/Frameworks/Sparkle.framework"
+if [ -d "$framework" ]; then
+  sign "$framework/Versions/B/Autoupdate"
+  sign "$framework/Versions/B/Updater.app"
+  sign "$framework"
 fi
+sign "$app"
 printf 'Built %s (signed by %s)\n' "$app" "$identity"

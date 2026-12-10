@@ -1,6 +1,6 @@
 # ADR-026: No network access at all. No licensing, telemetry or auto-update
 
-- **Status**: Accepted (design decision; no spike needed, revisit as stated below)
+- **Status**: Accepted, except update checks: superseded by ADR-036 (Focal checks a feed once a day, can be turned off). No licensing or telemetry still holds.
 - **Date**: 2026-12-05
 
 ## Context

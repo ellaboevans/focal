@@ -271,6 +271,8 @@ impl Controller {
                     log::error!("could not open the settings window: {e}");
                 }
             }
+            // WinSparkle comes later (ADR-035); until then, the changelog.
+            Action::CheckForUpdates => open_link(&controller::updates_url()),
             Action::Quit => {
                 self.tray.remove();
                 for d in &self.overlays {

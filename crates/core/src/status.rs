@@ -154,6 +154,7 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         "dark_look": settings.general.dark_look,
         "reveal": reveal_name(settings.general.reveal),
         "app_strip": settings.general.app_strip,
+        "check_for_updates": settings.general.check_for_updates,
     })
 }
 

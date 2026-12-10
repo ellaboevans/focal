@@ -34,7 +34,7 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 | 023 | Compositor-driven animations, Reduce Motion aware | Rendering | — | Accepted |
 | 024 | Performance and power budget with a degradation ladder | Performance | S7 | Proposed |
 | 025 | Personal distribution and signing | Delivery | S7 | Proposed |
-| 026 | No network, licensing, telemetry or auto-update | Privacy | — | Accepted |
+| 026 | No network, licensing, telemetry or auto-update | Privacy | — | Accepted (update checks superseded by 036) |
 | 027 | Overlay visible to screen sharing by default | Behaviour | — | Accepted |
 | 028 | macOS Stage Manager, Spaces, full-screen handling | macOS | S1 | Proposed |
 | 029 | Own name, icon and code: functional equivalence only | Legal/IP | — | Accepted |
@@ -44,6 +44,7 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 | 033 | The overlay process never activates (Prohibited activation policy) | macOS | S2 (done), S9 (done: separate Settings process) | Accepted (Settings part superseded by 034) |
 | 034 | Settings live in a native glass panel in the overlay process | macOS UI | — | Accepted |
 | 035 | An opt-in strip of the apps behind the blur, not window thumbnails | macOS UI | — | Accepted |
+| 036 | Updates through Sparkle, with gentle reminders | Delivery | Local feed test | Accepted (Mac; supersedes 026's "no update checks") |
 
 ## Decision map (how the ADRs relate)
 - **Foundation**: 001 → 002 → 019.
@@ -53,4 +54,4 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 - **Inputs**: 010, 011, 016, 018 feed the command bus.
 - **Cross-cutting**: 009, 020, 021, 024, 026, 027, 030, 031, 032.
 - **macOS UI**: 034, 035 (the strip follows 009 and 033).
-- **Delivery and legal**: 025, 029.
+- **Delivery and legal**: 025, 029, 036 (updates; replaces part of 026).

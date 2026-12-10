@@ -53,5 +53,7 @@ pub enum Command {
     Suspend(Suspension),
     Resume(Suspension),
     OpenSettings,
+    /// Look for a new version of Focal now ("Check for Updates…").
+    CheckForUpdates,
     Quit,
 }
