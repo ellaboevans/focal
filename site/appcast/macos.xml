@@ -9,5 +9,15 @@
     <link>https://tryfocal.elabo.me/changelog</link>
     <description>New versions of Focal for the Mac</description>
     <language>en</language>
+    <item>
+      <title>Focal 1.5.0</title>
+      <pubDate>Thu, 10 Dec 2026 09:23:35 GMT</pubDate>
+      <sparkle:version>180.1796893661</sparkle:version>
+      <sparkle:shortVersionString>1.5.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://tryfocal.elabo.me/changelog</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[<h2>Focal updates itself</h2> <p>Focal now checks for new versions once a day and installs them with one click. This is the last update you install by hand.</p> <h4>New</h4> <ul> <li><b>Focal updates itself.</b> Once a day it checks for a new version by fetching one small file from tryfocal.elabo.me, and it sends nothing about you. When there's a new version, the icon in the menu bar or the notification area gets a dot and its menu offers <b>Update to Focal x.y.z…</b>, which shows what's new and installs it with one click, then starts Focal again. Nothing installs on its own. <b>Check for Updates…</b> checks straight away. To turn the daily check off, use <b>Check for updates automatically</b> under General in Focal's settings (More settings on the Mac), or <code>focal auto-updates off</code>.</li> </ul> <h4>Fixed</h4> <ul> <li><b>On the Mac,</b> with the blur covering everything, dragging a window in Mission Control turned the screen into a flat, dark sheet. Focal now pauses the blur while Mission Control is open, so its windows stay clear, and <code>focal status</code> says <code>mission-control</code>.</li> </ul>]]></description>
+      <enclosure url="https://github.com/ellaboevans/focal/releases/download/v1.5.0/Focal.dmg" length="6751366" type="application/octet-stream" sparkle:edSignature="zFAqhHp/YeWXdijym2ixoTVUh6cwQpF1NaqsdM+6uO4sDJHbdhV2e6o/lV14nFoXmWuYIJhnRhUUp24fO/6mCg=="/>
+    </item>
   </channel>
 </rss>

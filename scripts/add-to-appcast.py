@@ -111,7 +111,9 @@ def notes(version, other):
     parser.feed(m.group(0))
     text = re.sub(r"\s+", " ", "".join(parser.out)).strip()
     text = text.replace("<article>", "").replace("</article>", "")
-    return re.sub(r"<ul>\s*</ul>", "", text)
+    text = re.sub(r"<ul>\s*</ul>", "", text)
+    # A heading whose items were all for the other system: drop it too.
+    return re.sub(r"<h4>[^<]*</h4>\s*(?=<h4>|$)", "", text).strip()
 
 
 def sparkle_fields():
