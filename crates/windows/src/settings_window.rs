@@ -656,7 +656,7 @@ struct State {
     prefs: Preferences,
     dark: bool,
     /// The text of our last write, to tell it from changes made elsewhere.
-    written: Option<String>,
+    written: focal_core::controller::SaveEcho,
     write_pending: bool,
     confirming: Option<&'static str>,
     reset_timer: slint::Timer,
@@ -733,7 +733,7 @@ fn show() -> Result<(), slint::PlatformError> {
         current,
         prefs,
         dark,
-        written: None,
+        written: Default::default(),
         write_pending: false,
         confirming: None,
         reset_timer: slint::Timer::default(),
@@ -906,7 +906,7 @@ fn commit(ui: &SettingsWindow, state: &Rc<RefCell<State>>, mut next: Settings) {
             let mut s = st.borrow_mut();
             s.write_pending = false;
             match s.file.write_all(&s.current) {
-                Ok(text) => s.written = Some(text),
+                Ok(text) => s.written.saved(text),
                 Err(e) => log::error!("could not save settings: {e}"),
             }
         });
@@ -919,7 +919,7 @@ fn external_changes(ui: &SettingsWindow, state: &Rc<RefCell<State>>, rx: &Receiv
     let mut changed = dark != s.dark;
     s.dark = dark;
     if let Some(text) = rx.try_iter().last()
-        && s.written.as_deref() != Some(text.as_str())
+        && !s.written.is_echo(&text)
         && !s.write_pending
     {
         match settings::parse(&text) {
