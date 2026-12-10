@@ -33,11 +33,32 @@ $cargo = (Get-Command cargo.exe -ErrorAction SilentlyContinue).Source
 if (-not $cargo) { $cargo = "$env:USERPROFILE\.cargo\bin\cargo.exe" }
 if (-not (Test-Path $cargo)) { throw 'Cargo is not installed: see https://rustup.rs' }
 
+# WinSparkle, the updater (ADR-036): the pinned release, checked against
+# its SHA-256, into target\winsparkle\<version>. Focal loads the 64-bit
+# WinSparkle.dll from its own folder.
+$wsVersion = '0.9.4'
+$wsSha256 = '6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976'
+$wsDir = "target\winsparkle\$wsVersion"
+if (-not (Test-Path "$wsDir\WinSparkle.dll")) {
+    Write-Host "Downloading WinSparkle $wsVersion..."
+    $zip = Join-Path ([System.IO.Path]::GetTempPath()) "WinSparkle-$wsVersion.zip"
+    Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/vslavik/winsparkle/releases/download/v$wsVersion/WinSparkle-$wsVersion.zip" -OutFile $zip
+    $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+    if ($actual -ne $wsSha256) { Remove-Item $zip; throw "WinSparkle $wsVersion has the wrong SHA-256 ($actual); not using it." }
+    $unpacked = Join-Path ([System.IO.Path]::GetTempPath()) "WinSparkle-$wsVersion"
+    if (Test-Path $unpacked) { Remove-Item -Recurse -Force $unpacked }
+    Expand-Archive -Path $zip -DestinationPath $unpacked
+    New-Item -ItemType Directory -Force -Path $wsDir | Out-Null
+    Copy-Item "$unpacked\WinSparkle-$wsVersion\x64\Release\WinSparkle.dll" "$wsDir\WinSparkle.dll"
+    Copy-Item "$unpacked\WinSparkle-$wsVersion\COPYING" "$wsDir\COPYING.txt"
+    Remove-Item -Recurse -Force $unpacked, $zip
+}
+
 Write-Host "Building Focal $version..."
 & $cargo build --release --locked
 if ($LASTEXITCODE) { throw 'The build failed.' }
 
-& $iscc /Q "/DAppVersion=$version" packaging\windows\focal.iss
+& $iscc /Q "/DAppVersion=$version" "/DWinSparkle=..\..\$wsDir" packaging\windows\focal.iss
 if ($LASTEXITCODE) { throw 'Inno Setup failed.' }
 
 $setup = 'dist\Focal-Setup.exe'
@@ -47,3 +68,5 @@ Set-Content -Path "$setup.sha256" -Value "$hash  Focal-Setup.exe" -Encoding asci
 Write-Host "Focal $version is ready: $setup (SHA-256 in $setup.sha256)."
 Write-Host "Publish it with the Mac download:"
 Write-Host "  gh release upload v$version $setup $setup.sha256"
+Write-Host "Then, on the Mac, scripts/add-to-appcast.py $version signs it and offers it to every Focal."
+

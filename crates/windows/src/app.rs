@@ -144,9 +144,8 @@ thread_local! {
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Open a page in the default browser. Focal itself never goes online
-/// (ADR-026): the browser does.
-fn open_link(link: &str) {
+/// Open a page in the default browser.
+pub(crate) fn open_link(link: &str) {
     let shown = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(link), None, None, SW_SHOWNORMAL) };
     if shown.0 as isize <= 32 {
         log::error!("could not open {link}");
@@ -174,6 +173,7 @@ impl Controller {
         for action in self.engine.handle(command, source) {
             self.run_action(action);
         }
+        crate::updater::follow(self.engine.settings().general.check_for_updates);
         // The gesture settings may have changed.
         self.gestures.configure(&self.engine.settings().gestures);
         self.render();
@@ -271,8 +271,7 @@ impl Controller {
                     log::error!("could not open the settings window: {e}");
                 }
             }
-            // WinSparkle comes later (ADR-035); until then, the changelog.
-            Action::CheckForUpdates => open_link(&controller::updates_url()),
+            Action::CheckForUpdates => crate::updater::check_now(),
             Action::Quit => {
                 self.tray.remove();
                 for d in &self.overlays {
@@ -282,6 +281,7 @@ impl Controller {
                     s.close();
                 }
                 log::info!("quit");
+                crate::updater::stop();
                 unsafe { PostQuitMessage(0) };
             }
         }
@@ -521,8 +521,12 @@ impl Controller {
             log::info!("{text}");
             self.described = text;
         }
-        let tip = focal_core::status::tooltip(&status, self.toggle_hint().as_deref());
-        self.tray.update(tray::glyph(&status), &tip);
+        let mut tip = focal_core::status::tooltip(&status, self.toggle_hint().as_deref());
+        let waiting = crate::updater::waiting();
+        if let Some(v) = &waiting {
+            tip.push_str(&format!("\nFocal {v} is available: it's in the menu"));
+        }
+        self.tray.update(tray::glyph(&status), waiting.is_some(), &tip);
     }
 
     /// The tray menu for the state now.
@@ -553,7 +557,14 @@ impl Controller {
             action(tray::ID_SETTINGS, "Settings…".into(), true),
             Item::Separator,
             Item::Text(format!("Focal {}", env!("CARGO_PKG_VERSION"))),
-            action(tray::ID_UPDATES, "Check for Updates…".into(), true),
+            action(
+                tray::ID_UPDATES,
+                match crate::updater::waiting() {
+                    Some(v) => format!("Update to Focal {v}…"),
+                    None => "Check for Updates…".into(),
+                },
+                true,
+            ),
             action(tray::ID_QUIT, "Quit Focal".into(), true),
         ]
     }
@@ -578,7 +589,7 @@ impl Controller {
                 }
             }
             tray::ID_SETTINGS => self.handle(Command::OpenSettings, Source::Menu),
-            tray::ID_UPDATES => open_link(&controller::updates_url()),
+            tray::ID_UPDATES => crate::updater::check_now(),
             tray::ID_QUIT => self.handle(Command::Quit, Source::Menu),
             _ => {}
         }
@@ -815,6 +826,15 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             }
             LRESULT(0)
         }
+        crate::updater::WM_UPDATE_FOUND => {
+            with(|c| c.update_status());
+            LRESULT(0)
+        }
+        // Not inside the controller: WinSparkle's window may run a message loop.
+        crate::updater::WM_CHECK_UPDATES => {
+            crate::updater::check_now();
+            LRESULT(0)
+        }
         WM_REMOTE_QUIT => {
             let source = if wparam.0 == 1 { Source::Url } else { Source::Cli };
             with(|c| c.handle(Command::Quit, source));
@@ -944,6 +964,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
     let startup = engine.startup_actions();
     let memory = Memory::new(engine.settings());
     let gestures = Gestures::new(&engine.settings().gestures);
+    let check_updates = engine.settings().general.check_for_updates;
     let controller = Controller {
         main,
         instance,
@@ -992,6 +1013,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
     unsafe { SetTimer(Some(main), TIMER_TICK, (TICK * 1000.0) as u32, None) };
     remote::register_urls();
     remote::listen(main);
+    crate::updater::start(main, check_updates);
     with(|c| {
         for action in startup {
             c.run_action(action);

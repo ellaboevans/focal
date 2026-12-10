@@ -64,15 +64,16 @@ fn light_taskbar() -> bool {
     ok.is_ok() && value == 1
 }
 
-/// An icon from a PNG, scaled to the tray's size, white on a dark taskbar.
-fn icon(png: &[u8], white: bool) -> Option<HICON> {
+/// An icon from a PNG, scaled to the tray's size, white on a dark taskbar,
+/// and with a dot at its top right when `dot` (an update is waiting).
+fn icon(png: &[u8], white: bool, dot: bool) -> Option<HICON> {
     let dpi = unsafe { GetDpiForSystem() };
     let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) };
     let icon = unsafe { CreateIconFromResourceEx(png, true, 0x0003_0000, size, size, LR_DEFAULTCOLOR) }.ok()?;
-    if !white {
+    if !white && !dot {
         return Some(icon);
     }
-    // Recolour: every pixel white, keeping its alpha.
+    // Recolour (every pixel white, keeping its alpha) and draw the dot.
     let mut info = ICONINFO::default();
     unsafe { GetIconInfo(icon, &mut info) }.ok()?;
     let mut bmi = BITMAPINFO {
@@ -92,10 +93,29 @@ fn icon(png: &[u8], white: bool) -> Option<HICON> {
         let dc = GetDC(None);
         let read = GetDIBits(dc, info.hbmColor, 0, size as u32, Some(pixels.as_mut_ptr().cast()), &mut bmi, DIB_RGB_COLORS);
         if read > 0 {
-            for px in pixels.as_chunks_mut::<4>().0 {
-                px[0] = 255;
-                px[1] = 255;
-                px[2] = 255;
+            let ink = if white { 255 } else { 0 };
+            if white {
+                for px in pixels.as_chunks_mut::<4>().0 {
+                    px[0] = 255;
+                    px[1] = 255;
+                    px[2] = 255;
+                }
+            }
+            if dot {
+                // A dot of 40% of the icon in its top-right corner, with a
+                // clear ring round it so it stands apart from the glyph.
+                let s = size as f64;
+                let r = s * 0.2;
+                let (cx, cy) = (s - r, r);
+                for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let (x, y) = ((i % size as usize) as f64 + 0.5, (i / size as usize) as f64 + 0.5);
+                    let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+                    if d <= r {
+                        *px = [ink, ink, ink, 255];
+                    } else if d <= r + s * 0.08 {
+                        *px = [0, 0, 0, 0];
+                    }
+                }
             }
             SetDIBits(Some(dc), info.hbmColor, 0, size as u32, pixels.as_ptr().cast(), &bmi, DIB_RGB_COLORS);
         }
@@ -143,8 +163,9 @@ impl Tray {
             }
         }
         let white = !light_taskbar();
-        self.icons = GLYPHS.iter().filter_map(|png| icon(png, white)).collect();
-        if self.icons.len() != GLYPHS.len() {
+        // The glyphs, then the same with the update dot.
+        self.icons = [false, true].iter().flat_map(|&dot| GLYPHS.iter().filter_map(move |png| icon(png, white, dot))).collect();
+        if self.icons.len() != 2 * GLYPHS.len() {
             log::warn!("tray icons could not be loaded");
         }
     }
@@ -153,8 +174,10 @@ impl Tray {
         NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.hwnd, uID: ICON_ID, ..Default::default() }
     }
 
-    /// Show `glyph` with `tip`, adding the icon if it isn't there yet.
-    pub fn update(&mut self, glyph: usize, tip: &str) {
+    /// Show `glyph` with `tip`, adding the icon if it isn't there yet;
+    /// with the update dot when `dot`.
+    pub fn update(&mut self, glyph: usize, dot: bool, tip: &str) {
+        let glyph = if dot { glyph + GLYPHS.len() } else { glyph };
         if self.added && self.shown.as_ref().is_some_and(|(g, t)| *g == glyph && t == tip) {
             return;
         }
@@ -183,7 +206,8 @@ impl Tray {
         self.added = false;
         self.load_icons();
         if let Some((g, t)) = self.shown.take() {
-            self.update(g, &t);
+            // `g` already counts the dot.
+            self.update(g, false, &t);
         }
     }
 
@@ -192,7 +216,8 @@ impl Tray {
     pub fn refresh(&mut self) {
         self.load_icons();
         if let Some((g, t)) = self.shown.take() {
-            self.update(g, &t);
+            // `g` already counts the dot.
+            self.update(g, false, &t);
         }
     }
 

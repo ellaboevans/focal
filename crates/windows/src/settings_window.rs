@@ -19,7 +19,11 @@ use focal_core::settings::{self, ClickAction, DisplayMode, Edge, Reveal, ScreenC
 use slint::platform::Key;
 use slint::{Model, ModelRc, SharedString, VecModel};
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, IsIconic, PostMessageW, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow,
+    ShowWindow,
+};
 use windows::core::{HSTRING, w};
 
 use crate::env::Preferences;
@@ -270,6 +274,7 @@ slint::slint! {
         // GENERAL
         in-out property <bool> start-enabled;
         in-out property <bool> launch-at-login;
+        in-out property <bool> check-for-updates;
         in-out property <int> tray-click;
         // SHORTCUTS: the four in order, and which one is listening (-1: none).
         in property <[string]> shortcuts;
@@ -600,6 +605,12 @@ slint::slint! {
                             title: "GENERAL";
                             SwitchRow { title: "Blur when Focal starts"; checked <=> root.start-enabled; edited => { root.edited(); } }
                             SwitchRow { title: "Launch at login"; checked <=> root.launch-at-login; edited => { root.edited(); } }
+                            SwitchRow {
+                                title: "Check for updates automatically";
+                                detail: "Once a day. Nothing installs until you click";
+                                checked <=> root.check-for-updates;
+                                edited => { root.edited(); }
+                            }
                             ChoiceRow {
                                 title: "Clicking the tray icon";
                                 detail: "A right click always opens the menu";
@@ -882,7 +893,7 @@ fn connect(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_default();
         open_in_notepad(&local.join("Focal").join("focal.log"));
     });
-    ui.on_check_updates(|| shell_open(&focal_core::controller::updates_url()));
+    ui.on_check_updates(check_updates);
 }
 
 /// Take `next` as the settings: validate, show, and write it shortly.
@@ -980,6 +991,7 @@ fn push(ui: &SettingsWindow, s: &State) {
     ui.set_reveal((view.general.reveal == Reveal::Cursor) as i32);
     ui.set_start_enabled(view.general.start_enabled);
     ui.set_launch_at_login(view.general.launch_at_login);
+    ui.set_check_for_updates(view.general.check_for_updates);
     ui.set_tray_click((view.general.menu_bar_click == ClickAction::Menu) as i32);
     let h = &view.hotkeys;
     let shortcuts: Vec<SharedString> = [&h.toggle, &h.ignore_app, &h.settings, &h.pin].iter().map(|t| shortcut_text(t).into()).collect();
@@ -1030,6 +1042,7 @@ fn read(ui: &SettingsWindow, view: &mut Settings) {
     view.general.reveal = if ui.get_reveal() == 1 { Reveal::Cursor } else { Reveal::Fade };
     view.general.start_enabled = ui.get_start_enabled();
     view.general.launch_at_login = ui.get_launch_at_login();
+    view.general.check_for_updates = ui.get_check_for_updates();
     view.general.menu_bar_click = if ui.get_tray_click() == 1 { ClickAction::Menu } else { ClickAction::Toggle };
 }
 
@@ -1315,6 +1328,23 @@ fn open_in_notepad(path: &std::path::Path) {
     let shown = unsafe { ShellExecuteW(None, w!("open"), w!("notepad.exe"), &file, None, SW_SHOWNORMAL) };
     if shown.0 as isize <= 32 {
         log::error!("could not open {}", path.display());
+    }
+}
+
+/// "Check for Updates…": the running Focal checks (WinSparkle runs in its
+/// process), and its window may come in front of this one. Without a
+/// running Focal, the changelog.
+fn check_updates() {
+    let main = unsafe { FindWindowW(w!("FocalMain"), None) }.ok().filter(|h| !h.is_invalid());
+    let Some(main) = main else {
+        shell_open(&focal_core::controller::updates_url());
+        return;
+    };
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(main, Some(&mut pid));
+        let _ = AllowSetForegroundWindow(pid);
+        let _ = PostMessageW(Some(main), crate::updater::WM_CHECK_UPDATES, WPARAM(0), LPARAM(0));
     }
 }
 
