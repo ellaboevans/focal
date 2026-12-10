@@ -184,6 +184,15 @@ fn run_remote(request: Request, source: Source) -> Option<Result<serde_json::Val
     with(|c| c.remote(request, source))
 }
 
+/// A scheduled check found an update, or it was seen: refresh the
+/// menu-bar item, on the next main-queue turn (Sparkle may call in while
+/// the controller is busy).
+pub fn update_reminder_changed() {
+    DispatchQueue::main().exec_async(|| {
+        with(|c| c.update_status(true));
+    });
+}
+
 /// Open a web page in the default browser. Focal itself never goes online
 /// (ADR-026): the browser does.
 pub fn open_link(link: &str) {
@@ -365,6 +374,7 @@ impl Controller {
         for action in self.engine.handle(command, source) {
             self.run_action(action);
         }
+        crate::updater::follow(self.engine.settings().general.check_for_updates);
         self.render();
     }
 
@@ -396,6 +406,7 @@ impl Controller {
                     }
                 }
             }
+            Action::CheckForUpdates => crate::updater::check_now(self.mtm),
             Action::Quit => {
                 for d in &self.overlays {
                     d.close();
@@ -747,7 +758,7 @@ impl Controller {
             }
             PanelAction::CheckUpdates => {
                 self.panel.close();
-                open_link(&panel::updates_url());
+                crate::updater::check_now(self.mtm);
                 return;
             }
             PanelAction::ShowLog => {
@@ -1259,6 +1270,7 @@ pub fn run() {
     let settings_gestures = settings.gestures.clone();
     let memory = Memory::new(&settings);
     log::info!("Focal {} starting; settings: {}", env!("CARGO_PKG_VERSION"), file.path.display());
+    crate::updater::start(mtm, settings.general.check_for_updates);
     let settings_rx = file.watch();
     let screens = displays::screens(mtm);
     let overlays = screens.iter().map(|s| DisplaySpaces::new(mtm, s)).collect();

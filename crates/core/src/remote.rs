@@ -54,6 +54,7 @@ pub enum Edit {
     Reveal(Reveal),
     /// The strip of apps behind the blur (ADR-035).
     AppStrip(Switch),
+    CheckForUpdates(Switch),
 }
 
 /// What the adapter remembers to turn a switch back on: the last gradient
@@ -103,6 +104,7 @@ impl Edit {
             Edit::DarkLook(sw) => s.set_dark_look(sw.resolve(s.general.dark_look)),
             Edit::Reveal(r) => s.general.reveal = *r,
             Edit::AppStrip(sw) => s.general.app_strip = sw.resolve(s.general.app_strip),
+            Edit::CheckForUpdates(sw) => s.general.check_for_updates = sw.resolve(s.general.check_for_updates),
         }
     }
 }
@@ -138,6 +140,8 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["off"] => Request::Command(Command::Off),
         ["status"] => Request::Status,
         ["settings"] => Request::Command(Command::OpenSettings),
+        ["check-updates"] => Request::Command(Command::CheckForUpdates),
+        ["auto-updates", s] => Request::Edit(Edit::CheckForUpdates(switch(s)?)),
         ["quit"] => Request::Command(Command::Quit),
         ["ignore"] => Request::IgnoreFrontmost(Switch::On),
         ["unignore"] => Request::IgnoreFrontmost(Switch::Off),
@@ -172,7 +176,7 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["reveal", "fade"] => Request::Edit(Edit::Reveal(Reveal::Fade)),
         ["reveal", "cursor" | "pointer"] => Request::Edit(Edit::Reveal(Reveal::Cursor)),
         ["reveal", r] => return Err(format!("\"{r}\" is not a reveal: use fade or cursor")),
-        ["display", ..] | ["check-updates"] => {
+        ["display", ..] => {
             return Err(format!("\"{}\" is a Monocle command Focal does not have", lower.join("/")));
         }
         _ => return Err(format!("unknown command \"{}\"; try \"focal help\"", parts.join("/"))),
@@ -313,6 +317,8 @@ With no command, Focal starts. With one, it is sent to the running Focal.
   reveal fade|cursor         turn on and off with a fade, or sweep from
                              the pointer
   settings                   open More settings
+  check-updates              check for a new version of Focal now
+  auto-updates on|off|toggle look for one once a day (Mac; on by default)
   quit                       quit Focal
   help | --version
 ")
@@ -381,6 +387,7 @@ mod tests {
         assert_eq!(edit("tint/opacity/25%"), Edit::TintOpacity(25));
         assert_eq!(edit("mode/deep"), Edit::Ambient(Switch::Off));
         assert_eq!(parse("settings"), Ok(Request::Command(Command::OpenSettings)));
+        assert_eq!(parse("check-updates"), Ok(Request::Command(Command::CheckForUpdates)));
         assert_eq!(parse("focal://quit?from=raycast"), Ok(Request::Command(Command::Quit)));
     }
 
@@ -398,6 +405,7 @@ mod tests {
         assert_eq!(edit("reveal/fade"), Edit::Reveal(Reveal::Fade));
         assert_eq!(edit("app-strip/on"), Edit::AppStrip(Switch::On));
         assert_eq!(edit("strip/toggle"), Edit::AppStrip(Switch::Toggle));
+        assert_eq!(edit("auto-updates/off"), Edit::CheckForUpdates(Switch::Off));
         assert_eq!(parse("peek/2.5"), Ok(Request::Peek(2.5)));
         assert_eq!(parse("pin"), Ok(Request::Command(Command::PinFocused(true))));
         assert_eq!(parse("focal://unpin"), Ok(Request::Command(Command::PinFocused(false))));

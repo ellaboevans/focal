@@ -37,6 +37,7 @@ pub enum Field {
     FocusedOnly,
     AppWide,
     AppStrip,
+    CheckForUpdates,
     Shake,
     Peek,
     Sensitivity,
@@ -99,7 +100,7 @@ fn seconds(v: i64) -> String {
 }
 
 /// Every row, by tag: a control's tag is its index here.
-const ROWS: [Row; 24] = [
+const ROWS: [Row; 25] = [
     Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
     Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
@@ -159,6 +160,12 @@ const ROWS: [Row; 24] = [
     Row { field: Field::StartEnabled, title: "Blur when Focal starts", detail: None, kind: Kind::Switch },
     Row { field: Field::LaunchAtLogin, title: "Launch at login", detail: None, kind: Kind::Switch },
     Row { field: Field::ClickMenu, title: "Clicking the menu-bar icon", detail: None, kind: Kind::Segments(&["Opens this panel", "Opens the menu"]) },
+    Row {
+        field: Field::CheckForUpdates,
+        title: "Check for updates automatically",
+        detail: Some("Once a day. Nothing installs until you click"),
+        kind: Kind::Switch,
+    },
 ];
 
 /// Sections of `ROWS`, by index range; `None` titles continue a card.
@@ -168,7 +175,7 @@ const SECTIONS: [(&str, std::ops::Range<usize>); 6] = [
     ("TEXTURE", 9..11),
     ("DISPLAYS", 11..14),
     ("GESTURES", 14..20),
-    ("GENERAL", 20..24),
+    ("GENERAL", 20..25),
 ];
 
 pub fn field(tag: isize) -> Option<Field> {
@@ -193,6 +200,7 @@ pub fn value(s: &Settings, f: Field) -> i64 {
         Field::FocusedOnly => b(s.displays.mode == DisplayMode::Global),
         Field::AppWide => b(s.rules.app_wide),
         Field::AppStrip => b(s.general.app_strip),
+        Field::CheckForUpdates => b(s.general.check_for_updates),
         Field::Shake => b(s.gestures.shake_toggle),
         Field::Peek => b(s.gestures.shake_peek),
         Field::Sensitivity => s.gestures.sensitivity,
@@ -225,6 +233,7 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
         Field::FocusedOnly => s.displays.mode = if on { DisplayMode::Global } else { DisplayMode::PerScreen },
         Field::AppWide => s.rules.app_wide = on,
         Field::AppStrip => s.general.app_strip = on,
+        Field::CheckForUpdates => s.general.check_for_updates = on,
         Field::Shake => s.gestures.shake_toggle = on,
         Field::Peek => s.gestures.shake_peek = on,
         Field::Sensitivity => s.gestures.sensitivity = v,
@@ -867,7 +876,7 @@ impl More {
         maker.setFrame(rect(CARD_PAD, (h - 38.0) / 2.0 + 1.0, 150.0, 16.0));
         subs.push(maker.clone());
         let updates = small_button(mtm, rect(CARD_W - CARD_PAD - 140.0, CARD_PAD + 36.0, 140.0, 28.0), "Check for Updates…", target, sel!(checkUpdates:));
-        updates.0.setAccessibilityHelp(Some(ns_string!("Opens the changelog in your browser, which shows whether a newer version is out")));
+        updates.0.setAccessibilityHelp(Some(ns_string!("Looks for a newer version of Focal")));
         updates.0.setHidden(SHOW_FILE_BUTTONS);
         chips.push(updates.0.clone());
         let follow = small_button(mtm, rect(CARD_W - CARD_PAD - 140.0, CARD_PAD, 140.0, 28.0), "Follow on LinkedIn", target, sel!(followCreator:));

@@ -3,13 +3,14 @@
 //! settings); right click or Control-click always opens the menu.
 
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::runtime::{AnyObject, Bool, NSObject, Sel};
+use objc2::{MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSEventMask,
-    NSEventType, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+    NSAccessibility, NSApplication, NSBezierPath, NSColor, NSCompositingOperation, NSControlStateValueOff, NSControlStateValueOn,
+    NSEventModifierFlags, NSEventMask, NSEventType, NSGraphicsContext, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
+    NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSData, NSObjectProtocol, NSRect, NSSize, NSString, ns_string};
+use objc2_foundation::{NSData, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, ns_string};
 
 use focal_core::settings::ClickAction;
 use focal_core::status::describe;
@@ -66,7 +67,7 @@ define_class!(
 
         #[unsafe(method(checkUpdates:))]
         fn check_updates(&self, _sender: Option<&AnyObject>) {
-            app::open_link(&crate::panel::updates_url());
+            crate::updater::check_now(self.mtm());
         }
 
         #[unsafe(method(quit:))]
@@ -94,9 +95,36 @@ pub struct StatusBar {
     pin: Retained<NSMenuItem>,
     unpin_all: Retained<NSMenuItem>,
     login: Retained<NSMenuItem>,
+    updates: Retained<NSMenuItem>,
     /// The iris glyph: on, off, paused (`assets/icon/make_icons.py`).
     glyphs: [Option<Retained<NSImage>>; 3],
+    /// The same with a dot: an update is waiting (see `updater`).
+    badged: [Option<Retained<NSImage>>; 3],
     _target: Retained<Target>,
+}
+
+/// `image` with a dot at its top right, cut clear of the glyph, as a
+/// template like it: an update is waiting.
+fn with_dot(image: &NSImage) -> Retained<NSImage> {
+    let size = image.size();
+    let image = image.retain();
+    let draw = block2::RcBlock::new(move |bounds: NSRect| -> Bool {
+        image.drawInRect(bounds);
+        let d = 7.0;
+        let dot = NSRect::new(NSPoint::new(bounds.size.width - d, bounds.size.height - d), NSSize::new(d, d));
+        let ring = NSRect::new(NSPoint::new(dot.origin.x - 1.5, dot.origin.y - 1.5), NSSize::new(d + 3.0, d + 3.0));
+        if let Some(ctx) = NSGraphicsContext::currentContext() {
+            ctx.setCompositingOperation(NSCompositingOperation::Clear);
+            NSBezierPath::bezierPathWithOvalInRect(ring).fill();
+            ctx.setCompositingOperation(NSCompositingOperation::SourceOver);
+        }
+        NSColor::blackColor().setFill();
+        NSBezierPath::bezierPathWithOvalInRect(dot).fill();
+        Bool::YES
+    });
+    let badged = NSImage::imageWithSize_flipped_drawingHandler(size, false, &draw);
+    badged.setTemplate(true);
+    badged
 }
 
 /// An 18 pt template image from a 36 px PNG drawn for @2x.
@@ -142,7 +170,7 @@ impl StatusBar {
         let settings = item(mtm, "Settings…", Some(sel!(settings:)), &target);
         let version = item(mtm, &format!("Focal {}", env!("CARGO_PKG_VERSION")), None, &target);
         let updates = item(mtm, "Check for Updates…", Some(sel!(checkUpdates:)), &target);
-        updates.setToolTip(Some(ns_string!("Opens the changelog in your browser, which shows whether a newer version is out")));
+        updates.setToolTip(Some(ns_string!("Looks for a newer version of Focal")));
         let quit = item(mtm, "Quit Focal", Some(sel!(quit:)), &target);
         for (i, mi) in [&state, &toggle, &ignore, &pin, &unpin_all, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
             if matches!(i, 1 | 2 | 5 | 7) {
@@ -155,17 +183,20 @@ impl StatusBar {
             glyph(mtm, include_bytes!("../assets/menubar-off.png")),
             glyph(mtm, include_bytes!("../assets/menubar-paused.png")),
         ];
-        Self { item: status_item, menu, state, toggle, ignore, pin, unpin_all, login, glyphs, _target: target }
+        let badged = glyphs.each_ref().map(|g| g.as_deref().map(with_dot));
+        Self { item: status_item, menu, state, toggle, ignore, pin, unpin_all, login, updates, glyphs, badged, _target: target }
     }
 
     /// Refresh the icon, tooltip and menu titles.
     pub fn update(&self, mtm: MainThreadMarker, status: &Status, launch_at_login: bool, toggle_hint: Option<String>) {
         let text = describe(status);
         let active = status.enabled && status.suspended.is_empty() && status.bypass.is_none();
+        let waiting = crate::updater::waiting();
+        let glyphs = if waiting.is_some() { &self.badged } else { &self.glyphs };
         let glyph = match (status.enabled, active) {
-            (false, _) => &self.glyphs[1],
-            (true, true) => &self.glyphs[0],
-            (true, false) => &self.glyphs[2],
+            (false, _) => &glyphs[1],
+            (true, true) => &glyphs[0],
+            (true, false) => &glyphs[2],
         };
         if let Some(button) = self.item.button(mtm) {
             match glyph {
@@ -175,11 +206,18 @@ impl StatusBar {
                 }
                 None => button.setTitle(ns_string!("◐")),
             }
-            let tip = focal_core::status::tooltip(status, toggle_hint.as_deref());
+            let mut tip = focal_core::status::tooltip(status, toggle_hint.as_deref());
+            if let Some(v) = &waiting {
+                tip.push_str(&format!("\nFocal {v} is available: it's in the menu"));
+            }
             button.setToolTip(Some(&NSString::from_str(&tip)));
             // VoiceOver: "Focal, blur is on, button", whichever glyph shows.
             button.setAccessibilityLabel(Some(ns_string!("Focal")));
-            button.setAccessibilityValueDescription(Some(&NSString::from_str(&text)));
+            let value = match &waiting {
+                Some(v) => format!("{text}. Focal {v} is available"),
+                None => text.clone(),
+            };
+            button.setAccessibilityValueDescription(Some(&NSString::from_str(&value)));
             let help = match &toggle_hint {
                 Some(hk) => format!("Opens Focal's controls. {} turns the blur on or off.", crate::panel::spoken_shortcut(hk)),
                 None => "Opens Focal's controls.".to_string(),
@@ -200,6 +238,11 @@ impl StatusBar {
         self.unpin_all.setTitle(&NSString::from_str(&m.unpin_all));
         self.unpin_all.setEnabled(m.unpin_all_enabled);
         self.login.setState(if launch_at_login { NSControlStateValueOn } else { NSControlStateValueOff });
+        let updates = match &waiting {
+            Some(v) => format!("Update to Focal {v}…"),
+            None => "Check for Updates…".to_string(),
+        };
+        self.updates.setTitle(&NSString::from_str(&updates));
     }
 
     /// The item's frame on screen, to hang the panel from.

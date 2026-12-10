@@ -18,6 +18,7 @@ pub enum Action {
     RegisterHotkeys(ResolvedHotkeys),
     SetLaunchAtLogin(bool),
     OpenSettings,
+    CheckForUpdates,
     Quit,
 }
 
@@ -211,6 +212,7 @@ impl Engine {
                 self.suspensions.remove(&reason);
             }
             Command::OpenSettings => return vec![Action::OpenSettings],
+            Command::CheckForUpdates => return vec![Action::CheckForUpdates],
             Command::Quit => return vec![Action::Quit],
         }
         Vec::new()

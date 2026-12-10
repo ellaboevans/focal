@@ -44,6 +44,9 @@ pub struct General {
     /// Show the apps behind the blur in a strip on it; a click brings one
     /// forward (ADR-035). macOS and Windows.
     pub app_strip: bool,
+    /// Look for a new version once a day and say when one is out (ADR-036).
+    /// Nothing installs without a click. macOS for now.
+    pub check_for_updates: bool,
 }
 
 /// How the blur appears and disappears.
@@ -252,7 +255,7 @@ impl Effect {
 
 impl Default for General {
     fn default() -> Self {
-        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle, dark_look: false, reveal: Reveal::Fade, app_strip: false }
+        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle, dark_look: false, reveal: Reveal::Fade, app_strip: false, check_for_updates: true }
     }
 }
 
@@ -512,6 +515,7 @@ corner_peek = "off"         # push the pointer into this corner to peek: "off", 
 pub const DEFAULT_FILE: &str = default_file!(
     r##"menu_bar_click = "toggle"   # left click on the menu-bar icon: "toggle" or "menu"
 app_strip = false           # true: list the apps behind the blur in a strip on it; click one to bring it forward
+check_for_updates = true    # look for a new version once a day; nothing installs until you click
 "##,
     r##"# Apps that switch the blur off while they are in front (bundle IDs).
 ignored_apps = ["com.apple.finder"]
@@ -738,6 +742,10 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     // Only macOS and Windows have the strip: Linux files don't gain the key.
     if cfg!(any(target_os = "macos", windows)) {
         set("general", "app_strip", s.general.app_strip.into())?;
+    }
+    // Only the Mac checks for updates so far (ADR-036).
+    if cfg!(target_os = "macos") {
+        set("general", "check_for_updates", s.general.check_for_updates.into())?;
     }
     let looks: &[(&str, &Effect)] = if dark_table { &[("effect", &s.effect), ("dark", &s.dark)] } else { &[("effect", &s.effect)] };
     for (table, e) in looks {

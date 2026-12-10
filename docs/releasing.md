@@ -30,10 +30,23 @@ Alternatively, use an Apple ID with an app-specific password (made at account.ap
 
 After this the .p8 file isn't needed on disk; keep it somewhere safe or delete it.
 
+### 3. The update signing key
+
+Focal installs an update only if it is signed with this key, as well as with the Developer ID (ADR-036). Make it once, on the Mac that builds releases:
+
+    scripts/fetch-sparkle.sh            # prints the folder, e.g. target/sparkle/2.10.1
+    target/sparkle/2.10.1/bin/generate_keys
+
+`generate_keys` keeps the private key in your login keychain and prints the public key. Put the public key, alone, in `packaging/macos/sparkle-public-key.txt` and commit it: every build carries it. Then back up the private key, outside the repo, with the other release keys:
+
+    target/sparkle/2.10.1/bin/generate_keys -x ~/focal-keys/sparkle-private-key
+
+Losing it would mean no installed Focal accepts another update, so keep that backup. On another Mac, import it with `generate_keys -f <file>`. `release.sh` checks that the key in the keychain matches the committed public key before it builds anything.
+
 ## Making a release
 
 1. Set the version in `Cargo.toml`, commit, and tag it (`git tag v1.2.3`).
-2. Run `./scripts/release.sh`. It checks the certificate and the credentials, builds the universal app with the hardened runtime and a secure timestamp, and checks the signature. It then sends the app to Apple and staples the ticket. Finally it builds the disk image, signs it, notarizes and staples that too, and checks both the way Gatekeeper will. Each notarization usually takes a few minutes.
+2. Run `./scripts/release.sh`. It checks the certificate and the credentials, builds the universal app with the hardened runtime and a secure timestamp, and checks the signature. It then sends the app to Apple and staples the ticket. Finally it builds the disk image, signs it, notarizes and staples that too, and checks both the way Gatekeeper will. Last, it signs the disk image with the update key, into `dist/Focal.dmg.sparkle`. Each notarization usually takes a few minutes.
 3. Try it as a downloader would: open `dist/Focal.dmg`, drag Focal to Applications and start it. `spctl -a -vv /Applications/Focal.app` should say `source=Notarized Developer ID`.
 4. Publish it, keeping the file name `Focal.dmg`:
 
@@ -42,6 +55,12 @@ After this the .p8 file isn't needed on disk; keep it somewhere safe or delete i
    The download link then always points at the newest release:
    https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg
 5. Only after publishing, add the release to the site's changelog, `site/changelog.html`: a new `<article class="release is-current">` at the top of the list (copy the one below it, then take `is-current` off that one and hide its "Current" badge), a line in the side card's Releases list, and the new version in the intro, the side card, the footer and the home page's download button. The page treats its newest entry as the latest release, so adding it before the release is out would tell people on the previous version that an update they can't download yet is available. (`/api/release`, which the page also checks, is cached for an hour and can lag just after a release.)
+
+   In the same change, add it to the Mac update feed:
+
+       scripts/add-to-appcast.py 1.2.3
+
+   It checks that the `Focal.dmg` on GitHub is the one in `dist/`, takes the update window's notes from the changelog entry (leaving out lines that start "On Windows"), and adds the release to `site/appcast/macos.xml`. Once the site deploys, every Focal from the first version with the updater finds it within a day; the menu-bar icon gets a dot, and the person clicks to install. So write the changelog entry for them.
 
 Which number to raise is set out on that page, under "How releases work": patch for fixes, minor for new features, major only for breaking changes.
 

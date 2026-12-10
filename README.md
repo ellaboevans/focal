@@ -54,7 +54,7 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
 - **Settings:** More settings… in the panel (or ⌃⌥⌘,, or Settings… in the menu) shows every option in the same glass: look and tint colour, gradient, texture, displays, gestures, general, ignored apps (add any running app), app groups, shortcuts (click one and type the new keys; Delete clears, Escape cancels), and the settings file and log. Everything is saved to `~/Library/Application Support/Focal/settings.toml`, which you can still edit by hand (comments are kept); saved changes apply within a second.
 - **Side by side:** to keep two windows sharp at once, put their apps in an **app group** (More settings › App groups): while one of them is in front, the others' front windows stay sharp too. Or **pin** one window (⌃⌥⌘P, or Pin This Window in the menu): it stays sharp whatever app you use, until you unpin it or quit Focal. More settings › Pinned windows lists them, each with Unpin, and **Pin a window…** picks any window on screen to pin.
 - **Apps behind the blur (optional):** turn on **List the apps behind the blur** (More settings › Displays) and a small glass strip on the blur shows each app with a window behind it. Click one to bring that app forward. It lists apps rather than window previews because previews need Screen Recording access, and Focal asks for no permissions. The strip sits above or below the window in use and is left out when that window leaves no room.
-- **Updates:** Focal makes no network requests, so it never checks for updates itself. **Check for Updates…** in the menu, or in More settings › About, opens [the changelog](https://tryfocal.elabo.me/changelog) in your browser with your version, and the page says whether a newer one is out.
+- **Updates:** on the Mac, from the version after 1.4.0, Focal checks once a day for a new version. When there is one, its menu-bar icon gets a dot and the menu offers **Update to Focal x.y.z…**, which shows what's new and installs it with one click. Nothing installs on its own. The check fetches one small file from tryfocal.elabo.me and sends nothing about you; turn it off in More settings › General, or with `focal auto-updates off`. **Check for Updates…** checks straight away. On Windows, and on Macs before that version, **Check for Updates…** opens [the changelog](https://tryfocal.elabo.me/changelog) in your browser with your version, and the page says whether a newer one is out.
 - **Log:** `~/Library/Logs/Focal/focal.log`.
 
 ### Automation
@@ -72,6 +72,7 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
     focal app-wide on             # every window of the app in use stays sharp
     focal app-strip on            # list the apps behind the blur in a strip on it
     focal pin                     # keep the window in front sharp (unpin, pin toggle, unpin all)
+    focal check-updates           # look for a new version now (auto-updates off: no daily check)
     focal help                    # everything else
 
 The same commands work as URLs, with `/` between words: `open focal://blur/40`, `open focal://tint/color/red`. A URL starts Focal if it isn't running. The paths match Monocle's, so launcher commands made for it work after you change the scheme.

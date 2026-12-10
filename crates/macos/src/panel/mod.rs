@@ -146,11 +146,6 @@ pub fn pop_window_menu(menu: &objc2_app_kit::NSMenu, view: &NSView) {
 /// The creator's LinkedIn profile, linked from the About card.
 pub const CREATOR_URL: &str = "https://www.linkedin.com/in/evanselabo";
 
-/// The changelog, told which version is running (shared with Windows).
-pub fn updates_url() -> String {
-    focal_core::controller::updates_url()
-}
-
 const WIDTH: CGFloat = 344.0;
 const PAD: CGFloat = 14.0;
 const GAP: CGFloat = 10.0;

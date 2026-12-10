@@ -12,6 +12,7 @@ mod overlay;
 mod panel;
 mod remote;
 mod statusbar;
+mod updater;
 mod windowlist;
 
 pub use app::{run, settings_path};
