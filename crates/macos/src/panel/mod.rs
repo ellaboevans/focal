@@ -35,7 +35,9 @@ use crate::{app, keycodes};
 
 mod ax;
 mod more;
+mod strip;
 pub use ax::spoken_shortcut;
+pub use strip::{Strip as AppStrip, StripEntry};
 pub use more::{Field, apply as apply_field, reset as reset_card, set_shortcut, swatch_name};
 
 /// What the user did in the panel.
@@ -349,6 +351,13 @@ define_class!(
         #[unsafe(method(pickWindow:))]
         fn pick_window(&self, sender: Option<&objc2_app_kit::NSMenuItem>) {
             app::panel_action(PanelAction::PickWindow(sender.map_or(0, |m| m.tag()) as usize));
+        }
+        /// A chip of the app strip, tagged with its app's process.
+        #[unsafe(method(stripPick:))]
+        fn strip_pick(&self, sender: Option<&NSButton>) {
+            if let Some(b) = sender {
+                app::strip_clicked(b.tag() as i32);
+            }
         }
         #[unsafe(method(unpinAll:))]
         fn unpin_all(&self, _s: Option<&AnyObject>) {

@@ -153,6 +153,7 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         "corner_peek": corner_name(settings.gestures.corner_peek),
         "dark_look": settings.general.dark_look,
         "reveal": reveal_name(settings.general.reveal),
+        "app_strip": settings.general.app_strip,
     })
 }
 
