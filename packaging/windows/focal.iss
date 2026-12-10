@@ -14,6 +14,11 @@
 #ifndef Built
   #define Built "..\..\target\release"
 #endif
+; WinSparkle.dll and its licence (the updater, ADR-036), from
+; release-windows.ps1. Without it Focal still runs, without updates.
+#ifndef WinSparkle
+  #define WinSparkle "..\..\target\winsparkle\0.9.4"
+#endif
 
 [Setup]
 ; Never change: Windows knows an installed Focal by it.
@@ -53,6 +58,8 @@ Source: "{#Built}\focal.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; The command line: a console program named focal.com, so "focal status"
 ; in a terminal runs it (.com comes before .exe) and prints its answer.
 Source: "{#Built}\focal-cli.exe"; DestDir: "{app}"; DestName: "focal.com"; Flags: ignoreversion
+Source: "{#WinSparkle}\WinSparkle.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#WinSparkle}\COPYING.txt"; DestDir: "{app}"; DestName: "WinSparkle-LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Focal"; Filename: "{app}\focal.exe"

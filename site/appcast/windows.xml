@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Focal's update feed for Windows, read by Focal's daily check and by
+     WinSparkle (ADR-036). Newest first. Each item is added by
+     scripts/add-to-appcast.py on the Mac (which holds the signing key)
+     after the release is published on GitHub, in the same change as its
+     changelog entry: never by hand, and never before the files exist. -->
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Focal</title>
+    <link>https://tryfocal.elabo.me/changelog</link>
+    <description>New versions of Focal for Windows</description>
+    <language>en</language>
+  </channel>
+</rss>

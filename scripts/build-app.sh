@@ -53,10 +53,11 @@ if [ "${FOCAL_NO_SPARKLE:-}" != 1 ]; then
   sparkle=$(scripts/fetch-sparkle.sh)
   mkdir -p "$app/Contents/Frameworks"
   ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+  cp "$sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
   # The XPC services are only for sandboxed apps, and Focal isn't one.
   rm -rf "$app/Contents/Frameworks/Sparkle.framework/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices"
   feed="${FOCAL_UPDATE_FEED:-https://tryfocal.elabo.me/appcast/macos.xml}"
-  key="${FOCAL_UPDATE_KEY:-$(tr -d '[:space:]' < packaging/macos/sparkle-public-key.txt 2>/dev/null || true)}"
+  key="${FOCAL_UPDATE_KEY:-$(tr -d '[:space:]' < packaging/sparkle-public-key.txt 2>/dev/null || true)}"
   # Daily checks are on without Sparkle's "Check automatically?" window
   # (it would open at login and take focus); the check_for_updates
   # setting turns them off. Updates never install without a click, so
@@ -69,7 +70,7 @@ if [ "${FOCAL_NO_SPARKLE:-}" != 1 ]; then
     update_keys="$update_keys
 <key>SUPublicEDKey</key><string>$key</string>"
   else
-    printf 'No update signing key (packaging/macos/sparkle-public-key.txt): this build will refuse every update.\n' >&2
+    printf 'No update signing key (packaging/sparkle-public-key.txt): this build will refuse every update.\n' >&2
   fi
 fi
 # LSBackgroundOnly: the process never activates, not even at launch, so it

@@ -1,6 +1,6 @@
 # ADR-036: Updates through Sparkle, with gentle reminders
 
-- **Status**: Accepted (Mac; tested against a local feed on macOS 27.2). Windows (WinSparkle) to follow. Supersedes ADR-026's "no update checks".
+- **Status**: Accepted. Mac tested against a local feed on macOS 27.2; Windows (WinSparkle) type-checked, to be tested on Windows 11. Supersedes ADR-026's "no update checks".
 - **Date**: 2026-12-10
 
 ## Context
@@ -26,10 +26,12 @@ For showing an update, given ADR-033:
 ## Decision
 Option 1 with (a).
 - **Feed:** `https://tryfocal.elabo.me/appcast/macos.xml`, a static file in `site/appcast/`. Each item is added by `scripts/add-to-appcast.py` after the release is published, in the same change as its changelog entry. The notes in the update window come from that entry, without its Windows-only lines.
-- **Signatures:** every update is signed twice, by the Developer ID (Apple's check) and by an Ed25519 key (Sparkle's). The private key stays in the release Mac's keychain (backed up outside the repo); the public key is in `packaging/macos/sparkle-public-key.txt`. `release.sh` refuses to build if the two don't match. A build without the key could never update again.
+- **Signatures:** every update is signed twice, by the Developer ID (Apple's check) and by an Ed25519 key (Sparkle's). The private key stays in the release Mac's keychain (backed up outside the repo); the public key is in `packaging/sparkle-public-key.txt`. `release.sh` refuses to build if the two don't match. A build without the key could never update again.
 - **Checks:** once a day, on by default, with no permission window (`SUEnableAutomaticChecks`). The `check_for_updates` setting (Settings › General, `focal auto-updates on|off`) turns them off. Nothing installs without a click: Sparkle's "install automatically" choice is not offered (`SUAllowsAutomaticUpdates` is false).
 - **Reminder:** a dot on the menu-bar icon, "Update to Focal x.y.z…" in the menu, and a line in the icon's tooltip and VoiceOver value. Check for Updates (menu, More settings › About, `focal check-updates`) opens Sparkle's window in front, with the waiting update if there is one. Focal goes back to never activating when the window closes.
 - **Without Sparkle** (a `cargo run` build, or `FOCAL_NO_SPARKLE=1`), Check for Updates still opens the changelog in the browser.
+- **Windows** works the same way, with WinSparkle 0.9.4 and its own feed, `https://tryfocal.elabo.me/appcast/windows.xml`, signed with the same key. WinSparkle has no gentle reminders: its scheduled check always opens its window. So its automatic checks stay off, and Focal reads the feed itself once a day (one HTTPS GET through WinHTTP, 90 seconds after start and then daily, while `check_for_updates` is on). A newer version that wasn't skipped in WinSparkle's window puts a dot on the tray icon, "Update to Focal x.y.z…" in the menu and a line in the tooltip. A click opens WinSparkle's window, which shows the notes, downloads the installer, checks its signature and runs it with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`; the installer quits Focal and starts it again. `WinSparkle.dll` (64-bit, downloaded at a pinned SHA-256 by `release-windows.ps1`) is installed next to `focal.exe` and loaded at run time; without it, Check for Updates opens the changelog. The settings window's switch lives in General, and its Check for Updates button asks the running Focal to check. `add-to-appcast.py`, on the Mac, downloads the published installer, checks it against its `.sha256`, signs it and adds it to the Windows feed, with the notes minus the lines that start "On the Mac".
+- **Shared:** the feeds' addresses, the public key and reading a feed's newest version are in `focal_core::updates`; the setting is `general.check_for_updates` on both systems.
 - **The framework** is downloaded at a pinned version and checked against its SHA-256 (`scripts/fetch-sparkle.sh`), embedded in `Contents/Frameworks` without the XPC services (Focal isn't sandboxed), signed with Focal's certificate, and loaded at run time.
 
 ## Consequences
@@ -37,8 +39,10 @@ Option 1 with (a).
 - Installs from 1.0.0 to 1.4.0 have no updater, so they need one last manual update. Check for Updates in those versions still opens the changelog, which offers it.
 - While Sparkle's window is up, Focal is the app in front, so the blur pauses until it closes.
 - A release now has one more step (the feed), in the PR that adds the changelog entry. Losing the private key would mean shipping a new public key by hand, so it must be backed up.
-- Windows keeps opening the changelog until WinSparkle is added, with the same feed format and the same setting.
+- Installs on Windows before the first version with WinSparkle need one manual update too.
+- On Windows, while WinSparkle's window is up, it can be in front of the app in use; that only happens after a click.
+- The Windows installer is signed for updates on the Mac (the key never leaves the keychain), after it's published, so a release is added to the Windows feed once its installer is on GitHub.
 
 ## Revisit when
-- Windows gets WinSparkle: the setting moves to its settings window, and `release-windows.ps1` signs the installer.
+- WinSparkle gains gentle reminders: Focal's own feed check could go.
 - Linux ships: hide the setting there, or say that the package manager updates Focal.

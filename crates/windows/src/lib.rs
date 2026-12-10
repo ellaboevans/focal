@@ -18,6 +18,7 @@ mod settings_window;
 mod strip;
 mod texture;
 mod tray;
+mod updater;
 mod windowlist;
 
 pub use app::run;

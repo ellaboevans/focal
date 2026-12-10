@@ -37,7 +37,7 @@ Focal installs an update only if it is signed with this key, as well as with the
     scripts/fetch-sparkle.sh            # prints the folder, e.g. target/sparkle/2.10.1
     target/sparkle/2.10.1/bin/generate_keys
 
-`generate_keys` keeps the private key in your login keychain and prints the public key. Put the public key, alone, in `packaging/macos/sparkle-public-key.txt` and commit it: every build carries it. Then back up the private key, outside the repo, with the other release keys:
+`generate_keys` keeps the private key in your login keychain and prints the public key. Put the public key, alone, in `packaging/sparkle-public-key.txt` and commit it: every build carries it. Then back up the private key, outside the repo, with the other release keys:
 
     target/sparkle/2.10.1/bin/generate_keys -x ~/focal-keys/sparkle-private-key
 
@@ -56,11 +56,11 @@ Losing it would mean no installed Focal accepts another update, so keep that bac
    https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg
 5. Only after publishing, add the release to the site's changelog, `site/changelog.html`: a new `<article class="release is-current">` at the top of the list (copy the one below it, then take `is-current` off that one and hide its "Current" badge), a line in the side card's Releases list, and the new version in the intro, the side card, the footer and the home page's download button. The page treats its newest entry as the latest release, so adding it before the release is out would tell people on the previous version that an update they can't download yet is available. (`/api/release`, which the page also checks, is cached for an hour and can lag just after a release.)
 
-   In the same change, add it to the Mac update feed:
+   In the same change, add it to the update feeds, on the Mac:
 
        scripts/add-to-appcast.py 1.2.3
 
-   It checks that the `Focal.dmg` on GitHub is the one in `dist/`, takes the update window's notes from the changelog entry (leaving out lines that start "On Windows"), and adds the release to `site/appcast/macos.xml`. Once the site deploys, every Focal from the first version with the updater finds it within a day; the menu-bar icon gets a dot, and the person clicks to install. So write the changelog entry for them.
+   For the Mac, it checks that the `Focal.dmg` on GitHub is the one in `dist/` and adds the release to `site/appcast/macos.xml`. For Windows, it downloads `Focal-Setup.exe` from the release, checks it against `Focal-Setup.exe.sha256`, signs it with the update key in your keychain and adds it to `site/appcast/windows.xml`. If the Windows installer isn't uploaded yet, it adds the Mac only; run it again once it is. The update window's notes come from the changelog entry, leaving out lines that start "On Windows" for the Mac and "On the Mac" for Windows. Once the site deploys, every Focal from the first version with the updater finds it within a day; the menu-bar or tray icon gets a dot, and the person clicks to install. So write the changelog entry for them.
 
 Which number to raise is set out on that page, under "How releases work": patch for fixes, minor for new features, major only for breaking changes.
 
@@ -85,7 +85,7 @@ The `focal` command is `focal-cli.exe`, installed as `focal.com`. Windows runs `
 The beta isn't code-signed (ADR-025), so Windows SmartScreen warns the first time someone runs the installer ("More info" › "Run anyway").
 
 1. One-time: install [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`) and the Rust toolchain.
-2. On Windows, with the version already set in `Cargo.toml`, run `powershell -ExecutionPolicy Bypass -File scripts\release-windows.ps1`. It builds the release programs, then the installer, and writes the SHA-256 next to it.
+2. On Windows, with the version already set in `Cargo.toml`, run `powershell -ExecutionPolicy Bypass -File scripts\release-windows.ps1`. It downloads WinSparkle (the updater, ADR-036) at its pinned version the first time and checks its SHA-256, builds the release programs, then the installer, and writes the SHA-256 next to it. The update signature is added on the Mac, by `add-to-appcast.py`, after the release is published.
 3. Try it as a downloader would. Run `dist\Focal-Setup.exe`, start Focal from the Start menu, open a new terminal and run `focal status`. Then uninstall it from Installed apps and check that the Start menu entry, the `focal` command and `focal://` links are gone.
 4. Add it to the release with the Mac download: `gh release upload v1.2.3 dist/Focal-Setup.exe dist/Focal-Setup.exe.sha256`. The newest one is then always at https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe.
 

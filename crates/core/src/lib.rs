@@ -20,6 +20,7 @@ pub mod shake;
 pub mod status;
 pub mod strip;
 pub mod texture;
+pub mod updates;
 
 pub use command::{Command, Source, Suspension};
 pub use engine::{Action, Engine, Status};

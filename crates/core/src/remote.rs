@@ -318,7 +318,7 @@ With no command, Focal starts. With one, it is sent to the running Focal.
                              the pointer
   settings                   open More settings
   check-updates              check for a new version of Focal now
-  auto-updates on|off|toggle look for one once a day (Mac; on by default)
+  auto-updates on|off|toggle look for one once a day (on by default)
   quit                       quit Focal
   help | --version
 ")

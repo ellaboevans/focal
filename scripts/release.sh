@@ -101,13 +101,13 @@ docs/releasing.md explains where each value comes from."
   # without it could never update again, so check before building.
   step "Checking the update signing key"
   sparkle=$(scripts/fetch-sparkle.sh)
-  public=$(tr -d '[:space:]' < packaging/macos/sparkle-public-key.txt 2>/dev/null || true)
-  [ -n "$public" ] || fail "No update signing key: packaging/macos/sparkle-public-key.txt is missing.
+  public=$(tr -d '[:space:]' < packaging/sparkle-public-key.txt 2>/dev/null || true)
+  [ -n "$public" ] || fail "No update signing key: packaging/sparkle-public-key.txt is missing.
 Make the key once with $sparkle/bin/generate_keys, which keeps the private
 key in your keychain and prints the public key. Put the public key in that
 file and commit it. docs/releasing.md has the details."
   in_keychain=$("$sparkle/bin/generate_keys" -p 2>/dev/null || true)
-  [ "$in_keychain" = "$public" ] || fail "The update signing key in your keychain doesn't match packaging/macos/sparkle-public-key.txt.
+  [ "$in_keychain" = "$public" ] || fail "The update signing key in your keychain doesn't match packaging/sparkle-public-key.txt.
 Updates signed with it would be refused. If the key was moved, import the
 backup: $sparkle/bin/generate_keys -f <backup file>"
   printf 'Update key OK.\n'
