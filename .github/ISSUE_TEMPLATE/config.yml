@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security or privacy problem
+    url: https://github.com/ellaboevans/focal/security/advisories/new
+    about: Please report these privately, not in a public issue.
+  - name: Help installing on Windows
+    url: https://tryfocal.elabo.me/windows
+    about: Step-by-step help with the browser and SmartScreen warnings.
