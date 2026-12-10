@@ -1,0 +1,103 @@
+name: Bug report
+description: Something in Focal doesn't work the way it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please check the [open issues](https://github.com/ellaboevans/focal/issues) first in case someone has already reported it.
+
+        **Security or privacy problem?** Please don't file it here. Report it privately as described in [SECURITY.md](https://github.com/ellaboevans/focal/blob/main/SECURITY.md).
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Mac
+        - Windows
+        - Both
+    validations:
+      required: true
+
+  - type: input
+    id: focal-version
+    attributes:
+      label: Focal version
+      description: "Mac: More settings › About. Windows: Settings › About. Or run `focal --version`. If you built it yourself, give the commit."
+      placeholder: "1.5.0"
+    validations:
+      required: true
+
+  - type: input
+    id: os-version
+    attributes:
+      label: System version and computer
+      description: "macOS or Windows version, and the computer model."
+      placeholder: "macOS 15.2 on a MacBook Air M2 / Windows 11 24H2 on a Dell XPS 13"
+    validations:
+      required: true
+
+  - type: input
+    id: displays
+    attributes:
+      label: Displays
+      description: "Built-in only, or external displays too? Any scaling?"
+      placeholder: "Built-in plus one 4K external at 150%"
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: "What you saw, and what you expected to see instead."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: "The shortest set of steps that shows the problem."
+      placeholder: |
+        1. Turn on the blur with "Deepest at" off
+        2. Open Mission Control
+        3. Drag a window to another desktop
+    validations:
+      required: true
+
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - Happened once
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: |
+        The relevant lines from Focal's log. For more detail, start Focal with `FOCAL_LOG=debug`.
+        - Mac: `~/Library/Logs/Focal/focal.log`
+        - Windows: `%LOCALAPPDATA%\Focal\focal.log` (Settings › About › Show Log)
+      render: text
+
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings
+      description: |
+        Your `settings.toml`, if the problem depends on how Focal is set up.
+        - Mac: `~/Library/Application Support/Focal/settings.toml`
+        - Windows: `%APPDATA%\Focal\settings.toml`
+      render: toml
+
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or a screen recording
+      description: "A short recording helps a lot with flicker, layering or blur problems. Drag the file in here."

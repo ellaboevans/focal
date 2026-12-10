@@ -1,0 +1,49 @@
+name: Feature request
+description: Suggest something Focal could do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome. Focal keeps a few promises, so it helps to know them before you suggest something: it asks for **no permissions** by default, collects **no data**, and its **only** network use is the update check, which can be turned off. See the [project principles](https://github.com/ellaboevans/focal/blob/main/CONTRIBUTING.md#project-principles-please-read-first).
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: "Describe the situation or the problem, not just the feature. For example: \"When I share my screen on a call, I want…\""
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: "How you imagine it working. A rough sketch or a mock-up is welcome."
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today instead?
+      description: "Any workaround, or another app that does it."
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      description: "Where would you use it?"
+      options:
+        - Mac
+        - Windows
+        - Both
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to work on this myself.
