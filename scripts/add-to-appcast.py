@@ -38,8 +38,17 @@ DMG = ROOT / "dist/Focal.dmg"
 SPARKLE = ROOT / "dist/Focal.dmg.sparkle"
 DOWNLOAD = "https://github.com/ellaboevans/focal/releases/download/v{v}/{name}"
 MINIMUM_MACOS = "14.0"
-# Windows 11 (build 22000): what the beta supports.
-MINIMUM_WINDOWS = "10.0.22000"
+# WinSparkle shows the notes in Windows' old HTML view, which in dark mode
+# draws black text on a near-black background, in Times. So the Windows
+# notes bring their own colours and font.
+WINDOWS_NOTES_STYLE = (
+    '<style>body{background:#fff;color:#1a1a1a;font:13px/1.45 "Segoe UI",sans-serif;margin:10px 14px}'
+    "h2{font-size:16px;margin:0 0 6px}h4{font-size:13px;margin:14px 0 4px}p{margin:0 0 8px}"
+    "ul{margin:4px 0 0;padding-left:20px}li{margin:0 0 6px}code{font:12px Consolas,monospace}</style>"
+)
+# No minimum for Windows: WinSparkle checks it against the version Windows
+# reports, which is 6.2 in Focal 1.5.0 (built without a manifest), so it
+# turned every update down. The installer refuses Windows before 11 22H2.
 # Inno Setup: install with no questions, and focal.iss quits Focal first and
 # starts it again afterwards.
 INSTALLER_ARGUMENTS = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
@@ -217,9 +226,8 @@ def windows(version):
       <pubDate>{formatdate(usegmt=True)}</pubDate>
       <sparkle:version>{version}</sparkle:version>
       <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>{MINIMUM_WINDOWS}</sparkle:minimumSystemVersion>
       <sparkle:fullReleaseNotesLink>https://tryfocal.elabo.me/changelog</sparkle:fullReleaseNotesLink>
-      <description><![CDATA[{notes(version, "the Mac")}]]></description>
+      <description><![CDATA[{WINDOWS_NOTES_STYLE}{notes(version, "the Mac")}]]></description>
       <enclosure url="{url}" length="{length}" type="application/octet-stream" sparkle:os="windows-x64" sparkle:installerArguments="{INSTALLER_ARGUMENTS}" sparkle:edSignature="{signature}"/>
     </item>
 """)

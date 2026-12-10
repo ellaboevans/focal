@@ -1,5 +1,6 @@
 //! On Windows, give the programs Focal's icon and version details, which
-//! File Explorer, Task Manager, the Start menu and "Installed apps" show.
+//! File Explorer, Task Manager, the Start menu and "Installed apps" show,
+//! and a manifest that says they run on Windows 10 and 11.
 //! Nothing to do on macOS: the app bundle carries them (scripts/build-app.sh).
 
 fn main() {
@@ -55,7 +56,28 @@ BEGIN
 END
 "#
     );
-    let path = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("focal.rc");
+    // Without this manifest Windows tells the programs, and WinSparkle in
+    // them, that they run on Windows 8 (6.2), so WinSparkle turned down
+    // every update that asked for Windows 11.
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let manifest = out.join("focal.manifest");
+    std::fs::write(&manifest, MANIFEST).unwrap();
+    let manifest = manifest.display().to_string().replace('\\', "\\\\");
+    let rc = format!("{rc}1 24 \"{manifest}\"\n");
+    let path = out.join("focal.rc");
     std::fs::write(&path, rc).unwrap();
     embed_resource::compile(&path, embed_resource::NONE).manifest_optional().unwrap();
 }
+
+/// The application manifest (resource type 24, id 1): Windows 10 and 11,
+/// which share one id.
+#[cfg(windows)]
+const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+</assembly>
+"#;
