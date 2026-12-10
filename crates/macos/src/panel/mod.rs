@@ -36,9 +36,9 @@ use crate::{app, keycodes};
 mod ax;
 mod more;
 mod strip;
-pub use ax::spoken_shortcut;
+pub use ax::{announce, spoken_shortcut};
 pub use strip::{Strip as AppStrip, StripEntry};
-pub use more::{Field, apply as apply_field, reset as reset_card, set_shortcut, swatch_name};
+pub use more::{Field, app_name, apply as apply_field, reset as reset_card, running_apps, set_shortcut, swatch_name};
 
 /// What the user did in the panel.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +94,17 @@ pub enum PanelAction {
     Mono,
     Gradient,
     More,
+    /// The phone remote's switch (ADR-037).
+    PhoneRemote(bool),
+    /// Show a pairing code.
+    PhonePair,
+    /// Allow or deny the phone asking to pair.
+    PhoneAllow,
+    PhoneDeny,
+    /// Stop showing the pairing code.
+    PhoneCancel,
+    /// Forget the paired phone at this place in the list.
+    PhoneRemove(usize),
 }
 
 /// What the panel shows.
@@ -118,6 +129,22 @@ pub struct PanelState {
     /// a tint, so the blur controls are locked.
     pub blur_unavailable: bool,
     pub settings: Settings,
+    pub phone: PhonePanel,
+}
+
+/// The phone remote, as More settings shows it (ADR-037).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhonePanel {
+    /// The setting.
+    pub on: bool,
+    /// Focal is listening.
+    pub listening: bool,
+    /// Why it couldn't start listening.
+    pub error: Option<String>,
+    /// Where a phone finds this Mac: its `.local` name and its address.
+    pub host: Option<String>,
+    pub address: Option<String>,
+    pub view: focal_core::phone::View,
 }
 
 /// A pinned window, as the panel lists it.
@@ -353,6 +380,31 @@ define_class!(
             if let Some(b) = sender {
                 app::strip_clicked(b.tag() as i32);
             }
+        }
+        #[unsafe(method(phoneRemote:))]
+        fn phone_remote(&self, sender: Option<&objc2_app_kit::NSSwitch>) {
+            let on = sender.is_some_and(|s| s.state() == objc2_app_kit::NSControlStateValueOn);
+            app::panel_action(PanelAction::PhoneRemote(on));
+        }
+        #[unsafe(method(phonePair:))]
+        fn phone_pair(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::PhonePair);
+        }
+        #[unsafe(method(phoneAllow:))]
+        fn phone_allow(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::PhoneAllow);
+        }
+        #[unsafe(method(phoneDeny:))]
+        fn phone_deny(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::PhoneDeny);
+        }
+        #[unsafe(method(phoneCancel:))]
+        fn phone_cancel(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::PhoneCancel);
+        }
+        #[unsafe(method(phoneRemove:))]
+        fn phone_remove(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::PhoneRemove(sender.map_or(0, |b| b.tag()) as usize));
         }
         #[unsafe(method(unpinAll:))]
         fn unpin_all(&self, _s: Option<&AnyObject>) {
@@ -1524,7 +1576,7 @@ impl Panel {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if self.on_more {
-            self.more.update(&state.settings, state.blur_unavailable, &state.pinned, look, &p);
+            self.more.update(&state.settings, state.blur_unavailable, &state.pinned, &state.phone, look, &p);
         }
 
         self.iris.show(state.enabled, state.blur, &p);

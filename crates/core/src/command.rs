@@ -12,6 +12,8 @@ pub enum Source {
     Gesture,
     SettingsFile,
     System,
+    /// A paired phone on the same network (ADR-037).
+    Phone,
 }
 
 /// Reasons the overlay is temporarily hidden while Focal stays on.

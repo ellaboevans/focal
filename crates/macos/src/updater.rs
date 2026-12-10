@@ -32,7 +32,21 @@ thread_local! {
     static IN_FRONT: Cell<bool> = const { Cell::new(false) };
     /// What `follow` last told Sparkle.
     static AUTOMATIC: Cell<Option<bool>> = const { Cell::new(None) };
+    /// The last quiet check (`check_quietly`): when, and how it went.
+    static QUIET: RefCell<Option<(u64, Quiet)>> = const { RefCell::new(None) };
 }
+
+/// How a quiet check went. An update it finds shows as `waiting`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Quiet {
+    Checking,
+    /// It finished: there is an update waiting, or this is the newest.
+    Done,
+    Failed(String),
+}
+
+/// Sparkle's `SUNoUpdateError`: the check worked and found nothing newer.
+const NO_UPDATE: isize = 1001;
 
 define_class!(
     /// Sparkle's `SPUStandardUserDriverDelegate`.
@@ -68,6 +82,29 @@ define_class!(
         #[unsafe(method(standardUserDriverDidReceiveUserAttentionForUpdate:))]
         fn seen(&self, _update: &AnyObject) {
             set_waiting(None);
+        }
+
+        /// `SPUUpdaterDelegate`: a check ended, with an error unless it
+        /// found an update. Finding nothing newer is an "error" too.
+        #[unsafe(method(updater:didFinishUpdateCycleForUpdateCheck:error:))]
+        fn cycle_finished(&self, _updater: &AnyObject, _check: isize, error: Option<&objc2_foundation::NSError>) {
+            let result = match error {
+                Some(e) if e.code() != NO_UPDATE => Quiet::Failed(e.localizedDescription().to_string()),
+                _ => Quiet::Done,
+            };
+            let changed = QUIET.with(|q| {
+                let mut q = q.borrow_mut();
+                match q.as_mut() {
+                    Some((_, state)) if *state == Quiet::Checking => {
+                        *state = result;
+                        true
+                    }
+                    _ => false,
+                }
+            });
+            if changed {
+                crate::app::update_reminder_changed();
+            }
         }
 
         #[unsafe(method(standardUserDriverWillFinishUpdateSession))]
@@ -118,10 +155,10 @@ fn load(mtm: MainThreadMarker, automatic: bool) -> Option<Sparkle> {
     }
     let class = AnyClass::get(c"SPUStandardUpdaterController")?;
     let delegate = Reminders::new(mtm);
-    let nil: *const AnyObject = std::ptr::null();
     let controller: Option<Retained<AnyObject>> = unsafe {
         let allocated: Allocated<AnyObject> = msg_send![class, alloc];
-        msg_send![allocated, initWithStartingUpdater: Bool::NO, updaterDelegate: nil, userDriverDelegate: &*delegate]
+        // The same object answers for the updater (how a check ended).
+        msg_send![allocated, initWithStartingUpdater: Bool::NO, updaterDelegate: &*delegate, userDriverDelegate: &*delegate]
     };
     let sparkle = Sparkle { controller: controller?, _delegate: delegate };
     // The setting first, so the updater starts with the right schedule.
@@ -158,6 +195,34 @@ pub fn follow(automatic: bool) {
         set_automatic(s, automatic);
         log::info!("updates: daily checks {}", if automatic { "on" } else { "off" });
     });
+}
+
+/// Whether Focal can check for updates itself (Sparkle is in the app).
+pub fn available() -> bool {
+    with_sparkle(|_| ()).is_some()
+}
+
+/// The last quiet check: when (Unix seconds) and how it went.
+pub fn quiet() -> Option<(u64, Quiet)> {
+    QUIET.with(|q| q.borrow().clone())
+}
+
+/// Look for a new version now without showing anything on this Mac, for
+/// a phone (ADR-037). An update it finds becomes the one `waiting`, with
+/// the menu-bar dot, as for the daily check. `now` is in Unix seconds.
+pub fn check_quietly(now: u64) -> Result<(), String> {
+    with_sparkle(|s| unsafe {
+        let updater: Retained<AnyObject> = msg_send![&*s.controller, updater];
+        let free: Bool = msg_send![&*updater, canCheckForUpdates];
+        if !free.as_bool() {
+            return Err("Focal is already checking, or showing an update on your Mac".to_string());
+        }
+        QUIET.with(|q| *q.borrow_mut() = Some((now, Quiet::Checking)));
+        let _: () = msg_send![&*updater, checkForUpdatesInBackground];
+        log::info!("updates: checking now, quietly");
+        Ok(())
+    })
+    .unwrap_or_else(|| Err("This copy of Focal can't check for updates itself".into()))
 }
 
 /// "Check for Updates…": Sparkle's check, in front of the app in use, or

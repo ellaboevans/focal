@@ -1,0 +1,1381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Focal">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0a12" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f1f8" media="(prefers-color-scheme: light)">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>Focal</title>
+<!--
+  Focal's phone remote (ADR-037). Focal serves this page itself, on the
+  local network, over plain HTTP. Browsers give such pages no WebCrypto,
+  so SHA-256, HMAC and the sealed envelope are written out below; their
+  output is pinned by `crypto_vectors` (mod.rs) and `envelope_vectors`
+  (ops.rs). One file, no dependencies: nothing is fetched from anywhere
+  but Focal.
+-->
+<style>
+  :root {
+    --bg: #0b0a12; --bg2: #14121f; --card: rgba(255,255,255,.065); --edge: rgba(255,255,255,.09);
+    --ink: #f5f3fa; --sub: #a7a2ba; --track: rgba(255,255,255,.13); --seg: rgba(255,255,255,.2);
+    --acc: #a98bff; --acc-solid: #7453f0; --on-acc: #fff; --warn: #ffb44a; --bad: #ff6b5e; --good: #38d9a0;
+    --glass: rgba(16,14,26,.72); --shadow: 0 10px 40px rgba(0,0,0,.45);
+    --r: 22px; --pad: 16px; --tab-h: 62px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f3f1f8; --bg2: #ebe8f4; --card: rgba(255,255,255,.86); --edge: rgba(20,10,60,.08);
+      --ink: #17141f; --sub: #5d5870; --track: rgba(20,10,60,.1); --seg: #fff;
+      --acc: #6a48e8; --acc-solid: #7453f0; --warn: #a45c00; --bad: #c93425; --good: #0a8a5c;
+      --glass: rgba(246,244,251,.78); --shadow: 0 10px 40px rgba(40,20,90,.16);
+    }
+  }
+  @media (prefers-contrast: more) {
+    :root { --sub: #cfcbe0; --edge: rgba(255,255,255,.4); --track: rgba(255,255,255,.3); }
+  }
+  @media (prefers-contrast: more) and (prefers-color-scheme: light) {
+    :root { --sub: #37334a; --edge: rgba(20,10,60,.45); --track: rgba(20,10,60,.28); }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { font: 17px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  /* Follow the phone's text size (Dynamic Type) where the browser can. */
+  @supports (font: -apple-system-body) { html { font: -apple-system-body; line-height: 1.35; } }
+  body { margin: 0; background: var(--bg); color: var(--ink); min-height: 100dvh; overscroll-behavior-y: none;
+    background-image: radial-gradient(120% 60% at 15% -10%, rgba(139,108,255,.22), transparent 60%),
+      radial-gradient(90% 50% at 110% 0%, rgba(34,184,214,.14), transparent 60%); background-attachment: fixed; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  [hidden] { display: none !important; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  :focus-visible { outline: 3px solid var(--acc); outline-offset: 2px; border-radius: 8px; }
+  /* Headings that take focus only so VoiceOver starts there. */
+  [tabindex="-1"]:focus { outline: none; }
+  svg.i { width: 1.4rem; height: 1.4rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* ---- frame ---- */
+  .wrap { max-width: 560px; margin: 0 auto; padding: 0 var(--pad); }
+  .top { position: sticky; top: 0; z-index: 5; padding: max(10px, env(safe-area-inset-top)) 0 8px;
+    background: linear-gradient(var(--bg) 55%, transparent); }
+  .top .wrap { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+  h1 { font-size: 2rem; line-height: 1.1; margin: 0; letter-spacing: -.02em; font-weight: 750; }
+  .top small { display: block; color: var(--sub); font-size: .8rem; font-weight: 500; letter-spacing: 0; margin-bottom: 2px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; font-weight: 650; padding: 6px 11px; border-radius: 99px;
+    background: var(--card); border: 1px solid var(--edge); color: var(--sub); white-space: nowrap; margin-bottom: 4px; }
+  .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: .7; }
+  .pill.on { color: var(--good); } .pill.warn { color: var(--warn); } .pill.bad { color: var(--bad); }
+  main { padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 28px); }
+  .view { animation: rise .28s cubic-bezier(.2,.7,.2,1); }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  .offline main { opacity: .45; pointer-events: none; filter: saturate(.6); transition: opacity .2s; }
+  #banner { margin: 0 0 12px; padding: 12px 14px; border-radius: 16px; background: var(--card); border: 1px solid var(--warn);
+    display: flex; gap: 10px; align-items: center; font-size: .9rem; }
+  #banner .spin { flex: none; }
+
+  /* ---- cards and rows ---- */
+  .label { font-size: .72rem; font-weight: 650; letter-spacing: .07em; color: var(--sub); margin: 22px 14px 8px; display: flex;
+    justify-content: space-between; align-items: center; min-height: 1.6rem; text-transform: uppercase; }
+  .label button { font-size: .78rem; font-weight: 650; letter-spacing: 0; text-transform: none; color: var(--acc); background: none; border: 0;
+    padding: 6px 10px; margin: -6px -10px; border-radius: 99px; min-height: 32px; }
+  .label button.armed { color: var(--warn); }
+  .card { background: var(--card); border: 1px solid var(--edge); border-radius: var(--r); padding: 4px 16px; }
+  .card.flush { padding: 0; overflow: hidden; }
+  .row { padding: 13px 0; border-top: 1px solid var(--edge); min-height: 52px; display: flex; align-items: center; gap: 12px; }
+  .row:first-child { border-top: 0; }
+  .row.col { display: block; }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .t { font-weight: 550; }
+  .d { color: var(--sub); font-size: .82rem; margin-top: 2px; }
+  .d.warn { color: var(--warn); }
+  .rowhead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-weight: 550; margin-bottom: 4px; }
+  .rowhead output { color: var(--sub); font-variant-numeric: tabular-nums; font-weight: 500; }
+  .hint { color: var(--sub); font-size: .88rem; padding: 12px 0; }
+  .foot { color: var(--sub); font-size: .8rem; margin: 8px 14px 0; }
+
+  /* ---- controls ---- */
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; margin: 0; background: none; --p: 50%; display: block; }
+  input[type=range]::-webkit-slider-runnable-track { height: 8px; border-radius: 8px;
+    background: linear-gradient(to right, var(--acc-solid) var(--p), var(--track) var(--p)); }
+  input[type=range]::-moz-range-track { height: 8px; border-radius: 8px; background: var(--track); }
+  input[type=range]::-moz-range-progress { height: 8px; border-radius: 8px; background: var(--acc-solid); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -10px; border-radius: 50%;
+    background: #fff; border: 0; box-shadow: 0 1px 2px rgba(0,0,0,.3), 0 3px 10px rgba(0,0,0,.25); }
+  input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 3px 10px rgba(0,0,0,.3); }
+  input[type=range]:disabled { opacity: .4; }
+  input[role=switch] { -webkit-appearance: none; appearance: none; flex: none; width: 51px; height: 31px; border-radius: 31px; margin: 0;
+    background: var(--track); position: relative; transition: background .2s; cursor: pointer; }
+  input[role=switch]::before { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff;
+    box-shadow: 0 2px 6px rgba(0,0,0,.3); transition: transform .22s cubic-bezier(.3,.7,.2,1.2); }
+  input[role=switch]:checked { background: var(--acc-solid); }
+  input[role=switch]:checked::before { transform: translateX(20px); }
+  input[role=switch]:disabled { opacity: .5; }
+  .seg { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--track); border-radius: 12px; padding: 3px; margin-top: 6px; }
+  .seg::before { content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--n)); border-radius: 9px;
+    background: var(--seg); box-shadow: 0 1px 4px rgba(0,0,0,.25); transform: translateX(calc(var(--i) * 100%)); transition: transform .25s cubic-bezier(.3,.7,.2,1); }
+  .seg button { position: relative; background: none; border: 0; min-height: 38px; padding: 4px 2px; border-radius: 9px; color: var(--sub);
+    font-size: .85rem; font-weight: 600; }
+  .seg button[aria-checked=true] { color: var(--ink); }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 16px; border-radius: 14px;
+    border: 1px solid var(--edge); background: var(--track); font-weight: 600; text-decoration: none; color: var(--ink); }
+  .btn.wide { width: 100%; }
+  .btn.primary { background: var(--acc-solid); color: var(--on-acc); border-color: transparent; }
+  .btn.small { min-height: 36px; padding: 4px 13px; border-radius: 99px; font-size: .85rem; }
+  .btn.danger { color: var(--bad); }
+  .btn:active, .tile:active, .seg button:active { opacity: .65; }
+  .btn:disabled { opacity: .45; }
+  .link { display: flex; width: 100%; align-items: center; gap: 12px; background: none; border: 0; padding: 0; text-align: left; min-height: 26px; }
+  .link .chev { color: var(--sub); width: 1rem; height: 1rem; }
+  .count { color: var(--sub); font-variant-numeric: tabular-nums; }
+
+  /* ---- hero ---- */
+  .hero { padding: 0; overflow: hidden; }
+  .pv { position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 21px 21px 0 0; isolation: isolate;
+    background: radial-gradient(70% 90% at 20% 20%, #8b6cff, transparent 60%), radial-gradient(60% 80% at 85% 25%, #22b8d6, transparent 60%),
+      radial-gradient(70% 70% at 70% 95%, #f2552c, transparent 62%), radial-gradient(60% 60% at 10% 100%, #ffc94a, transparent 60%), #2a1f5c; }
+  .pv-bar { position: absolute; inset: 0 0 auto; height: 6%; background: rgba(0,0,0,.22); }
+  .pv-w { position: absolute; border-radius: 3.5%/5.5%; background: #fbfbfd; box-shadow: 0 6px 18px rgba(0,0,0,.35); padding: 4.5% 3.5% 0; }
+  .pv-w::before { content: ""; position: absolute; top: 6%; left: 5%; width: 16%; height: 5%; border-radius: 9px;
+    background: radial-gradient(circle at 14% 50%, #ff5f57 0 13%, transparent 14%), radial-gradient(circle at 50% 50%, #febc2e 0 13%, transparent 14%),
+      radial-gradient(circle at 86% 50%, #28c840 0 13%, transparent 14%); }
+  .pv-w i { display: block; height: 7%; margin-top: 7%; border-radius: 9px; background: #d5d2e2; }
+  .pv-w i:nth-child(2) { width: 70%; } .pv-w i:nth-child(3) { width: 85%; } .pv-w i:nth-child(4) { width: 55%; }
+  .pv-a { left: 5%; top: 13%; width: 42%; height: 52%; background: #1f1b2e; } .pv-a i { background: #6b62a0; } .pv-a i:first-child { background: #a98bff; width: 45%; }
+  .pv-b { right: 5%; top: 18%; width: 36%; height: 44%; } .pv-b i:first-child { background: #22b8d6; width: 60%; }
+  .pv-c { left: 14%; bottom: 9%; width: 30%; height: 30%; background: #fff4dc; } .pv-c i { background: #e8b65a; }
+  .pv-front { left: 30%; top: 26%; width: 44%; height: 56%; box-shadow: 0 14px 34px rgba(0,0,0,.5); }
+  .pv-front i:first-child { background: #17141f; width: 50%; height: 9%; }
+  .pv-over { position: absolute; inset: 0; transition: opacity .3s ease, background-color .2s; will-change: opacity; }
+  .pv-tex { position: absolute; inset: 0; mix-blend-mode: overlay; }
+  .pv-tex.grain { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.2' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 1.5 0 0 0 -.4'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)'/%3E%3C/svg%3E"); mix-blend-mode: normal; }
+  .pv-tex.frost { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.035' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 .9 0 0 0 -.12'/%3E%3C/filter%3E%3Crect width='256' height='256' filter='url(%23n)'/%3E%3C/svg%3E"), linear-gradient(rgba(255,255,255,.22), rgba(255,255,255,.22)); mix-blend-mode: normal; }
+  .pv-tex.mist { background: radial-gradient(circle at 20% 30%, rgba(255,255,255,.75) 0 1.6%, transparent 1.9%), radial-gradient(circle at 64% 18%, rgba(255,255,255,.6) 0 1.1%, transparent 1.4%),
+    radial-gradient(circle at 82% 62%, rgba(255,255,255,.7) 0 1.8%, transparent 2.1%), radial-gradient(circle at 38% 78%, rgba(255,255,255,.6) 0 1.3%, transparent 1.6%),
+    radial-gradient(circle at 52% 46%, rgba(255,255,255,.5) 0 .9%, transparent 1.2%), rgba(255,255,255,.28); mix-blend-mode: normal; }
+  .tip { margin-top: 12px; border-color: color-mix(in srgb, var(--acc-solid) 55%, var(--edge)); }
+  .hero-row { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+  #power { flex: none; width: 64px; height: 64px; border-radius: 50%; border: 1px solid var(--edge); background: var(--track); color: var(--ink);
+    display: grid; place-items: center; transition: background .25s, box-shadow .25s, transform .12s; }
+  #power svg { width: 1.7rem; height: 1.7rem; stroke-width: 2.1; }
+  #power[aria-pressed=true] { background: var(--acc-solid); color: #fff; border-color: transparent; box-shadow: 0 0 0 6px color-mix(in srgb, var(--acc-solid) 22%, transparent), 0 8px 24px color-mix(in srgb, var(--acc-solid) 45%, transparent); }
+  #power:active { transform: scale(.94); }
+  .hero-row .t { font-size: 1.15rem; font-weight: 700; letter-spacing: -.01em; }
+
+  /* ---- tiles ---- */
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .tiles.four { grid-template-columns: repeat(4, 1fr); margin: 6px 0 4px; }
+  .tile { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; text-align: left; min-height: 76px; padding: 12px 14px; border-radius: 18px;
+    background: var(--card); border: 1px solid var(--edge); font-weight: 600; font-size: .92rem; transition: background .2s; }
+  .tile small { display: block; font-weight: 500; color: var(--sub); font-size: .78rem; }
+  .tile[aria-pressed=true] small { color: var(--ink); }
+  .tile[aria-pressed=true], .tile[aria-checked=true] { background: color-mix(in srgb, var(--acc-solid) 30%, var(--card)); border-color: color-mix(in srgb, var(--acc-solid) 60%, transparent); }
+  .tiles.four .tile { align-items: center; text-align: center; min-height: 58px; padding: 8px 2px; justify-content: center; font-size: .82rem; border-radius: 14px; background: var(--track); border-color: transparent; }
+  .tiles.four .tile[aria-checked=true] { background: var(--acc-solid); color: #fff; }
+
+  /* ---- swatches ---- */
+  .swatches { display: flex; flex-wrap: wrap; gap: 10px; padding: 6px 0 2px; }
+  .sw { width: 38px; height: 38px; border-radius: 50%; border: 2px solid var(--edge); padding: 0; position: relative; flex: none; overflow: hidden; }
+  .sw[aria-checked=true], .sw[data-on=true] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4.5px var(--ink); }
+  .sw.custom { background: conic-gradient(#ff453a, #ff9f0a, #ffd60a, #30d158, #22b8d6, #0a84ff, #bf5af2, #ff453a); }
+  .sw:focus-within { outline: 3px solid var(--acc); outline-offset: 2px; }
+  .sw input { position: absolute; inset: -6px; width: 150%; height: 150%; opacity: 0; cursor: pointer; }
+
+  /* ---- lists ---- */
+  .av { flex: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; font-weight: 700; color: #fff; font-size: .95rem; }
+  .avs { display: flex; } .avs .av { width: 26px; height: 26px; font-size: .75rem; border-radius: 7px; margin-left: -6px; box-shadow: 0 0 0 2px var(--bg2); } .avs .av:first-child { margin-left: 0; }
+  .keys { display: inline-flex; gap: 4px; align-items: center; }
+  kbd { font: inherit; font-size: .85rem; font-weight: 600; min-width: 1.75rem; height: 1.75rem; padding: 0 6px; display: inline-grid; place-items: center;
+    border-radius: 7px; background: var(--track); border: 1px solid var(--edge); }
+
+  /* ---- tab bar ---- */
+  .tabs { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; background: var(--glass); -webkit-backdrop-filter: blur(22px) saturate(1.6); backdrop-filter: blur(22px) saturate(1.6);
+    border-top: 1px solid var(--edge); padding-bottom: env(safe-area-inset-bottom); }
+  .tabs .wrap { display: grid; grid-template-columns: repeat(4, 1fr); padding: 0 6px; }
+  .tabs button { background: none; border: 0; min-height: var(--tab-h); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    color: var(--sub); font-size: .68rem; font-weight: 600; border-radius: 14px; }
+  .tabs button[aria-current=page] { color: var(--acc); }
+  .tabs svg.i { width: 1.55rem; height: 1.55rem; }
+
+  /* ---- sheets ---- */
+  #scrim { position: fixed; inset: 0; z-index: 8; background: rgba(0,0,0,.5); opacity: 0; transition: opacity .25s; }
+  #scrim.show { opacity: 1; }
+  #sheet { position: fixed; z-index: 9; left: 0; right: 0; bottom: 0; margin: 0 auto; max-width: 560px; max-height: 88dvh; display: flex; flex-direction: column;
+    background: var(--bg2); border: 1px solid var(--edge); border-bottom: 0; border-radius: 26px 26px 0 0; box-shadow: var(--shadow);
+    transform: translateY(105%); transition: transform .32s cubic-bezier(.2,.8,.2,1); padding-bottom: env(safe-area-inset-bottom); }
+  #sheet.show { transform: none; }
+  #sheet .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 18px 18px 8px; }
+  #sheet .sheet-head::before { content: ""; position: absolute; top: 7px; left: 50%; width: 38px; height: 5px; margin-left: -19px; border-radius: 5px; background: var(--track); }
+  #sheet h2 { font-size: 1.2rem; margin: 0; letter-spacing: -.01em; overflow-wrap: anywhere; }
+  #sheet-body { overflow-y: auto; padding: 4px 18px 20px; -webkit-overflow-scrolling: touch; }
+  #sheet-body .card { background: var(--card); }
+  .field { width: 100%; min-height: 46px; padding: 8px 14px; border-radius: 14px; border: 1px solid var(--edge); background: var(--track); font-size: 1rem; }
+  select.field { -webkit-appearance: none; appearance: none; }
+  .mods { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
+  .steps { margin: 0; padding: 0; list-style: none; counter-reset: s; }
+  .steps li { counter-increment: s; display: flex; gap: 12px; padding: 10px 0; align-items: flex-start; }
+  .steps li::before { content: counter(s); flex: none; width: 1.7rem; height: 1.7rem; border-radius: 50%; background: var(--acc-solid); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: .85rem; }
+  .steps svg.i { width: 1.1rem; height: 1.1rem; vertical-align: -3px; }
+
+  /* ---- toast, spinner, screens ---- */
+  #toast { position: fixed; z-index: 10; left: 50%; bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 14px); transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+    max-width: min(92vw, 520px); padding: 11px 16px; border-radius: 16px; background: var(--ink); color: var(--bg); font-weight: 600; font-size: .9rem; box-shadow: var(--shadow);
+    transition: opacity .25s, transform .25s; text-align: center; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .spin { width: 1.2rem; height: 1.2rem; border-radius: 50%; border: 2.5px solid var(--track); border-top-color: var(--acc); animation: spin .8s linear infinite; display: inline-block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .screen { min-height: 100dvh; display: flex; flex-direction: column; justify-content: center; padding: max(24px, env(safe-area-inset-top)) 0 max(24px, env(safe-area-inset-bottom)); text-align: center; }
+  .screen h1 { font-size: 1.9rem; margin: 18px 0 8px; }
+  .screen p { color: var(--sub); margin: 0 auto 18px; max-width: 30ch; }
+  .screen .card { text-align: left; margin-top: 8px; }
+  .screen p.again { max-width: 34ch; font-size: .88rem; margin: 18px auto 12px; }
+  .logo { width: 84px; height: 84px; border-radius: 22px; margin: 0 auto; display: block; box-shadow: var(--shadow); }
+  .code { font-size: 3.4rem; font-weight: 800; letter-spacing: .16em; font-variant-numeric: tabular-nums; margin: 6px 0 2px; padding-left: .16em; }
+  .waiting { display: inline-flex; gap: 10px; align-items: center; color: var(--sub); font-size: .92rem; }
+
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="sr" id="live" aria-live="polite"></div>
+
+<!-- First load, before the Mac has answered. -->
+<main class="screen wrap" id="s-loading">
+  <img class="logo" src="/icon.png" alt="">
+  <h1>Focal</h1>
+  <p class="waiting" style="margin:0 auto"><span class="spin" aria-hidden="true"></span> Connecting to your Mac…</p>
+</main>
+
+<!-- Not paired. -->
+<main class="screen wrap" id="s-welcome" hidden>
+  <img class="logo" src="/icon.png" alt="">
+  <h1>Pair with your Mac</h1>
+  <p id="welcome-why">Control Focal's blur from this phone, on your own network.</p>
+  <div class="card">
+    <ol class="steps">
+      <li><span>On your Mac, click Focal's iris in the menu bar and open <strong>More settings</strong>.</span></li>
+      <li><span>In <strong>Phone</strong>, turn on <strong>Control from your phone</strong> and choose <strong>Pair a phone…</strong></span></li>
+      <li><span>Scan the code with this phone's camera.</span></li>
+    </ol>
+  </div>
+  <p class="again">Paired this phone already? Open Focal where it's working, such as Safari, then come back here. This page pairs itself.</p>
+  <button type="button" class="btn" id="welcome-retry" style="align-self:center">Try again</button>
+</main>
+
+<!-- Waiting for Allow on the Mac. -->
+<main class="screen wrap" id="s-pairing" hidden>
+  <img class="logo" src="/icon.png" alt="">
+  <h1>Almost there</h1>
+  <p>Check that your Mac shows this code, then click <strong>Allow</strong> there.</p>
+  <div class="code" id="pair-code" role="img"></div>
+  <p class="waiting" style="margin:14px auto 0"><span class="spin" aria-hidden="true"></span> Waiting for your Mac…</p>
+</main>
+
+<div id="app" hidden>
+  <header class="top"><div class="wrap">
+    <h1 id="title" tabindex="-1"><small id="mac-name"></small><span id="title-text">Focal</span></h1>
+    <span class="pill" id="pill" role="status">…</span>
+  </div></header>
+
+  <main class="wrap">
+    <div id="banner" role="alert" hidden><span class="spin" aria-hidden="true"></span><span id="banner-text"></span></div>
+    <section class="view" id="v-focus"></section>
+    <section class="view" id="v-look" hidden></section>
+    <section class="view" id="v-apps" hidden></section>
+    <section class="view" id="v-settings" hidden></section>
+  </main>
+
+  <nav class="tabs" aria-label="Sections"><div class="wrap" id="tabs"></div></nav>
+</div>
+
+<div id="scrim" hidden></div>
+<div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+  <div class="sheet-head"><h2 id="sheet-title" tabindex="-1"></h2><button class="btn small" id="sheet-done">Done</button></div>
+  <div id="sheet-body"></div>
+</div>
+<div id="toast" role="status"></div>
+
+<script>
+"use strict";
+
+/* ---- SHA-256 and HMAC (FIPS 180-4, RFC 2104), and the sealed envelope ---- */
+const K256 = new Uint32Array([
+  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+
+function sha256(bytes) {
+  const len = bytes.length, padded = new Uint8Array(((len + 9 + 63) >> 6) << 6);
+  padded.set(bytes); padded[len] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(padded.length - 8, Math.floor(len / 0x20000000));
+  view.setUint32(padded.length - 4, (len << 3) >>> 0);
+  const h = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+  const w = new Uint32Array(64);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let off = 0; off < padded.length; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i-15], 7) ^ rotr(w[i-15], 18) ^ (w[i-15] >>> 3);
+      const s1 = rotr(w[i-2], 17) ^ rotr(w[i-2], 19) ^ (w[i-2] >>> 10);
+      w[i] = (w[i-16] + s0 + w[i-7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, k] = h;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (k + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K256[i] + w[i]) >>> 0;
+      const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+      k = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k;
+  }
+  const out = new Uint8Array(32), ov = new DataView(out.buffer);
+  for (let i = 0; i < 8; i++) ov.setUint32(i * 4, h[i]);
+  return out;
+}
+
+const utf8 = s => new TextEncoder().encode(s);
+const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
+const toHex = b => { let s = ""; for (let i = 0; i < b.length; i++) s += HEX[b[i]]; return s; };
+const fromHex = s => { const out = new Uint8Array(s.length >> 1); for (let i = 0; i < out.length; i++) out[i] = parseInt(s.substr(i * 2, 2), 16); return out; };
+
+function hmac(key, message) {
+  if (key.length > 64) key = sha256(key);
+  const k = new Uint8Array(64); k.set(key);
+  const inner = new Uint8Array(64 + message.length), outer = new Uint8Array(64 + 32);
+  for (let i = 0; i < 64; i++) { inner[i] = k[i] ^ 0x36; outer[i] = k[i] ^ 0x5c; }
+  inner.set(message, 64);
+  outer.set(sha256(inner), 64);
+  return sha256(outer);
+}
+
+/* The envelope (crates/core/src/phone/ops.rs): HMAC in counter mode as the
+   keystream, then an HMAC over the box. "c" is phone to Mac, "r" the reply. */
+function envelopeKeys(keyHex) {
+  const k = fromHex(keyHex);
+  return { mac: hmac(k, utf8("focal-mac-1")), enc: hmac(k, utf8("focal-enc-1")) };
+}
+function crypt(enc, dir, id, n, data) {
+  const out = new Uint8Array(data.length);
+  for (let i = 0; i * 32 < data.length; i++) {
+    const block = hmac(enc, utf8(`${dir}\n${id}\n${n}\n${i}`));
+    for (let j = 0; j < 32 && i * 32 + j < data.length; j++) out[i * 32 + j] = data[i * 32 + j] ^ block[j];
+  }
+  return out;
+}
+function seal(keys, id, n, text) {
+  const box = toHex(crypt(keys.enc, "c", id, n, utf8(text)));
+  return { box, mac: toHex(hmac(keys.mac, utf8(`c\n${id}\n${n}\n${box}`))) };
+}
+function unseal(keys, id, n, box, mac) {
+  if (typeof box !== "string" || toHex(hmac(keys.mac, utf8(`r\n${id}\n${n}\n${box}`))) !== mac) return null;
+  return new TextDecoder().decode(crypt(keys.enc, "r", id, n, fromHex(box)));
+}
+/* X25519 (RFC 7748), to agree a key when a place is linked with no code
+   (see "pairing"). BigInt arithmetic isn't constant-time; each secret here
+   is used for one exchange, so that gives nothing away. */
+const P25519 = (1n << 255n) - 19n;
+const X25519_BASE = Uint8Array.of(9, ...new Array(31).fill(0));
+function x25519(scalar, point) {
+  const m = a => { a %= P25519; return a < 0n ? a + P25519 : a; };
+  const le = b => { let n = 0n; for (let i = 31; i >= 0; i--) n = (n << 8n) | BigInt(b[i]); return n; };
+  const k = Uint8Array.from(scalar);
+  k[0] &= 248; k[31] &= 127; k[31] |= 64;
+  const kn = le(k), x1 = le(point) & ((1n << 255n) - 1n);
+  let x2 = 1n, z2 = 0n, x3 = x1, z3 = 1n, swap = 0n;
+  for (let t = 254n; t >= 0n; t--) {
+    const bit = (kn >> t) & 1n;
+    if (swap ^ bit) { [x2, x3] = [x3, x2]; [z2, z3] = [z3, z2]; }
+    swap = bit;
+    const a = m(x2 + z2), aa = m(a * a), b = m(x2 - z2), bb = m(b * b), e = m(aa - bb);
+    const da = m(m(x3 - z3) * a), cb = m(m(x3 + z3) * b);
+    x3 = m((da + cb) * (da + cb));
+    z3 = m(x1 * m((da - cb) * (da - cb)));
+    x2 = m(aa * bb);
+    z2 = m(e * (aa + 121665n * e));
+  }
+  if (swap) { [x2, x3] = [x3, x2]; [z2, z3] = [z3, z2]; }
+  // x2 / z2: the inverse is z2 to the power p - 2.
+  let inv = 1n, base = z2;
+  for (let e = P25519 - 2n; e > 0n; e >>= 1n) { if (e & 1n) inv = m(inv * base); base = m(base * base); }
+  let out = m(x2 * inv);
+  const bytes = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) { bytes[i] = Number(out & 255n); out >>= 8n; }
+  return bytes;
+}
+/* ---- end of SHA-256 and HMAC ---- */
+
+/* ---- small helpers ---- */
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+/* Build an element. Text always goes in as text, never as markup: app and
+   group names come from the Mac. */
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) e.append(kid);
+  return e;
+}
+const ICONS = {
+  power: '<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>',
+  focus: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2"/>',
+  look: '<path d="M12 3.5s6 6.2 6 10.5a6 6 0 0 1-12 0c0-4.3 6-10.5 6-10.5z"/>',
+  apps: '<rect x="3.5" y="4.5" width="12.5" height="10.5" rx="2.2"/><path d="M8 19.5h10.5a2 2 0 0 0 2-2V9"/>',
+  settings: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
+  chev: '<path d="M9 5l7 7-7 7"/>',
+  eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  mono: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>',
+  gradient: '<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M4.5 13h15M4.5 16.5h15"/>',
+  shake: '<path d="M4 12h16M7.5 8.5L4 12l3.5 3.5M16.5 8.5L20 12l-3.5 3.5"/>',
+  share: '<path d="M12 14.5V3.5M8 7l4-3.5L16 7"/><path d="M7.5 10.5H6a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-1.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+};
+function icon(name) {
+  const s = h("span", { "aria-hidden": "true", style: "display:contents" });
+  s.innerHTML = `<svg class="i${name === "chev" ? " chev" : ""}" viewBox="0 0 24 24">${ICONS[name]}</svg>`;
+  return s.firstChild;
+}
+const pct = v => v + "%";
+const spoken = t => t.endsWith("%") ? t.slice(0, -1) + " percent" : t.endsWith(" s") ? t.slice(0, -2) + " seconds" : t;
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+let toastTimer = 0;
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 3200);
+}
+const say = text => { $("live").textContent = ""; setTimeout(() => $("live").textContent = text, 50); };
+
+/* ---- talking to the Mac ---- */
+const STORE = "focal-device", TIP = "focal-tip-home";
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+let device = null;   // { id, key, name }
+let keys = null;     // the envelope's keys, from device.key
+let S = null;        // what the Mac last said: { status, settings, mac }
+let online = true;
+
+function loadDevice() {
+  try { device = JSON.parse(localStorage.getItem(STORE)); } catch { device = null; }
+  if (!device || !/^[0-9a-f]{64}$/.test(device.key) || !/^[0-9a-f]+$/.test(device.id)) device = null;
+  keys = device ? envelopeKeys(device.key) : null;
+}
+
+/* Every request carries a counter that only goes up, so a copy of one
+   can't be sent again. The clock starts it high, so it keeps rising even
+   if this phone's storage is cleared. */
+function nextCounter() {
+  const last = Number(localStorage.getItem("focal-counter") || 0);
+  const n = Math.max(Date.now(), last + 1);
+  localStorage.setItem("focal-counter", String(n));
+  return n;
+}
+
+async function post(path, body) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 7000);
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", signal: stop.signal });
+    let json = {};
+    try { json = await r.json(); } catch {}
+    return json;
+  } finally { clearTimeout(timer); }
+}
+
+/* Requests go one at a time, in order. While one is out, a newer request
+   in the same slot (the same slider, say) replaces the one waiting. */
+const queue = new Map();
+let sending = false, seq = 0;
+function push(op, slot) {
+  return new Promise(done => {
+    const key = slot || "#" + seq++;
+    const old = queue.get(key);
+    if (old) old.done(null);
+    queue.set(key, { op, done });
+    if (!sending) pump();
+  });
+}
+async function pump() {
+  sending = true;
+  while (queue.size) {
+    const [key, item] = queue.entries().next().value;
+    queue.delete(key);
+    item.done(await call(item.op));
+  }
+  sending = false;
+}
+
+/* Send one request. Returns what it asked for (or true), "pending" while
+   the Mac hasn't allowed this phone yet, or null if it didn't work. */
+async function call(op, attempt = 0, quiet = false) {
+  if (!device) return null;
+  const n = nextCounter();
+  const sealed = seal(keys, device.id, n, JSON.stringify(op));
+  let j;
+  try { j = await post("/api/command", { id: device.id, n, box: sealed.box, mac: sealed.mac }); }
+  catch { setOnline(false, "Can't reach your Mac. Check that it's awake and on this Wi-Fi. Trying again…"); return null; }
+  if (j.ok) {
+    const plain = unseal(keys, device.id, n, j.box, j.mac);
+    if (plain == null) { setOnline(false, "Your Mac sent an answer this page can't read. Reload the page."); return null; }
+    const body = JSON.parse(plain);
+    setOnline(true);
+    if (body.state) applyState(body.state);
+    if (!body.ok) { toast(body.message || "Focal couldn't do that."); return null; }
+    return body.result ?? true;
+  }
+  switch (j.error) {
+    case "pending": return "pending";
+    case "replay": if (attempt < 2) return call(op, attempt + 1, quiet); break;
+    case "busy": if (attempt < 4) { await sleep(200); return call(op, attempt + 1, quiet); } break;
+    case "off": setOnline(false, "Control from your phone is turned off in Focal's settings on your Mac."); return null;
+    case "unknown": if (quiet) return "unpaired"; lost(j.message); return null;
+    case "denied": if (quiet) return "unpaired"; unpair(j.message); return null;
+  }
+  if (j.error) toast(j.message || "Focal couldn't do that.");
+  else setOnline(false, "Can't reach Focal on your Mac. Trying again…");
+  return null;
+}
+
+function setOnline(now, why) {
+  if (now === online && (now || $("banner-text").textContent === why)) return;
+  online = now;
+  $("app").classList.toggle("offline", !now);
+  $("banner").hidden = now;
+  if (!now) { $("banner-text").textContent = why; paintPill(); }
+  if (!now && !S) { $("s-loading").hidden = true; $("app").hidden = false; }
+}
+
+/* What the Mac says wins, except for changes still on their way to it. */
+function applyState(state) {
+  S = state;
+  for (const { op } of queue.values()) if (op.op === "set") setLocal(op.path, op.value);
+  if ($("app").hidden) showApp();
+  render();
+}
+const get = path => { const [t, k] = path.split("."); return S.settings[t][k]; };
+const setLocal = (path, v) => { const [t, k] = path.split("."); S.settings[t][k] = v; };
+/* Change one setting: show it at once, then tell the Mac. */
+function change(path, value) {
+  setLocal(path, value);
+  render();
+  return push({ op: "set", path, value }, path);
+}
+const cmd = (text, slot) => push({ op: "cmd", cmd: text }, slot || text);
+
+let pollTimer = 0;
+function poll() {
+  clearTimeout(pollTimer);
+  if (device && document.visibilityState === "visible" && !sending && !queue.size && $("s-pairing").hidden) push({ op: "status" }, "status");
+  pollTimer = setTimeout(poll, online ? 2000 : 1500);
+}
+
+/* ---- pairing ----
+
+   On iOS the scanner's preview, Safari and each Home Screen app keep their
+   own storage, so a key saved in one is unknown to the others. A paired
+   page in a browser therefore keeps an invite from the Mac in its address
+   (#i=…, after the #, so it never leaves the phone). Wherever that address
+   is opened next (Safari from the preview's button, the Home Screen icon
+   added from Safari) pairs itself with it, and the Mac counts every place
+   as the same phone. The invite works once, for a week; the Mac hands out
+   a new one as each is used. */
+let invite = null, inviteAsked = 0;
+
+/* What the address asks for: a code from the QR (#p=), an invite (#i=),
+   and a tab (#t=look, or #look on its own). */
+function readAddress() {
+  const h = location.hash.slice(1), a = { secret: null, kind: null, tab: null };
+  for (const part of h.split("&")) {
+    const [k, v = ""] = part.split("=");
+    if ((k === "p" || k === "i") && /^[0-9a-f]{64}$/.test(v)) { a.secret = v; a.kind = k; }
+    else if (k === "t" && TABS.some(t => t[0] === v)) a.tab = v;
+    else if (!v && TABS.some(t => t[0] === k)) a.tab = k;
+  }
+  return a;
+}
+/* Write the address: this page's invite (in a browser), and the tab. */
+function writeAddress() {
+  const parts = [];
+  if (invite && !standalone && device) parts.push("i=" + invite);
+  if (tab !== "focus") parts.push("t=" + tab);
+  const want = parts.length ? "#" + parts.join("&") : "";
+  if (location.hash !== want) history.replaceState(null, "", "/" + want);
+}
+/* Ask the Mac for this page's invite. The same one comes back until it is
+   used, so asking is cheap; it is asked again when the page comes back. */
+async function refreshInvite(force) {
+  if (standalone || !device || (!force && Date.now() - inviteAsked < 5 * 60 * 1000)) return;
+  inviteAsked = Date.now();
+  const r = await push({ op: "invite" }, "invite");
+  if (r && r.secret) { invite = r.secret; writeAddress(); }
+}
+
+function deviceName() {
+  const ua = navigator.userAgent;
+  return /iPhone/.test(ua) ? "iPhone" : isIOS ? "iPad" : /Android/.test(ua) ? "Android phone" : "Phone";
+}
+function screen(id) {
+  for (const s of ["s-loading", "s-welcome", "s-pairing"]) $(s).hidden = s !== id;
+  $("app").hidden = id != null;
+}
+function showApp() { screen(null); }
+
+const DEAD_INVITE = "That link to Focal has been used already or has run out. On your Mac, open Focal's More settings › Phone, choose Pair a phone… and scan the code.";
+const HOME_UNPAIRED = "This Home Screen app isn't paired yet. Open Focal in Safari on this phone, then come straight back here: it pairs itself.";
+/* Pair with a code from the address. Takes over the screen if it works
+   (returns nothing); otherwise returns why not. */
+async function pair(secretHex, kind) {
+  const nonce = new Uint8Array(16);
+  crypto.getRandomValues(nonce);
+  const nonceHex = toHex(nonce);
+  const key = hmac(fromHex(secretHex), utf8(`focal-pair-1\n${nonceHex}`));
+  const name = deviceName();
+  const proof = toHex(hmac(key, utf8(`pair\n${name}`)));
+  let j;
+  try { j = await post("/api/pair", { nonce: nonceHex, name, proof }); }
+  catch { return "Can't reach your Mac. Check that this phone is on the same Wi-Fi as your Mac, then try again."; }
+  if (!j.ok) return kind === "i" && j.error === "no-pairing" ? DEAD_INVITE : j.message || "That code didn't work. Show a new one on your Mac and scan it again.";
+  const code = String(new DataView(hmac(key, utf8("code")).buffer).getUint32(0) % 10000).padStart(4, "0");
+  device = { id: j.id, key: toHex(key), name, code: j.paired ? null : code };
+  keys = envelopeKeys(device.key);
+  localStorage.setItem(STORE, JSON.stringify(device));
+  writeAddress();
+  if (j.paired) start(); else waitForAllow();
+}
+
+/* Link this place to the phone's pairing with no code at all. iOS often
+   opens Focal somewhere new (Safari from the scanner's preview, the Home
+   Screen app) with a bare address, and each place has its own storage.
+   The Mac agrees only if another place on this phone has just been in
+   touch from the same network address; the key is agreed by X25519, so
+   it never crosses the network. True if this place is now paired. */
+async function link() {
+  if (typeof BigInt !== "function") return false;
+  const secret = new Uint8Array(32);
+  crypto.getRandomValues(secret);
+  const pub = toHex(x25519(secret, X25519_BASE)), name = deviceName();
+  let j;
+  try { j = await post("/api/link", { pub, name }); } catch { return false; }
+  if (!j.ok || !/^[0-9a-f]{64}$/.test(j.pub || "") || !/^[0-9a-f]+$/.test(j.id || "")) return false;
+  const shared = x25519(secret, fromHex(j.pub));
+  if (shared.every(b => b === 0)) return false;
+  device = { id: j.id, key: toHex(hmac(shared, utf8(`focal-link-1\n${pub}\n${j.pub}`))), name };
+  keys = envelopeKeys(device.key);
+  localStorage.setItem(STORE, JSON.stringify(device));
+  return true;
+}
+/* Not paired here: link if the phone is, or else show the steps (and why). */
+let linking = false;
+async function linkOrWelcome(why, quiet) {
+  if (linking || device) return;
+  linking = true;
+  if (!quiet) screen("s-loading");
+  const ok = await link();
+  linking = false;
+  writeAddress();
+  if (ok) start(); else if (!quiet) welcome(why);
+}
+/* The Mac doesn't know this place any more (the phone was removed there,
+   or this place went unused too long): pair again if the phone still is. */
+function lost(why) {
+  forgetLocally();
+  closeSheet();
+  linkOrWelcome(why);
+}
+function showCode(code) {
+  $("pair-code").textContent = code;
+  $("pair-code").setAttribute("aria-label", "Code " + code.split("").join(" "));
+  screen("s-pairing");
+}
+async function waitForAllow() {
+  if (device && device.code) showCode(device.code);
+  const result = await call({ op: "status" });
+  if (result === "pending" || (result == null && device && !online)) return void setTimeout(waitForAllow, 1200);
+  if (!result) return;
+  delete device.code;
+  localStorage.setItem(STORE, JSON.stringify(device));
+  say("Paired with your Mac");
+  toast("Paired. You're in control.");
+  start();
+}
+function welcome(why) {
+  $("welcome-why").textContent = why || "Control Focal's blur from this phone, on your own network.";
+  screen("s-welcome");
+}
+function forgetLocally() {
+  localStorage.removeItem(STORE);
+  device = keys = S = null;
+  invite = null;
+}
+function unpair(why) {
+  forgetLocally();
+  writeAddress();
+  closeSheet();
+  welcome(why);
+}
+function start() {
+  screen(S ? null : "s-loading");
+  poll();
+  refreshInvite(true);
+}
+
+/* Start from the address, and again when it changes under an open page (a
+   new code scanned into this tab, a link to a tab). With a code or invite
+   and a pairing already here, the pairing is checked first: if the Mac
+   still knows this phone the code isn't needed, and isn't used up. */
+async function boot() {
+  const a = readAddress();
+  go(a.tab || tab);
+  if (device && device.code) return waitForAllow();
+  if (device && !a.secret) return start();
+  if (device) {
+    screen(S ? null : "s-loading");
+    const r = await call({ op: "status" }, 0, true);
+    if (r === "pending") return waitForAllow();
+    if (r !== "unpaired") {
+      // Paired already (or the Mac can't be reached right now: keep trying).
+      if (a.kind === "p" && r) toast("This phone is already paired with " + (S && S.mac.name || "your Mac") + ".");
+      writeAddress();
+      return start();
+    }
+    forgetLocally();
+  }
+  // Not paired here: a code in the address, else the phone's own pairing.
+  screen("s-loading");
+  let why = null;
+  if (a.secret) {
+    why = await pair(a.secret, a.kind);
+    if (why == null) return;
+  }
+  linkOrWelcome(why || (standalone ? HOME_UNPAIRED : null));
+}
+
+/* ---- the controls ---- */
+const binders = [];          // run on every render
+const bind = fn => binders.push(fn);
+let uid = 0;
+const held = new WeakSet();  // sliders under a finger: don't move them
+const P = path => ({ get: () => get(path), set: v => change(path, v), slot: path });
+/* A switch backed by one of two values. */
+const PB = (path, on, off) => ({ get: () => get(path) === on, set: v => change(path, v ? on : off), slot: path });
+
+function slider(label, ctl, o = {}) {
+  const { min = 0, max = 100, fmt = pct } = o;
+  const id = "c" + uid++;
+  const out = h("output", { for: id });
+  const input = h("input", { type: "range", id, min, max, step: 1 });
+  const paint = v => {
+    input.style.setProperty("--p", (v - min) / (max - min) * 100 + "%");
+    out.textContent = (o.show || fmt)(v);
+    input.setAttribute("aria-valuetext", spoken(fmt(v)));
+  };
+  const hold = () => held.add(input), drop = () => held.delete(input);
+  input.addEventListener("pointerdown", hold);
+  input.addEventListener("pointerup", drop);
+  input.addEventListener("pointercancel", drop);
+  input.addEventListener("input", () => { paint(+input.value); ctl.set(+input.value); });
+  bind(() => {
+    const v = ctl.get();
+    input.disabled = !!(o.disabled && o.disabled());
+    if (o.warn) out.classList.toggle("warn", o.warn(v)), out.style.color = o.warn(v) ? "var(--warn)" : "";
+    if (held.has(input) || queue.has(ctl.slot)) return;
+    if (+input.value !== v) input.value = v;
+    paint(v);
+  });
+  return h("div", { class: "row col" }, h("label", { class: "rowhead", for: id }, h("span", {}, label), out), input);
+}
+
+function toggle(label, ctl, detail, o = {}) {
+  const id = "c" + uid++;
+  const d = detail != null ? h("div", { class: "d", id: id + "d" }, typeof detail === "string" ? detail : "") : null;
+  const input = h("input", { type: "checkbox", role: "switch", id, "aria-describedby": d ? id + "d" : null });
+  input.addEventListener("change", () => ctl.set(input.checked));
+  bind(() => {
+    const forced = o.forced && o.forced();
+    input.checked = forced || !!ctl.get();
+    input.disabled = !!forced;
+    if (d && typeof detail === "function") { const t = detail(); d.textContent = t.text || t; d.classList.toggle("warn", !!t.warn); }
+  });
+  return h("div", { class: "row" }, h("label", { class: "grow", for: id }, h("div", { class: "t" }, label), d), input);
+}
+
+/* A choice of a few, as a segmented control (a radio group). */
+function segments(label, ctl, choices, detail) {
+  const id = "c" + uid++;
+  const group = h("div", { class: "seg", role: "radiogroup", "aria-labelledby": id, style: `--n:${choices.length};--i:0` });
+  const pick = i => { ctl.set(choices[i][0]); };
+  choices.forEach(([, text, aria], i) => {
+    const b = h("button", { type: "button", role: "radio", "aria-label": aria || null, onclick: () => pick(i) }, text);
+    b.addEventListener("keydown", e => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      const next = (i + step + choices.length) % choices.length;
+      pick(next);
+      group.children[next].focus();
+    });
+    group.append(b);
+  });
+  const d = detail ? h("div", { class: "d" }) : null;
+  bind(() => {
+    const at = Math.max(0, choices.findIndex(c => c[0] === ctl.get()));
+    group.style.setProperty("--i", at);
+    [...group.children].forEach((b, i) => { b.setAttribute("aria-checked", String(i === at)); b.tabIndex = i === at ? 0 : -1; });
+    if (d) { const t = detail(); d.textContent = t.text || t; d.classList.toggle("warn", !!t.warn); }
+  });
+  return h("div", { class: "row col" }, h("div", { class: "t", id }, label), group, d);
+}
+
+function card(title, rows, o = {}) {
+  const head = h("h2", { class: "label" }, h("span", {}, title));
+  if (o.reset != null) head.append(resetButton(title, o.reset));
+  if (o.id) head.id = o.id;
+  const both = document.createDocumentFragment();
+  both.append(head, h("div", { class: "card" }, rows));
+  return both;
+}
+/* Like the Mac's Reset: the first tap asks, a second within 3 seconds does it. */
+function twoTap(button, label, armed, action) {
+  let timer = 0;
+  const rest = () => { button.textContent = label; button.classList.remove("armed"); timer = 0; };
+  button.addEventListener("click", () => {
+    if (timer) { clearTimeout(timer); rest(); action(); return; }
+    button.textContent = armed;
+    button.classList.add("armed");
+    say(armed);
+    timer = setTimeout(rest, 3000);
+  });
+  rest();
+  return button;
+}
+function resetButton(title, cardNo) {
+  const b = h("button", { type: "button", "aria-label": "Reset " + title.toLowerCase() });
+  return twoTap(b, "Reset", "Tap again to reset", () => { push({ op: "reset", card: cardNo }); say(cap(title.toLowerCase()) + " reset to defaults"); });
+}
+function avatar(id, name) {
+  let hash = 0;
+  for (const c of id) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+  return h("span", { class: "av", "aria-hidden": "true", style: `background:hsl(${hash % 360} 52% 46%)` }, (name || "?").trim()[0].toUpperCase());
+}
+function appName(id) {
+  const m = S.mac;
+  const running = m.apps.find(a => a.id.toLowerCase() === id.toLowerCase());
+  return (m.names && m.names[id]) || (running && running.name) || id.split(".").pop();
+}
+/* Redraw a list only when what it shows has changed, so nothing moves under a finger. */
+function list(container, key, build) {
+  bind(() => {
+    const k = JSON.stringify(key());
+    if (container.dataset.k === k) return;
+    container.dataset.k = k;
+    // Keep the keyboard and VoiceOver where they were: on the same
+    // button of the new rows, or else on the list's last one.
+    const at = container.contains(document.activeElement) ? document.activeElement.dataset.f || "" : null;
+    container.replaceChildren(...build());
+    if (at != null) refocus(container, at);
+  });
+  return container;
+}
+function refocus(container, f) {
+  const again = (f && container.querySelector(`[data-f="${f}"]`)) || [...container.querySelectorAll("button")].pop();
+  if (again) again.focus({ preventScroll: true });
+}
+function linkRow(label, right, action) {
+  return h("div", { class: "row" }, h("button", { type: "button", class: "link", onclick: action }, h("span", { class: "grow t" }, label), right, icon("chev")));
+}
+
+/* ---- the picture of the Mac's screen ---- */
+const TINTS = { blue: "#0a84ff", purple: "#bf5af2", pink: "#ff375f", red: "#ff453a", orange: "#ff9f0a", yellow: "#ffd60a", green: "#30d158", graphite: "#8e8e93", black: "#000000" };
+const tintHex = t => t === "accent" ? S.mac.accent || "#0a84ff" : TINTS[t] || t;
+function paintPreview(over, tex) {
+  const e = S.settings.effect, g = S.settings.gradient, on = S.status.state === "on";
+  const blur = e.blur_free || S.status.blur_unavailable ? 0 : e.blur / 100 * 9;
+  const filter = `blur(${blur.toFixed(2)}px) grayscale(${e.monochrome / 100})`;
+  over.style.webkitBackdropFilter = filter;
+  over.style.backdropFilter = filter;
+  const hex = tintHex(String(e.tint).toLowerCase());
+  const rgb = [1, 3, 5].map(i => parseInt(hex.substr(i, 2), 16));
+  over.style.backgroundColor = `rgba(${rgb.join(",")},${(e.tint_opacity / 100 * .6).toFixed(3)})`;
+  over.style.opacity = on ? e.opacity / 100 : 0;
+  over.style.transitionDuration = Math.max(80, e.fade_ms) + "ms";
+  let mask = "none";
+  if (g.edge !== "none") {
+    const to = { bottom: "to top", top: "to bottom", left: "to right", right: "to left" }[g.edge];
+    const reach = Math.max(2, g.reach), solid = reach * (1 - g.softness / 100);
+    mask = `linear-gradient(${to}, #000 0%, #000 ${solid}%, transparent ${reach}%)`;
+  }
+  over.style.webkitMaskImage = mask;
+  over.style.maskImage = mask;
+  tex.className = "pv-tex " + e.texture;
+  tex.style.opacity = e.texture === "none" ? 0 : e.texture_strength / 100 * (e.texture === "grain" ? .7 : .85);
+}
+
+/* ---- Focus ---- */
+function buildFocus(v) {
+  const over = h("div", { class: "pv-over" }), tex = h("div", { class: "pv-tex" });
+  over.append(tex);
+  const win = cls => h("div", { class: "pv-w " + cls }, h("i"), h("i"), h("i"), h("i"));
+  const pv = h("div", { class: "pv", "aria-hidden": "true" }, h("div", { class: "pv-bar" }), win("pv-a"), win("pv-b"), win("pv-c"), over, win("pv-front"));
+  const power = h("button", { id: "power", type: "button", "aria-label": "Blur", onclick: () => {
+    S.status.enabled = !S.status.enabled;
+    S.status.state = S.status.enabled ? "on" : "off";
+    render();
+    cmd("toggle", "power");
+  } }, icon("power"));
+  const title = h("div", { class: "t" }), sub = h("div", { class: "d" });
+  bind(() => {
+    paintPreview(over, tex);
+    const st = S.status;
+    power.setAttribute("aria-pressed", String(st.enabled));
+    title.textContent = st.enabled ? "The blur is on" : "The blur is off";
+    sub.textContent = st.state === "paused" ? st.description : st.state === "peeking" ? "Peeking behind it" : st.enabled ? "Tap to turn it off" : "Tap to turn it on";
+  });
+  v.append(h("div", { class: "card hero" }, pv, h("div", { class: "hero-row" }, power, h("div", { class: "grow" }, title, sub))));
+
+  // Once, in a browser: keep Focal on the Home Screen, where it stays paired.
+  if (!standalone && !localStorage.getItem(TIP)) {
+    const tip = h("div", { class: "card tip", role: "region", "aria-label": "Tip" },
+      h("div", { class: "row" }, h("div", { class: "grow" }, h("div", { class: "t" }, "Keep Focal one tap away"),
+        h("div", { class: "d" }, "Add it to your Home Screen. It opens like an app and stays paired."))),
+      h("div", { class: "row", style: "gap:10px" },
+        h("button", { type: "button", class: "btn primary grow", onclick: () => { tip.remove(); homeSheet(); } }, "Add to Home Screen"),
+        h("button", { type: "button", class: "btn", onclick: () => { localStorage.setItem(TIP, "1"); tip.remove(); say("Tip dismissed"); } }, "Not now")));
+    v.append(tip);
+  }
+
+  const noBlur = () => S.status.blur_unavailable;
+  v.append(h("div", { class: "card", style: "margin-top:12px" },
+    slider("Blur", P("effect.blur"), { disabled: noBlur }),
+    slider("Tint", P("effect.tint_opacity"))));
+
+  // Texture: four tiles and a strength.
+  const texLabel = "c" + uid++;
+  const tiles = h("div", { class: "tiles four", role: "radiogroup", "aria-labelledby": texLabel });
+  for (const t of ["none", "grain", "frost", "mist"]) {
+    tiles.append(h("button", { type: "button", class: "tile", role: "radio", "data-v": t, onclick: () => change("effect.texture", t) }, cap(t)));
+  }
+  bind(() => { for (const b of tiles.children) b.setAttribute("aria-checked", String(b.dataset.v === get("effect.texture"))); });
+  v.append(h("h2", { class: "label", id: texLabel }, "Texture"), h("div", { class: "card" }, h("div", { class: "row col" }, tiles),
+    slider("Strength", P("effect.texture_strength"), { disabled: () => get("effect.texture") === "none" })));
+
+  // Quick switches, as on the Mac's quick panel.
+  const tile = (name, ic, pressed, detail, action) => {
+    const d = h("small");
+    const b = h("button", { type: "button", class: "tile", onclick: action }, icon(ic), h("span", {}, name, d));
+    bind(() => { if (pressed) b.setAttribute("aria-pressed", String(!!pressed())); d.textContent = detail(); });
+    return b;
+  };
+  v.append(h("div", { class: "tiles" },
+    tile("Monochrome", "mono", () => get("effect.monochrome") > 0, () => get("effect.monochrome") > 0 ? pct(get("effect.monochrome")) : "Off", () => cmd("mono/toggle")),
+    tile("Gradient", "gradient", () => get("gradient.edge") !== "none", () => get("gradient.edge") === "none" ? "Off" : "From the " + get("gradient.edge"), () => cmd("mode/toggle")),
+    tile("Shake to toggle", "shake", () => get("gestures.shake_toggle"), () => get("gestures.shake_toggle") ? "On" : "Off", () => change("gestures.shake_toggle", !get("gestures.shake_toggle"))),
+    tile("Peek", "eye", null, () => "See behind it for 5 seconds", () => { if (!S.status.enabled) return toast("The blur is off, so there's nothing to peek behind."); cmd("peek/5"); })));
+
+  // The app in front.
+  const front = h("div", { class: "card", style: "margin-top:12px" });
+  list(front, () => S.status.frontmost, () => {
+    const f = S.status.frontmost;
+    if (!f || !f.id) return [h("div", { class: "hint" }, "No app is in front on your Mac.")];
+    const name = f.name || f.id;
+    return [h("div", { class: "row" }, avatar(f.id, name), h("div", { class: "grow" }, h("div", { class: "t" }, name), h("div", { class: "d" }, f.ignored ? "Ignored: the blur is off while it's in front" : "In front on your Mac")),
+      h("button", { type: "button", class: "btn small", "aria-label": (f.ignored ? "Stop ignoring " : "Ignore ") + name, onclick: () => cmd("ignore/toggle") }, f.ignored ? "Stop ignoring" : "Ignore"))];
+  });
+  const pins = h("span", { class: "count" }), groups = h("span", { class: "count" });
+  bind(() => { pins.textContent = S.mac.pinned.length || "None"; groups.textContent = S.settings.rules.groups.length || "None"; });
+  v.append(front, h("div", { class: "card", style: "margin-top:12px" },
+    linkRow("Pinned windows", pins, () => go("apps", "l-pins")), linkRow("App groups", groups, () => go("apps", "l-groups"))));
+}
+
+/* ---- Look ---- */
+function buildLook(v) {
+  const which = h("p", { class: "foot", style: "margin-top:0" });
+  bind(() => {
+    const dark = get("general.dark_look");
+    which.textContent = !dark ? "" : S.mac.dark ? "Your Mac is in dark mode, so you're editing the dark mode look." : "Your Mac is in light mode, so you're editing the light mode look.";
+    which.hidden = !dark;
+  });
+  v.append(which);
+  const swatches = h("div", { style: "display:contents", role: "radiogroup", "aria-label": "Tint colour" });
+  for (const name of ["accent", ...Object.keys(TINTS)]) {
+    swatches.append(h("button", { type: "button", class: "sw", role: "radio", "data-v": name, "aria-label": name === "accent" ? "Your Mac's accent colour" : cap(name), onclick: () => change("effect.tint", name) }));
+  }
+  const picker = h("input", { type: "color", "aria-label": "Custom tint colour" });
+  picker.addEventListener("input", () => change("effect.tint", picker.value.toLowerCase()));
+  const custom = h("span", { class: "sw custom" }, picker);
+  bind(() => {
+    const tint = String(get("effect.tint")).toLowerCase();
+    for (const b of swatches.children) {
+      const name = b.dataset.v;
+      if (name) { b.style.background = tintHex(name); b.setAttribute("aria-checked", String(name === tint)); }
+    }
+    const isCustom = tint.startsWith("#");
+    custom.setAttribute("data-on", String(isCustom));
+    picker.setAttribute("aria-label", isCustom ? "Custom tint colour, chosen" : "Custom tint colour");
+    if (isCustom) { custom.style.background = tint; if (document.activeElement !== picker) picker.value = tint; } else custom.style.background = "";
+  });
+  v.append(card("Look", [
+    h("div", { class: "row col" }, h("div", { class: "t" }, "Tint colour"), h("div", { class: "swatches" }, swatches, custom)),
+    slider("Tint", P("effect.tint_opacity")),
+    slider("Monochrome", P("effect.monochrome")),
+    slider("Opacity", P("effect.opacity")),
+    slider("Fade", P("effect.fade_ms"), { max: 1000, fmt: ms => (ms / 1000).toFixed(2) + " s" }),
+    toggle("Blur-free", P("effect.blur_free"), () => S.status.blur_unavailable ? "On while Reduce Transparency is on" : "Tint and monochrome only, no blur", { forced: () => S.status.blur_unavailable }),
+    toggle("A look for dark mode", P("general.dark_look"), () => !get("general.dark_look") ? "Light and dark mode share this look" : S.mac.dark ? "Editing the dark mode look" : "Editing the light mode look"),
+  ], { reset: 0 }));
+  v.append(card("Gradient", [
+    segments("Deepest at", P("gradient.edge"), [["none", "Off"], ["top", "Top"], ["bottom", "Bottom"], ["left", "Left"], ["right", "Right"]]),
+    slider("Reach", P("gradient.reach"), { disabled: () => get("gradient.edge") === "none" }),
+    slider("Softness", P("gradient.softness"), { disabled: () => get("gradient.edge") === "none" }),
+  ], { reset: 1 }));
+  v.append(card("Texture", [
+    segments("Surface", P("effect.texture"), [["none", "None"], ["grain", "Grain"], ["frost", "Frost"], ["mist", "Mist"]]),
+    slider("Strength", P("effect.texture_strength"), { disabled: () => get("effect.texture") === "none" }),
+  ], { reset: 2 }));
+}
+
+/* ---- Apps ---- */
+const rules = () => S.settings.rules;
+const without = (arr, i) => arr.filter((_, j) => j !== i);
+function buildApps(v) {
+  v.append(card("Displays", [
+    segments("What stays sharp", P("displays.mode"), [["per-screen", "One per display"], ["global", "Focused only"]]),
+    toggle("Every window of the app in use", P("rules.app_wide"), "Not just its front window"),
+    toggle("List the apps behind the blur", P("general.app_strip"), "Click one on the blur to switch to it"),
+  ]));
+
+  // Ignored apps.
+  const ignored = h("div", { class: "card" });
+  list(ignored, () => [rules().ignored_apps, S.mac.names], () => {
+    const ids = rules().ignored_apps;
+    const rows = ids.map((id, i) => h("div", { class: "row" }, avatar(id, appName(id)), h("div", { class: "grow t" }, appName(id)),
+      h("button", { type: "button", class: "btn small", "aria-label": "Remove " + appName(id) + " from the ignored apps", onclick: () => change("rules.ignored_apps", without(ids, i)) }, "Remove")));
+    if (!ids.length) rows.push(h("div", { class: "hint" }, "No ignored apps. An ignored app turns the blur off while it's in front."));
+    rows.push(h("div", { class: "row" }, h("button", { type: "button", class: "btn wide", "data-f": "add", onclick: () => pickApp("Ignore an app", id => rules().ignored_apps.some(a => a.toLowerCase() === id.toLowerCase()),
+      id => { change("rules.ignored_apps", [...rules().ignored_apps, id]); closeSheet(); }) }, icon("plus"), "Add a running app")));
+    return rows;
+  });
+  v.append(h("h2", { class: "label" }, "Ignored apps"), ignored);
+
+  // App groups.
+  const groups = h("div", { class: "card" });
+  list(groups, () => [rules().groups, S.mac.names], () => {
+    const rows = rules().groups.map((g, i) => {
+      const avs = h("span", { class: "avs" }, g.apps.slice(0, 5).map(id => avatar(id, appName(id))));
+      return linkRow(groupTitle(g), avs, () => groupSheet(i));
+    });
+    if (!rows.length) rows.push(h("div", { class: "hint" }, "While one app of a group is in front, the others' front windows stay sharp too. Good for two apps side by side."));
+    rows.push(h("div", { class: "row" }, h("button", { type: "button", class: "btn wide", "data-f": "add", onclick: () => pickApp("New group with…", () => false, id => {
+      const next = [...rules().groups, { name: "", apps: [id] }];
+      change("rules.groups", next);
+      groupSheet(next.length - 1);
+    }) }, icon("plus"), "New group")));
+    return rows;
+  });
+  v.append(h("h2", { class: "label", id: "l-groups" }, "App groups"), groups);
+
+  // Pinned windows.
+  const pins = h("div", { class: "card" });
+  list(pins, () => [S.mac.pinned, S.status.frontmost && S.status.frontmost.name, S.status.focused_pinned], () => {
+    const p = S.mac.pinned;
+    const rows = p.map(w => h("div", { class: "row" }, avatar(w.name, w.name), h("div", { class: "grow t" }, w.name),
+      h("button", { type: "button", class: "btn small", "aria-label": "Unpin " + w.name, onclick: () => push({ op: "unpin", id: w.id }) }, "Unpin")));
+    if (!p.length) rows.push(h("div", { class: "hint" }, "A pinned window stays sharp whatever app you use, until you unpin it or quit Focal."));
+    const f = S.status.frontmost;
+    rows.push(h("div", { class: "row", style: "flex-wrap:wrap" },
+      h("button", { type: "button", class: "btn grow", "data-f": "pin", onclick: pinSheet }, "Pin a window…"),
+      f && f.name ? h("button", { type: "button", class: "btn grow", onclick: () => cmd("pin/toggle") }, (S.status.focused_pinned ? "Unpin " : "Pin ") + f.name) : null,
+      p.length > 1 ? h("button", { type: "button", class: "btn grow danger", onclick: () => cmd("unpin/all") }, "Unpin all") : null));
+    return rows;
+  });
+  v.append(h("h2", { class: "label", id: "l-pins" }, "Pinned windows"), pins);
+}
+const groupTitle = g => g.name.trim() || g.apps.map(appName).join(" + ");
+
+/* Pick one of the apps running on the Mac. */
+function pickApp(title, taken, chosen) {
+  openSheet(title, body => {
+    const apps = S.mac.apps.filter(a => !taken(a.id));
+    if (!apps.length) return body.append(h("p", { class: "hint" }, "Every app running on your Mac is already here. Open the app you want on your Mac, then try again."));
+    body.append(h("div", { class: "card" }, apps.map(a => h("div", { class: "row" },
+      h("button", { type: "button", class: "link", onclick: () => chosen(a.id) }, avatar(a.id, a.name), h("span", { class: "grow t" }, a.name), icon("plus"))))));
+    body.append(h("p", { class: "foot" }, "These are the apps open on your Mac now."));
+  });
+}
+function groupSheet(i) {
+  const draw = body => {
+    const g = rules().groups[i];
+    if (!g) return closeSheet();
+    $("sheet-title").textContent = groupTitle(g);
+    const save = next => { change("rules.groups", rules().groups.map((x, j) => j === i ? next : x)); draw(body); };
+    const name = h("input", { class: "field", type: "text", value: g.name, placeholder: "Name (optional)", maxlength: 60, "aria-label": "Group name", enterkeyhint: "done", autocomplete: "off" });
+    name.addEventListener("change", () => { if (name.value.trim() !== g.name) save({ ...g, name: name.value.trim() }); });
+    name.addEventListener("keydown", e => { if (e.key === "Enter") name.blur(); });
+    const apps = h("div", { class: "card" }, g.apps.map((id, j) => h("div", { class: "row" }, avatar(id, appName(id)), h("div", { class: "grow t" }, appName(id)),
+      h("button", { type: "button", class: "btn small", "aria-label": "Remove " + appName(id) + " from the group", onclick: () => {
+        const left = without(g.apps, j);
+        // A group left empty is dropped, as on the Mac.
+        if (!left.length) { change("rules.groups", without(rules().groups, i)); return closeSheet(); }
+        save({ ...g, apps: left });
+      } }, "Remove"))),
+      h("div", { class: "row" }, h("button", { type: "button", class: "btn wide", onclick: () => pickApp("Add to " + groupTitle(g), id => g.apps.some(a => a.toLowerCase() === id.toLowerCase()),
+        id => { change("rules.groups", rules().groups.map((x, j) => j === i ? { ...g, apps: [...g.apps, id] } : x)); groupSheet(i); }) }, icon("plus"), "Add an app")));
+    const del = twoTap(h("button", { type: "button", class: "btn wide danger", style: "margin-top:14px" }), "Delete group", "Tap again to delete", () => {
+      change("rules.groups", without(rules().groups, i));
+      closeSheet();
+    });
+    body.replaceChildren(name, h("div", { style: "height:12px" }), apps, del);
+  };
+  openSheet("Group", draw);
+}
+async function pinSheet() {
+  openSheet("Pin a window", body => body.append(h("p", { class: "waiting" }, h("span", { class: "spin", "aria-hidden": "true" }), "Looking at your Mac's windows…")));
+  const r = await push({ op: "windows" });
+  const body = $("sheet-body");
+  if ($("sheet").hidden || !r) return;
+  const ws = r.windows || [];
+  body.replaceChildren();
+  if (ws.length) {
+    body.append(h("div", { class: "card" }, ws.map(w => h("div", { class: "row" },
+      h("button", { type: "button", class: "link", onclick: () => { push({ op: "pin", id: w.id, pid: w.pid }); closeSheet(); } },
+        avatar(w.label, w.label), h("span", { class: "grow t" }, w.label), icon("plus"))))));
+  } else body.append(h("p", { class: "hint" }, "No windows to pin."));
+  body.append(h("p", { class: "foot" }, "Only windows on screen can be pinned. Full-screen apps each have their own Space. They're listed by app and size: Focal doesn't read window titles."));
+}
+
+/* ---- Settings ---- */
+const KEYS = [..."abcdefghijklmnopqrstuvwxyz0123456789", ...Array.from({ length: 12 }, (_, i) => "f" + (i + 1)),
+  "space", "tab", "return", "escape", "delete", "left", "right", "up", "down", "comma", "period", "minus", "equal", "slash"];
+const KEYCAP = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", space: "Space", tab: "⇥", return: "↩", escape: "⎋", delete: "⌫", left: "←", right: "→", up: "↑", down: "↓",
+  comma: ",", period: ".", minus: "-", equal: "=", slash: "/" };
+const KEYWORD = { ctrl: "Control", alt: "Option", shift: "Shift", cmd: "Command", comma: "Comma", period: "Period", minus: "Minus", equal: "Equals", slash: "Slash" };
+const SHORTCUTS = [["toggle", "Turn the blur on or off"], ["ignore_app", "Ignore the app in front"], ["settings", "Open settings"], ["pin", "Pin the window in front"]];
+function parseSpec(spec) {
+  const parts = String(spec || "").toLowerCase().split("+").map(s => s.trim()).filter(Boolean);
+  const norm = { control: "ctrl", opt: "alt", option: "alt", command: "cmd", super: "cmd", enter: "return", esc: "escape", backspace: "delete", equals: "equal" };
+  return parts.map(p => norm[p] || p);
+}
+function keycaps(spec) {
+  const parts = parseSpec(spec);
+  if (!parts.length) return h("span", { class: "count" }, "None");
+  const words = parts.map(p => KEYWORD[p] || cap(p)).join(" ");
+  return h("span", { class: "keys", role: "img", "aria-label": words }, parts.map(p => h("kbd", { "aria-hidden": "true" }, KEYCAP[p] || p.toUpperCase())));
+}
+function shortcutSheet(key, label) {
+  openSheet(label, body => {
+    const parts = parseSpec(get("hotkeys." + key));
+    const mods = new Set(parts.filter(p => ["ctrl", "alt", "shift", "cmd"].includes(p)));
+    let k = parts.find(p => !mods.has(p)) || "f";
+    const show = h("div", { style: "text-align:center;padding:10px 0 2px;font-size:1.3rem" });
+    const note = h("p", { class: "foot", style: "text-align:center;min-height:2.4em" });
+    const spec = () => [...["ctrl", "alt", "shift", "cmd"].filter(m => mods.has(m)), k].join("+");
+    const ok = () => mods.has("ctrl") || mods.has("alt") || mods.has("cmd") || /^f\d+$/.test(k);
+    const paint = () => {
+      show.replaceChildren(keycaps(spec()));
+      note.textContent = ok() ? "" : "Add Control, Option or Command: only F-keys can go without.";
+      save.disabled = !ok();
+    };
+    const row = h("div", { class: "mods", role: "group", "aria-label": "Modifier keys" }, ["ctrl", "alt", "shift", "cmd"].map(m => {
+      const b = h("button", { type: "button", class: "tile", "aria-pressed": String(mods.has(m)), style: "align-items:center;min-height:64px", "aria-label": KEYWORD[m] },
+        h("span", { style: "font-size:1.3rem", "aria-hidden": "true" }, KEYCAP[m]), h("small", { "aria-hidden": "true" }, KEYWORD[m]));
+      b.addEventListener("click", () => { mods.has(m) ? mods.delete(m) : mods.add(m); b.setAttribute("aria-pressed", String(mods.has(m))); paint(); });
+      return b;
+    }));
+    const select = h("select", { class: "field", "aria-label": "Key" }, KEYS.map(x => h("option", { value: x, selected: x === k }, KEYWORD[x] || (KEYCAP[x] && x.length > 1 ? cap(x) : x.toUpperCase()))));
+    select.addEventListener("change", () => { k = select.value; paint(); });
+    const save = h("button", { type: "button", class: "btn primary wide", style: "margin-top:14px", onclick: async () => { closeSheet(); await change("hotkeys." + key, spec()); } }, "Save shortcut");
+    const clear = h("button", { type: "button", class: "btn wide", style: "margin-top:10px", onclick: () => { closeSheet(); change("hotkeys." + key, ""); } }, "No shortcut");
+    body.append(show, note, row, select, save, clear, h("p", { class: "foot" }, "The shortcut works on your Mac's keyboard, in any app."));
+    paint();
+  });
+}
+function ago(at) {
+  const s = Math.max(0, (S.mac.now || 0) - at);
+  return s < 90 ? "just now" : s < 3600 ? Math.round(s / 60) + " minutes ago" : s < 86400 ? Math.round(s / 3600) + " hours ago" : Math.round(s / 86400) + " days ago";
+}
+function buildSettings(v) {
+  v.append(card("Gestures", [
+    toggle("Shake to toggle", P("gestures.shake_toggle"), "Shake the pointer to turn it on or off"),
+    toggle("Hold ⇧ and shake to peek", P("gestures.shake_peek"), "See behind the blur while Shift is down"),
+    slider("Sensitivity", P("gestures.sensitivity"), { min: 1, max: 10, fmt: String, show: n => n >= 8 ? n + " · may trigger by accident" : String(n), warn: n => n >= 8 }),
+    segments("Corner Peek", P("gestures.corner_peek"), [["off", "Off"], ["top-left", "↖", "Top left"], ["top-right", "↗", "Top right"], ["bottom-left", "↙", "Bottom left"], ["bottom-right", "↘", "Bottom right"]],
+      () => S.mac.hot_corner_taken ? { text: "A macOS Hot Corner is set here too", warn: true } : "Push the pointer into the corner to peek"),
+    toggle("Click the desktop to see it", P("gestures.reveal_desktop"), "Clears the blur until you pick a window"),
+    toggle("Hide while dragging a file", P("gestures.hide_on_file_drag"), "So you can see where to drop it"),
+  ]));
+  v.append(card("General", [
+    segments("Turning on and off", P("general.reveal"), [["fade", "Fade"], ["cursor", "From the pointer"]]),
+    toggle("Blur when Focal starts", P("general.start_enabled")),
+    toggle("Launch at login", P("general.launch_at_login")),
+    segments("Clicking the menu-bar icon", P("general.menu_bar_click"), [["toggle", "Opens the panel"], ["menu", "Opens the menu"]]),
+  ]));
+
+  const keysCard = h("div", { class: "card" });
+  list(keysCard, () => S.settings.hotkeys, () => SHORTCUTS.map(([key, label]) => linkRow(label, keycaps(get("hotkeys." + key)), () => shortcutSheet(key, label))));
+  v.append(h("h2", { class: "label" }, "Shortcuts"), keysCard);
+
+  // Updates.
+  const up = h("div", { class: "card" });
+  list(up, () => [S.mac.update, S.status.version, S.settings.general.check_for_updates, Math.floor((S.mac.now || 0) / 60)], () => {
+    const u = S.mac.update, c = u.checked;
+    const checking = c && c.result === "checking" && (S.mac.now - c.at) < 45;
+    let line, warn = false;
+    if (u.waiting) line = `Focal ${u.waiting} is ready to install on your Mac.`;
+    else if (checking) line = "Checking for a new version…";
+    else if (c && c.result === "failed") { line = "Couldn't check: " + (c.message || "no answer") + "."; warn = true; }
+    else if (c && c.result === "done") line = `You have the newest version. Checked ${ago(c.at)}.`;
+    else if (c && c.result === "checking") { line = "The check didn't finish. Try again."; warn = true; }
+    else line = u.can_check ? "Focal looks for a new version once a day." : "This copy of Focal can't check by itself. The changelog says whether a newer one is out.";
+    const rows = [h("div", { class: "row" }, h("img", { src: "/icon.png", alt: "", width: 44, height: 44, style: "border-radius:11px" }),
+      h("div", { class: "grow" }, h("div", { class: "t" }, "Focal " + S.status.version), h("div", { class: "d" + (warn ? " warn" : ""), role: "status" }, line)))];
+    if (u.waiting) rows.push(h("div", { class: "row" }, h("button", { type: "button", class: "btn primary wide", onclick: () => { cmd("check-updates"); toast("The update window is open on your Mac."); } }, "Show the update on my Mac")));
+    else if (u.can_check) rows.push(h("div", { class: "row" }, h("button", { type: "button", class: "btn wide", disabled: checking, onclick: () => push({ op: "check-updates" }) }, checking ? "Checking…" : "Check for Updates")));
+    rows.push(h("div", { class: "row" }, h("a", { class: "btn wide", href: u.changelog, target: "_blank", rel: "noopener noreferrer" }, u.can_check ? "What's new" : "Open the changelog")));
+    return rows;
+  });
+  v.append(h("h2", { class: "label" }, "Updates"), up, h("div", { class: "card", style: "margin-top:12px" },
+    toggle("Check for updates automatically", P("general.check_for_updates"), "Once a day. Nothing installs until you click")));
+
+  // This phone.
+  const me = h("div", { class: "card" });
+  const paired = h("div", { class: "d" });
+  bind(() => { paired.textContent = `Paired as “${S.mac.device || device.name}”` + (S.mac.name ? ` with ${S.mac.name}` : ""); });
+  me.append(h("div", { class: "row" }, h("div", { class: "grow" }, h("div", { class: "t" }, "This phone"), paired)));
+  if (!standalone) me.append(linkRow("Add Focal to your Home Screen", null, homeSheet));
+  const forget = twoTap(h("button", { type: "button", class: "btn wide danger" }), "Forget this Mac", "Tap again to forget", async () => {
+    await push({ op: "forget" });
+    unpair("This phone is no longer paired with your Mac, in Safari or on the Home Screen. Scan a new code to pair it again.");
+  });
+  me.append(h("div", { class: "row" }, forget));
+  v.append(h("h2", { class: "label" }, "This phone"), me,
+    h("p", { class: "foot" }, "Your phone talks to your Mac directly over your network, encrypted. Nothing goes through the internet."));
+}
+
+/* The Home Screen icon opens the address this page has when it's added,
+   which carries this page's invite (see "pairing"), so it pairs itself
+   the first time it opens. */
+async function homeSheet() {
+  localStorage.setItem(TIP, "1");
+  openSheet("Add to Home Screen", body => body.append(h("p", { class: "waiting" }, h("span", { class: "spin", "aria-hidden": "true" }), "Getting ready…")));
+  await refreshInvite(true);
+  if ($("sheet").hidden) return;
+  const body = $("sheet-body");
+  if (!invite && isIOS) return body.replaceChildren(h("p", { class: "hint" }, "Couldn't reach your Mac. Close this and try again."));
+  const share = h("span", {}, "Tap ", icon("share"), h("span", { class: "sr" }, "Share"), " in Safari's toolbar.");
+  const steps = isIOS
+    ? [share, "Choose “Add to Home Screen”. You may need to scroll down or tap More.", "Leave “Open as Web App” on, then tap Add."]
+    : ["Open your browser's menu (⋮).", "Choose “Add to Home screen” or “Install app”.", "Open Focal from your Home screen."];
+  body.replaceChildren(h("p", { class: "hint", style: "padding-top:0" }, "Focal opens full screen from its own icon, like an app, and stays paired."),
+    h("div", { class: "card" }, h("ol", { class: "steps" }, steps.map(s => h("li", {}, h("span", {}, s))))));
+  if (isIOS) body.append(h("p", { class: "foot" }, "Opened Focal from the camera's preview? Tap its Safari button first: the preview can't add to the Home Screen. Focal stays paired there too."));
+}
+
+/* ---- sheets ---- */
+let sheetReturn = null, sheetClosed = null;
+/* What was tapped last. A tap doesn't focus a button on iOS, so this,
+   not the focused element, is where a closing sheet sends focus back. */
+let lastTap = null;
+document.addEventListener("click", e => { lastTap = e.target.closest ? e.target.closest("button, a, input, select") : null; }, true);
+function openSheet(title, fill, onClose) {
+  const sheet = $("sheet"), scrim = $("scrim");
+  if (sheet.hidden) sheetReturn = lastTap && !sheet.contains(lastTap) ? lastTap : document.activeElement;
+  if (sheetClosed) { const f = sheetClosed; sheetClosed = null; f(); }
+  sheetClosed = onClose || null;
+  $("sheet-title").textContent = title;
+  $("sheet-body").replaceChildren();
+  fill($("sheet-body"));
+  sheet.hidden = scrim.hidden = false;
+  $("app").inert = true;
+  requestAnimationFrame(() => { sheet.classList.add("show"); scrim.classList.add("show"); });
+  $("sheet-body").scrollTop = 0;
+  $("sheet-title").focus({ preventScroll: true });
+}
+function closeSheet() {
+  const sheet = $("sheet"), scrim = $("scrim");
+  if (sheet.hidden) return;
+  sheet.classList.remove("show");
+  scrim.classList.remove("show");
+  $("app").inert = false;
+  if (sheetClosed) { const f = sheetClosed; sheetClosed = null; f(); }
+  const back = sheetReturn;
+  sheetReturn = null;
+  setTimeout(() => { if (!sheet.classList.contains("show")) sheet.hidden = scrim.hidden = true; }, 330);
+  if (back && back.isConnected) back.focus({ preventScroll: true });
+  else if (back && back.dataset.f) { const v = $("v-" + tab); const again = v.querySelector(`[data-f="${back.dataset.f}"]`); (again || $("title")).focus({ preventScroll: true }); }
+  else $("title").focus({ preventScroll: true });
+}
+
+/* ---- tabs and rendering ---- */
+const TABS = [["focus", "Focus", "Focal"], ["look", "Look", "Look"], ["apps", "Apps", "Windows & apps"], ["settings", "Settings", "Settings"]];
+let tab = "focus";
+function go(name, anchor) {
+  if (!TABS.some(t => t[0] === name)) name = "focus";
+  const changed = tab !== name;
+  tab = name;
+  for (const [id, , title] of TABS) {
+    $("v-" + id).hidden = id !== name;
+    $("tab-" + id).setAttribute("aria-current", id === name ? "page" : "false");
+    if (id === name) $("title-text").textContent = title;
+  }
+  if (!readAddress().secret || device) writeAddress();
+  if (anchor && $(anchor)) $(anchor).scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  else if (changed) scrollTo(0, 0);
+  if (changed) { document.title = "Focal · " + TABS.find(t => t[0] === name)[1]; }
+}
+function paintPill() {
+  const pill = $("pill");
+  if (!online) { pill.textContent = "Offline"; pill.className = "pill bad"; return; }
+  if (!S) return;
+  const st = S.status.state;
+  pill.textContent = { on: "On", off: "Off", paused: "Paused", peeking: "Peeking" }[st] || st;
+  pill.className = "pill" + (st === "on" ? " on" : st === "off" ? "" : " warn");
+}
+function render() {
+  if (!S) return;
+  $("mac-name").textContent = S.mac.name || "Your Mac";
+  paintPill();
+  for (const b of binders) b();
+}
+function build() {
+  const tabs = $("tabs");
+  for (const [id, label] of TABS) tabs.append(h("button", { type: "button", id: "tab-" + id, onclick: () => { go(id); $("title").focus({ preventScroll: true }); } }, icon(id), h("span", {}, label)));
+  buildFocus($("v-focus"));
+  buildLook($("v-look"));
+  buildApps($("v-apps"));
+  buildSettings($("v-settings"));
+  $("sheet-done").addEventListener("click", closeSheet);
+  $("scrim").addEventListener("click", closeSheet);
+  document.addEventListener("keydown", e => { if (e.key === "Escape") closeSheet(); });
+  document.addEventListener("visibilitychange", poll);
+  addEventListener("online", poll);
+}
+
+loadDevice();
+build();
+boot();
+addEventListener("hashchange", () => { if ($("sheet").hidden) boot(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  refreshInvite(false);
+  // Back on the steps after visiting a paired place: this one pairs itself.
+  if (!device && !$("s-welcome").hidden) linkOrWelcome(null, true);
+});
+$("welcome-retry").addEventListener("click", () => boot());
+</script>
+</body>
+</html>
