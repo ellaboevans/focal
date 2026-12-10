@@ -118,6 +118,9 @@ struct Controller {
     strip_grace: bool,
     /// Apps' names for the strip, by process.
     app_names: HashMap<i32, String>,
+    /// Whether a process runs Focal's own program: the settings window,
+    /// which the strip leaves out.
+    focal_processes: HashMap<i32, bool>,
 }
 
 /// Whether the blur shows and hides by growing from the pointer: chosen,
@@ -306,6 +309,7 @@ impl Controller {
         };
         self.app_ids.retain(|pid, _| windows.iter().any(|w| w.pid == *pid));
         self.app_names.retain(|pid, _| windows.iter().any(|w| w.pid == *pid));
+        self.focal_processes.retain(|pid, _| windows.iter().any(|w| w.pid == *pid));
         let mut app_ids = std::collections::BTreeMap::new();
         for w in &windows {
             if let Some(id) = self.app_ids.entry(w.pid).or_insert_with(|| windowlist::exe_name(w.pid)) {
@@ -364,7 +368,17 @@ impl Controller {
             return;
         }
         let wanted = self.engine.settings().general.app_strip;
-        let model = wanted.then(|| focal_core::strip::behind(self.engine.snapshot(), plan)).flatten();
+        let mut model = wanted.then(|| focal_core::strip::behind(self.engine.snapshot(), plan)).flatten();
+        // The settings window runs in a process of its own, so it is an app
+        // like any other to the blur (it stays sharp while in use). The
+        // strip leaves it out: it lists the apps to switch to, and on macOS,
+        // where the panel is part of Focal, it is never listed either.
+        if let Some(m) = &mut model {
+            m.apps.retain(|a| !self.runs_focal(a.pid));
+            if m.apps.is_empty() {
+                model = None;
+            }
+        }
         let look = model.as_ref().and_then(|m| self.strip_look(m.display));
         let (relook, stale) =
             self.strip.as_ref().map_or((false, false), |s| (look.is_some_and(|l| s.look_changed(l)), s.stale() || s.lost()));
@@ -398,6 +412,14 @@ impl Controller {
             self.strip_grace = true;
             unsafe { SetTimer(Some(self.main), TIMER_STRIP_GRACE, STRIP_GRACE_MS, None) };
         }
+    }
+
+    /// Whether process `pid` runs the same program as this one.
+    fn runs_focal(&mut self, pid: i32) -> bool {
+        *self.focal_processes.entry(pid).or_insert_with(|| {
+            let own = std::env::current_exe().ok();
+            windowlist::exe_path(pid).is_some_and(|p| own.is_some_and(|o| o.as_os_str().eq_ignore_ascii_case(p.as_str())))
+        })
     }
 
     fn hide_strip(&mut self) {
@@ -955,6 +977,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
         strip_bottom: false,
         strip_grace: false,
         app_names: HashMap::new(),
+        focal_processes: HashMap::new(),
     };
     APP.with(|a| *a.borrow_mut() = Some(controller));
 
