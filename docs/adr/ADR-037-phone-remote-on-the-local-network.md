@@ -1,0 +1,56 @@
+# ADR-037: Control from a phone on the same network, paired by QR code
+
+- **Status**: Proposed. Built on macOS on 2026-12-10. Tested against the running app from Node, headless Chrome (interaction and accessibility audits) and Safari in the iOS Simulator; to be tested on real phones. Partly supersedes ADR-016 ("no TCP port is opened").
+- **Date**: 2026-12-10
+
+## Context
+People asked to change Focal without touching the computer: turn the blur off from a phone during a presentation, change the look from across the room. `docs/remote-control-research.md` compared the ways to do it (SSH, a synced settings file, a relay, push services, a server on the local network). The local network with QR-code pairing is the one that needs no server, no account and no internet.
+
+Constraints:
+- ADR-009: no permission prompts unless opted in and explained. On macOS, accepting incoming connections needs no Local Network permission; any Bonjour operation does (Apple TN3179).
+- ADR-016 promised "no TCP port is opened", and called a network-controllable mode "not planned".
+- ADR-033: Focal never activates, so the question "allow this phone?" has to live in the panel.
+- The phone page is served by Focal over plain HTTP: a local computer can't get a certificate a browser trusts. Browsers give such pages no WebCrypto.
+
+## Options considered
+1. **A page served by Focal; the key from a secret in the QR code; HMAC-SHA256 on every command.** Works in any phone browser with nothing to install.
+2. **The same, with Ed25519 signatures** (the research's first plan). Without WebCrypto the page would carry a large signature library, and over plain HTTP it protects no more than option 1: in both, someone who can alter the page as it loads could take the key.
+3. **A native phone app.** Pinned keys and encryption, widgets, Siri. Two more apps, store review, upkeep. Later, if people want it.
+4. **A page on tryfocal.elabo.me.** Safari blocks an HTTPS page from calling a plain-HTTP local address, so no iPhone could use it.
+
+## Decision
+Option 1, off by default (`general.phone_remote`, More settings › Phone, `focal phone on|off|toggle`).
+- **Dependencies:** `sha2`, `hmac`, `qrcode`, `getrandom` and `x25519-dalek` in `focal-core`; `libc` and `objc2-system-configuration` in the Mac adapter. None makes a network request.
+- **Listening:** only while the setting is on, on TCP port 7419 (`FOCAL_PHONE_PORT` overrides it), all interfaces. Focal answers only peers on the local network: private, link-local, carrier-grade NAT (Tailscale) and loopback addresses, and addresses on the Mac's own networks (a global IPv6 address on a home network). It answers only requests whose Host is a `.local` name, an IP address or `localhost`, which stops DNS rebinding. One connection at a time, closed after one answer, with 3-second timeouts, 8 KB of headers and 4 KB of body at most. The page has a strict Content-Security-Policy. No Bonjour: Focal doesn't advertise or browse, so there is no Local Network prompt; the QR code names the Mac by its `.local` name, which macOS already answers for.
+- **Pairing:** "Pair a phone…" shows a QR code for `http://<name>.local:7419/#p=<secret>`, a 32-byte secret that works once, for 5 minutes, and is withdrawn after 5 wrong proofs. The fragment never leaves the phone. The phone makes a nonce, derives `key = HMAC(secret, "focal-pair-1\n" + nonce)`, and sends the nonce, a name and `HMAC(key, "pair\n" + name)`. Focal derives the same key. Both screens show a four-digit code from `HMAC(key, "code")`; the person compares them and clicks Allow or Deny in the panel. Someone watching the network sees the nonce and proof, never the secret, so can't work out the key.
+- **Requests:** `{id, n, box, mac}`. `n` is a counter that must be higher than the last from that phone (the page starts it from the clock). `box` is what the phone asks, as JSON, encrypted; `mac` authenticates it. The reply is sealed the same way under the same `n`. The envelope uses the one primitive both sides have without WebCrypto, HMAC-SHA256: two keys are derived from the device key (`focal-mac-1`, `focal-enc-1`), the keystream is HMAC in counter mode over the direction, device, `n` and block number, and the MAC covers the direction, device, `n` and the box (encrypt, then MAC, compared in constant time). A device's `n` never repeats, so no keystream is used twice. The Rust and JavaScript sides are pinned to the same vectors, which come from Node's `crypto`.
+- **What a phone may ask** (`focal_core::phone::Op`): everything the panel does.
+  - `cmd`: the `focal://` grammar (ADR-016): on, off, toggle, peek, the look, ignoring the app in front or an app by ID, pinning the window in front, unpin all, and showing the update window on the Mac.
+  - `set`: one setting by path, from a list of every setting the panel edits (the look, gradient, texture, displays, gestures, general, the ignore list, app groups, shortcuts). Values of the wrong kind, unknown colours and shortcuts that can't be typed are refused; numbers are clamped as for the settings file.
+  - `reset` (a card), `windows` (those that can be pinned), `pin`, `unpin`, `check-updates` (a quiet check: Sparkle's background check, whose answer shows in the state), `invite` and `forget` (below).
+  - Never: quit (nobody could start Focal again from a phone), opening the settings panel on the Mac, or turning the phone remote off.
+- **Replies:** the state after every request: the status, every setting as the panel edits it, and what only the Mac knows: the app in front (name and ID, no process ID), running apps, names for the apps in the lists, pinned windows, the accent colour, and the update on offer. This is more than the first design sent (which left out anything about apps), which is why replies are now encrypted.
+- **Staying paired everywhere on the phone:** on iOS the scanner's preview, Safari and each Home Screen web app keep separate storage, so a key saved in one is unknown to the others. Two ways carry the pairing across, and every place that pairs this way is filed under the same phone (`Device::phone`): the panel lists one phone, and Remove there or **Forget this Mac** on the phone unpairs every place on it. At most six places are kept per phone; the one unused longest is dropped.
+  - **Linking, with no code** (`Phone::link`, `/api/link`). On a real iPhone the address often arrives bare in the next place: tried on 2026-12-10, a code kept in the address did not survive. So a page with no pairing asks to be linked before it shows the steps. Focal agrees only if a paired place has sent it an authenticated request from the same network address within the last 10 minutes (`LINK_WINDOW`), which is the case when someone has just had Focal open on that phone. The new place's key is agreed by X25519 (the page's half is written out in `page.html`, checked against RFC 7748, Node and the Rust side), so it never crosses the network. No "Allow?" is asked: this only ever adds a place to a phone that was allowed at the Mac. A place Focal no longer knows tries this once before showing the steps, which also show **Try again**.
+  - **An invite in the address** (`Phone::invite`). A paired page in a browser also keeps an invite in its address (`#i=…`, after the `#`, so it never leaves the phone): one per device, kept in `phone-devices.toml`, good once, for a week. Where the address does survive (a reload after Safari cleared its storage, a browser that keeps it on Add to Home Screen), the page pairs with it without needing the phone to be in use. A page that is already paired checks with the Mac before using a code in its address, so reloading never adds a device or uses up an invite. The manifest has no `start_url`, so an icon keeps the address it was added with.
+- **Storage:** paired phones and their keys in `phone-devices.toml` beside the settings file, mode 0600, never in `settings.toml` (a synced settings file would pair a phone with every machine). Counters are saved at most every 5 seconds.
+- **Shared code:** pairing, keys, checks, the allowlist, the HTTP server and the page are in `focal_core::phone`, for Windows to reuse. The Mac adapter adds the `.local` name (SystemConfiguration), its networks (`getifaddrs`), the QR image and the panel card.
+
+## Consequences
+- Focal can open a listening port. It is off until turned on, and closes when turned off. `SECURITY.md` now puts it in scope.
+- Nothing goes through the internet: no server, no account. Only the same network (or a VPN such as Tailscale).
+- Someone on the same Wi-Fi *while the phone loads the page* could alter it and take that phone's key. With a key they could do what the panel does and read what a phone is shown, including which app is in front. Remove in the panel revokes it. A native app (option 3), or the page served over TLS, would close this.
+- The envelope is a standard construction (a PRF in counter mode, encrypt-then-MAC) but not a standard cipher suite. It was chosen because the page has only hand-written SHA-256 to work with. If the page is ever served over HTTPS, switch to WebCrypto's AES-GCM.
+- A paired phone can change shortcuts, the ignore list and Launch at login, as the panel can. The Mac's log names the phone for every change.
+- A phone keeps its key in the browser's storage for the page's address. If the Mac's `.local` name changes, the phone has to pair again.
+- Linking trusts a network address for 10 minutes after the phone was last in use. The address alone is not the proof (it is checked against a place that proved its key), but anything that shares the phone's address in that time is let in as that phone: a device behind the same NAT router as the phone, or someone actively spoofing the phone's address on the Wi-Fi, who could already alter the page as it loads. It appears in the Mac's log and under the phone's entry, and Remove revokes it.
+- If the phone reaches the Mac over IPv4 in one place and IPv6 in another, the addresses differ and linking is refused; the steps then show **Try again**. Not seen in testing, which was on one machine.
+- Safari's address carries a working invite for up to a week. Someone with the phone's browsing history (on the phone, or synced to the person's other devices) could use it once, on the same network, within that time. It is one-use, and appears in the panel as the same phone.
+- Safari may clear a site's storage after seven days without a visit. A Safari tab that loses its key pairs itself again from the invite in its address, if that is still unused and in date; otherwise it shows the steps to scan again. The Home Screen app isn't subject to this.
+- Windows: the IPv6 socket there doesn't take IPv4, it needs a firewall rule (one UAC prompt, the research's section 3), and it needs the same card in its settings window.
+- If another app holds port 7419, the card says so; `FOCAL_PHONE_PORT` is the way round until there is a setting.
+
+## Revisit when
+- Real phones show a prompt or a failure this design didn't expect (Safari's Local Network prompt, Android `.local` names).
+- People want control from outside the network: an outgoing relay, with the same pairing and keys.
+- A native phone app is built.

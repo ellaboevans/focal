@@ -55,6 +55,8 @@ pub enum Edit {
     /// The strip of apps behind the blur (ADR-035).
     AppStrip(Switch),
     CheckForUpdates(Switch),
+    /// Take commands from paired phones (ADR-037).
+    PhoneRemote(Switch),
 }
 
 /// What the adapter remembers to turn a switch back on: the last gradient
@@ -105,6 +107,7 @@ impl Edit {
             Edit::Reveal(r) => s.general.reveal = *r,
             Edit::AppStrip(sw) => s.general.app_strip = sw.resolve(s.general.app_strip),
             Edit::CheckForUpdates(sw) => s.general.check_for_updates = sw.resolve(s.general.check_for_updates),
+            Edit::PhoneRemote(sw) => s.general.phone_remote = sw.resolve(s.general.phone_remote),
         }
     }
 }
@@ -142,6 +145,7 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["settings"] => Request::Command(Command::OpenSettings),
         ["check-updates"] => Request::Command(Command::CheckForUpdates),
         ["auto-updates", s] => Request::Edit(Edit::CheckForUpdates(switch(s)?)),
+        ["phone", s] => Request::Edit(Edit::PhoneRemote(switch(s)?)),
         ["quit"] => Request::Command(Command::Quit),
         ["ignore"] => Request::IgnoreFrontmost(Switch::On),
         ["unignore"] => Request::IgnoreFrontmost(Switch::Off),
@@ -281,7 +285,7 @@ fn pipe_name_for(user: &str) -> String {
 
 /// The help's text, with the lines that differ per platform filled in.
 macro_rules! help {
-    ($urls:literal, $ignore:literal) => {
+    ($urls:literal, $ignore:literal, $phone:literal) => {
         concat!("\
 Usage: focal [command]
 
@@ -319,7 +323,7 @@ With no command, Focal starts. With one, it is sent to the running Focal.
   settings                   open More settings
   check-updates              check for a new version of Focal now
   auto-updates on|off|toggle look for one once a day (on by default)
-  quit                       quit Focal
+", $phone, "  quit                       quit Focal
   help | --version
 ")
     };
@@ -331,6 +335,9 @@ pub const HELP: &str = help!(
     "The same commands work as URLs: open focal://blur/40
 ",
     "  ignore <bundle-id>         ignore an app by its bundle ID (unignore too)
+",
+    "  phone on|off|toggle        let a paired phone control Focal over this
+                             network (pair it in More settings)
 "
 );
 
@@ -341,7 +348,8 @@ pub const HELP: &str = help!(
 ",
     "  ignore <program.exe>       ignore an app by its program file name
                              (unignore too)
-"
+",
+    ""
 );
 
 /// The command line's help.
@@ -350,7 +358,8 @@ pub const HELP: &str = help!(
     "The same commands work as URLs: xdg-open focal://blur/40
 ",
     "  ignore <app-id>            ignore an app by its app ID (unignore too)
-"
+",
+    ""
 );
 
 #[cfg(test)]
@@ -406,6 +415,7 @@ mod tests {
         assert_eq!(edit("app-strip/on"), Edit::AppStrip(Switch::On));
         assert_eq!(edit("strip/toggle"), Edit::AppStrip(Switch::Toggle));
         assert_eq!(edit("auto-updates/off"), Edit::CheckForUpdates(Switch::Off));
+        assert_eq!(edit("phone/on"), Edit::PhoneRemote(Switch::On));
         assert_eq!(parse("peek/2.5"), Ok(Request::Peek(2.5)));
         assert_eq!(parse("pin"), Ok(Request::Command(Command::PinFocused(true))));
         assert_eq!(parse("focal://unpin"), Ok(Request::Command(Command::PinFocused(false))));

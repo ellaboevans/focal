@@ -42,6 +42,7 @@ use crate::overlay::DisplaySpaces;
 use crate::panel::{self, AppStrip, Panel, PanelAction, PanelState, StripEntry};
 use crate::windowlist::Hit;
 use crate::remote;
+use crate::phone;
 use crate::statusbar::{self, StatusBar};
 use crate::{login, windowlist};
 
@@ -146,6 +147,16 @@ struct Controller {
     strip_bottom: bool,
     /// Hides the strip once there has been nothing to list for a moment.
     strip_hide_timer: Option<Retained<NSTimer>>,
+    /// The phone remote (ADR-037): paired phones, the listener while it is
+    /// on, why it couldn't start, and the setting it last followed.
+    phone: focal_core::phone::Phone,
+    phone_server: Option<focal_core::phone::http::Server>,
+    phone_error: Option<String>,
+    phone_wanted: bool,
+    /// Redraws the panel when a pairing code runs out.
+    phone_timer: Option<Retained<NSTimer>>,
+    /// Display names of apps in the ignore list and groups, for phones.
+    phone_names: std::collections::HashMap<String, String>,
 }
 
 struct DragWatch {
@@ -184,6 +195,16 @@ fn send(command: Command, source: Source) {
 /// busy. Replies with the state afterwards.
 fn run_remote(request: Request, source: Source) -> Option<Result<serde_json::Value, String>> {
     with(|c| c.remote(request, source))
+}
+
+/// A call from a phone, on the main thread (ADR-037).
+fn phone_api(path: &str, body: &[u8], peer: std::net::IpAddr) -> Option<(u16, String)> {
+    with(|c| c.phone_call(path, body, peer))
+}
+
+/// The time now, in Unix seconds, for "last used".
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// A scheduled check found an update, or it was seen: refresh the
@@ -377,7 +398,212 @@ impl Controller {
             self.run_action(action);
         }
         crate::updater::follow(self.engine.settings().general.check_for_updates);
+        self.follow_phone();
         self.render();
+    }
+
+    /// Start or stop listening for phones as the setting changes.
+    fn follow_phone(&mut self) {
+        let wanted = self.engine.settings().general.phone_remote;
+        if wanted == self.phone_wanted {
+            return;
+        }
+        self.phone_wanted = wanted;
+        if wanted {
+            match phone::start(phone_api) {
+                Ok(server) => {
+                    self.phone_server = Some(server);
+                    self.phone_error = None;
+                }
+                Err(e) => {
+                    log::error!("phone: could not listen on port {}: {e}", focal_core::phone::port());
+                    let port = focal_core::phone::port();
+                    self.phone_error = Some(if e.kind() == std::io::ErrorKind::AddrInUse {
+                        format!("Another app is using port {port}, so your phone can't reach Focal. Quit that app, then turn this off and on again.")
+                    } else {
+                        format!("Focal couldn't listen on port {port}: {e}")
+                    });
+                }
+            }
+        } else {
+            self.phone.cancel_pairing();
+            self.phone.flush();
+            self.phone_error = None;
+            // On another thread: the listener may be waiting for this one
+            // to answer a phone, and stopping waits for the listener.
+            if let Some(server) = self.phone_server.take() {
+                std::thread::spawn(move || server.stop());
+            }
+        }
+    }
+
+    /// Answer a phone's API call (`focal_core::phone::api`).
+    fn phone_call(&mut self, path: &str, body: &[u8], peer: std::net::IpAddr) -> (u16, String) {
+        use focal_core::phone::{self as core_phone, Step};
+        if self.phone_server.is_none() {
+            return (503, r#"{"ok":false,"error":"off","message":"Control from your phone is off in Focal's settings."}"#.into());
+        }
+        let (code, reply) = match core_phone::api(&mut self.phone, path, body, peer, std::time::Instant::now(), unix_now()) {
+            Step::Reply(code, reply) => (code, reply),
+            Step::Paired(code, reply) => {
+                self.schedule_phone_expiry();
+                // Bring the question to the person's attention.
+                panel::announce(self.mtm, "A phone asks to control Focal. Allow or deny it in More settings.");
+                (code, reply)
+            }
+            Step::Run(a) => {
+                if a.op != core_phone::Op::Status {
+                    log::info!("phone \"{}\": {:?}", self.phone.name(&a.device).unwrap_or("?"), a.op);
+                }
+                let outcome = self.phone_op(&a);
+                let state = self.phone_state(&a.device);
+                let body = match outcome {
+                    Ok(result) => serde_json::json!({ "ok": true, "result": result, "state": state }),
+                    Err(message) => serde_json::json!({ "ok": false, "message": message, "state": state }),
+                };
+                let reply = a.reply(&body);
+                if a.op == core_phone::Op::Forget {
+                    self.phone.remove_id(&a.device);
+                }
+                reply
+            }
+        };
+        if self.panel.is_open() {
+            let state = self.panel_state();
+            self.panel.update(&state);
+        }
+        (code, reply.to_string())
+    }
+
+    /// Do what a paired phone asked. The answer is what it asked for, if
+    /// that is more than the state (the windows that can be pinned).
+    fn phone_op(&mut self, a: &focal_core::phone::Authorised) -> Result<serde_json::Value, String> {
+        use focal_core::phone::Op;
+        use serde_json::{Value, json};
+        match &a.op {
+            Op::Status | Op::Forget => {}
+            Op::Cmd { .. } => {
+                let request = a.op.request().ok_or("unknown command")?;
+                self.remote(request, Source::Phone)?;
+            }
+            Op::Set { path, value } => {
+                let current = self.editable();
+                let view = focal_core::phone::apply_set(&current, path, value)?;
+                if view != current {
+                    self.change_settings(view);
+                }
+            }
+            Op::Reset { card } => {
+                let mut view = self.editable();
+                view.reset_card(*card);
+                self.change_settings(view);
+            }
+            Op::Windows => {
+                let windows: Vec<Value> = self.window_choices().iter().map(|w| json!({ "id": w.id, "pid": w.pid, "label": w.label })).collect();
+                return Ok(json!({ "windows": windows }));
+            }
+            Op::Pin { id, pid } => {
+                // Only a window that is on offer, so a phone can't pin
+                // something Focal wouldn't list.
+                if !self.window_choices().iter().any(|w| w.id == *id && w.pid == *pid) {
+                    return Err("That window isn't on screen any more".into());
+                }
+                self.handle(Command::Pin(*id, *pid), Source::Phone);
+                self.request_observation();
+            }
+            Op::Unpin { id } => {
+                if self.engine.pinned().iter().any(|(w, _)| w == id) {
+                    self.handle(Command::Unpin(*id), Source::Phone);
+                }
+            }
+            Op::CheckUpdates => crate::updater::check_quietly(unix_now())?,
+            Op::Invite => {
+                let secret = self.phone.invite(&a.device, unix_now())?;
+                return Ok(json!({ "secret": secret }));
+            }
+        }
+        self.update_status(false);
+        Ok(Value::Null)
+    }
+
+    /// What a phone is shown (`focal_core::phone::state`): the state, the
+    /// settings as the panel edits them, and what only the Mac knows.
+    fn phone_state(&mut self, device: &str) -> serde_json::Value {
+        use crate::updater::Quiet;
+        use serde_json::{Value, json};
+        let view = self.editable();
+        let status = focal_core::status::json(&self.engine.status(), &view);
+        let apps = panel::running_apps();
+        // Names for the apps in the lists, running or not. Looking one up
+        // reads its bundle, so each is looked up once.
+        let mut names = serde_json::Map::new();
+        let listed = view.rules.ignored_apps.iter().chain(view.rules.groups.iter().flat_map(|g| g.apps.iter()));
+        for id in listed {
+            let name = match apps.iter().find(|(a, _)| a.eq_ignore_ascii_case(id)) {
+                Some((_, name)) => name.clone(),
+                None => self.phone_names.entry(id.clone()).or_insert_with(|| panel::app_name(id)).clone(),
+            };
+            names.insert(id.clone(), Value::String(name));
+        }
+        let accent = accent();
+        let hex = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let checked = crate::updater::quiet().map(|(at, how)| {
+            let (result, message) = match how {
+                Quiet::Checking => ("checking", None),
+                Quiet::Done => ("done", None),
+                Quiet::Failed(m) => ("failed", Some(m)),
+            };
+            json!({ "at": at, "result": result, "message": message })
+        });
+        let mac = json!({
+            "name": phone::computer_name(),
+            "device": self.phone.name(device),
+            "now": unix_now(),
+            "dark": self.engine.settings().dark_look_in_use(self.engine.environment().dark),
+            "accent": format!("#{:02x}{:02x}{:02x}", hex(accent.r), hex(accent.g), hex(accent.b)),
+            "apps": apps.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>(),
+            "names": names,
+            "pinned": self.pinned().iter().map(|p| json!({ "id": p.id, "name": p.name })).collect::<Vec<_>>(),
+            "hot_corner_taken": displays::hot_corner_taken(view.gestures.corner_peek),
+            "update": {
+                "can_check": crate::updater::available(),
+                "waiting": crate::updater::waiting(),
+                "checked": checked,
+                "changelog": controller::updates_url(),
+            },
+        });
+        focal_core::phone::state(&status, &view, mac)
+    }
+
+    /// Redraw the panel when the pairing code on show runs out.
+    fn schedule_phone_expiry(&mut self) {
+        if let Some(t) = self.phone_timer.take() {
+            t.invalidate();
+        }
+        let Some(ends) = self.phone.pairing_ends() else { return };
+        let wait = ends.saturating_duration_since(std::time::Instant::now()).as_secs_f64() + 0.05;
+        let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+            with(|c| {
+                c.phone_timer = None;
+                let state = c.panel_state();
+                c.panel.update(&state);
+            });
+        });
+        self.phone_timer = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(wait, false, &block) });
+    }
+
+    /// What the panel shows of the phone remote.
+    fn phone_panel(&self) -> panel::PhonePanel {
+        let on = self.engine.settings().general.phone_remote;
+        let listening = self.phone_server.is_some();
+        panel::PhonePanel {
+            on,
+            listening,
+            error: self.phone_error.clone(),
+            host: if listening { phone::host_name() } else { None },
+            address: if listening { phone::address() } else { None },
+            view: self.phone.view(std::time::Instant::now(), unix_now()),
+        }
     }
 
     fn run_action(&mut self, action: Action) {
@@ -640,6 +866,7 @@ impl Controller {
             toggle_hint: self.engine.resolved().hotkeys.toggle.map(|h| h.to_string()),
             blur_unavailable: status.blur_unavailable,
             settings: s.clone(),
+            phone: self.phone_panel(),
         }
     }
 
@@ -753,6 +980,20 @@ impl Controller {
                 self.reveal(&self.file.path.clone(), true);
                 return;
             }
+            PanelAction::PhonePair => {
+                if let Err(e) = self.phone.start_pairing(std::time::Instant::now()) {
+                    log::error!("phone: {e}");
+                }
+                self.schedule_phone_expiry();
+            }
+            PanelAction::PhoneAllow => {
+                if let Some(name) = self.phone.allow(unix_now()) {
+                    panel::announce(self.mtm, &format!("{name} can now control Focal"));
+                }
+            }
+            PanelAction::PhoneDeny => self.phone.deny(),
+            PanelAction::PhoneCancel => self.phone.cancel_pairing(),
+            PanelAction::PhoneRemove(i) => self.phone.remove(i),
             PanelAction::FollowCreator => {
                 self.panel.close();
                 open_link(panel::CREATOR_URL);
@@ -860,6 +1101,7 @@ impl Controller {
                     // Off remembers a partial value for the next on.
                     PanelAction::Mono => self.memory.toggle_mono(e),
                     PanelAction::Gradient => self.memory.toggle_gradient(&mut s),
+                    PanelAction::PhoneRemote(on) => s.general.phone_remote = on,
                     _ => {}
                 }
                 self.change_settings(s);
@@ -1333,8 +1575,15 @@ pub fn run() {
         strip_below: None,
         strip_bottom: false,
         strip_hide_timer: None,
+        phone: focal_core::phone::Phone::load(focal_core::phone::devices_path()),
+        phone_server: None,
+        phone_error: None,
+        phone_wanted: false,
+        phone_timer: None,
+        phone_names: std::collections::HashMap::new(),
     };
     controller.update_sampler();
+    controller.follow_phone();
     controller.engine.set_environment(display_environment());
     for action in controller.engine.startup_actions() {
         controller.run_action(action);

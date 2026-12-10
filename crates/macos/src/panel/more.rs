@@ -18,7 +18,7 @@ use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
 use focal_core::settings::{ClickAction, DisplayMode, Edge, Group, Reveal, ScreenCorner, Settings, Texture};
 
-use super::{Content, Palette, Pinned, Section, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
+use super::{Content, Palette, PhonePanel, Pinned, Section, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
 
 /// A setting with a switch, slider or segmented control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -307,7 +307,7 @@ fn group_title(g: &Group) -> String {
 }
 
 /// Running regular apps other than Focal, as (bundle ID, name), by name.
-fn running_apps() -> Vec<(String, String)> {
+pub fn running_apps() -> Vec<(String, String)> {
     let own = std::process::id() as i32;
     let mut apps: Vec<(String, String)> = NSWorkspace::sharedWorkspace()
         .runningApplications()
@@ -565,6 +565,10 @@ pub struct More {
     pins_card: Card,
     pins_shown: Option<(Vec<Pinned>, String)>,
     pin_rows: Vec<Retained<NSView>>,
+    /// The phone card (ADR-037) is rebuilt when the phone remote changes.
+    phone_card: Card,
+    phone_shown: Option<PhonePanel>,
+    phone_rows: Vec<Retained<NSView>>,
     /// "Pin a window…": the window menu drops from it.
     pub picker: Option<Retained<Tile>>,
     /// Bundle IDs behind each group's "Add an app" items, after the title.
@@ -909,6 +913,9 @@ impl More {
         // Pinned windows: rows built in `show_pins`.
         let pins_card = new_card("PINNED WINDOWS");
         subs.push(pins_card.title.clone());
+        // The phone remote: rows built in `show_phone`.
+        let phone_card = new_card("PHONE");
+        subs.push(phone_card.title.clone());
 
         // In the order they show (see `layout`), which is the order
         // VoiceOver reads them: each heading, its Reset, then its card.
@@ -920,6 +927,8 @@ impl More {
                 doc.addSubview(&groups_card.view);
                 doc.addSubview(&pins_card.title);
                 doc.addSubview(&pins_card.view);
+                doc.addSubview(&phone_card.title);
+                doc.addSubview(&phone_card.view);
             }
             doc.addSubview(&c.title);
             if let Some((t, _)) = resets.get(i) {
@@ -973,6 +982,9 @@ impl More {
             pins_card,
             pins_shown: None,
             pin_rows: Vec::new(),
+            phone_card,
+            phone_shown: None,
+            phone_rows: Vec::new(),
             picker: None,
             group_choices: Vec::new(),
             new_group_choices: Vec::new(),
@@ -985,12 +997,13 @@ impl More {
     }
 
     /// Stack the cards top to bottom: the settings cards, then ignored
-    /// apps, app groups and pinned windows, then shortcuts and about.
+    /// apps, app groups, pinned windows and the phone, then shortcuts and
+    /// about.
     fn layout(&self) {
         // Room above the first heading for its Reset chip, which stands a
         // little taller than the heading.
         let mut y = 10.0;
-        let lists = [&self.ignored_card, &self.groups_card, &self.pins_card];
+        let lists = [&self.ignored_card, &self.groups_card, &self.pins_card, &self.phone_card];
         for c in self.cards.iter().take(6).chain(lists).chain(self.cards.iter().skip(6)) {
             c.title.setFrame(rect(PAD + 14.0, y, CARD_W - 28.0, 15.0));
             if let Some((t, _)) = self.cards.iter().position(|k| std::ptr::eq(k, c)).and_then(|i| self.resets.get(i)) {
@@ -1055,6 +1068,173 @@ impl More {
         };
         let y = (card.title.frame().origin.y - 10.0).max(0.0);
         self.doc.scrollPoint(objc2_foundation::NSPoint::new(0.0, y));
+    }
+
+    /// Rebuild the phone card (ADR-037): the switch; then, while Focal
+    /// listens, the pairing code or the phone asking to pair, the paired
+    /// phones, and "Pair a phone…".
+    fn show_phone(&mut self, phone: &PhonePanel, p: &Palette) {
+        use focal_core::phone::PairingView;
+        for v in self.phone_rows.drain(..) {
+            v.removeFromSuperview();
+        }
+        let mtm = self.mtm;
+        let target = self.target.clone();
+        let card = self.phone_card.view.clone();
+        const QR: CGFloat = 176.0;
+        const BUTTON: CGFloat = 28.0;
+        let wrapped = |text: &str, colour: &objc2_app_kit::NSColor| {
+            let l = label(mtm, text, 12.0, unsafe { NSFontWeightRegular });
+            l.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByWordWrapping);
+            l.setMaximumNumberOfLines(4);
+            l.setTextColor(Some(colour));
+            l.setPreferredMaxLayoutWidth(ROW_W);
+            let h = l.sizeThatFits(objc2_foundation::NSSize::new(ROW_W, 200.0)).height.ceil().max(16.0);
+            (l, h)
+        };
+        let button = |text: &str, x: CGFloat, w: CGFloat, action: objc2::runtime::Sel| {
+            let (t, tl) = small_button(mtm, rect(x, 0.0, w, BUTTON), text, &target, action);
+            super::paint(&t, &p.tile, &p.tile_edge);
+            tl.setTextColor(Some(&p.ink));
+            t
+        };
+        // Rows top-down: each a height and views with frames inside it
+        // (y measured up from the row's bottom, as the card isn't flipped).
+        let mut rows: Vec<(CGFloat, Placed)> = Vec::new();
+
+        let title = label(mtm, "Control from your phone", 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+        title.setTextColor(Some(&p.ink));
+        ax::decorative(&title);
+        let detail = label(mtm, "Over this network only, never the internet", 12.0, unsafe { NSFontWeightRegular });
+        detail.setTextColor(Some(&p.sub));
+        ax::decorative(&detail);
+        let sw = NSSwitch::initWithFrame(mtm.alloc(), rect(0.0, 0.0, 40.0, 24.0));
+        let fit = sw.fittingSize();
+        let (sw_w, sw_h) = (fit.width.max(30.0), fit.height.max(18.0));
+        sw.setState(if phone.on { NSControlStateValueOn } else { NSControlStateValueOff });
+        unsafe {
+            sw.setTarget(Some(&target));
+            sw.setAction(Some(sel!(phoneRemote:)));
+        }
+        sw.setAccessibilityLabel(Some(ns_string!("Control from your phone")));
+        sw.setAccessibilityHelp(Some(ns_string!("A phone you pair can change the blur over this network")));
+        rows.push((38.0, vec![
+            (as_view(&title), rect(0.0, 19.0, ROW_W - 52.0, 19.0)),
+            (as_view(&detail), rect(0.0, 0.0, ROW_W - 52.0, 17.0)),
+            (as_view(&sw), rect(ROW_W - sw_w, (38.0 - sw_h) / 2.0, sw_w, sw_h)),
+        ]));
+
+        let orange = super::ns(0.95, 0.45, 0.2, 1.0);
+        if let Some(e) = phone.error.as_deref().filter(|_| phone.on) {
+            let (l, h) = wrapped(e, &orange);
+            rows.push((h, vec![(as_view(&l), rect(0.0, 0.0, ROW_W, h))]));
+        }
+        if phone.listening {
+            let host = phone.host.clone().or_else(|| phone.address.clone());
+            match &phone.view.pairing {
+                None => {
+                    let (l, h) = wrapped(
+                        "Pair a phone, then use the page it opens to turn the blur on and off and change the look. The phone needs to be on the same Wi-Fi as this Mac.",
+                        &p.sub,
+                    );
+                    rows.push((h, vec![(as_view(&l), rect(0.0, 0.0, ROW_W, h))]));
+                }
+                Some(PairingView::Code(secret)) => match host {
+                    Some(host) => {
+                        let url = focal_core::phone::pairing_url(&host, secret);
+                        let qr = NSView::initWithFrame(mtm.alloc(), rect(0.0, 0.0, QR, QR));
+                        qr.setWantsLayer(true);
+                        if let (Some(layer), Some(image)) = (qr.layer(), crate::phone::qr_image(&url)) {
+                            unsafe {
+                                layer.setContents(Some(&*(objc2_core_foundation::CFRetained::as_ptr(&image).as_ptr() as *const objc2::runtime::AnyObject)));
+                                layer.setMagnificationFilter(objc2_quartz_core::kCAFilterNearest);
+                            }
+                            layer.setCornerRadius(12.0);
+                            layer.setMasksToBounds(true);
+                        }
+                        qr.setAccessibilityElement(true);
+                        qr.setAccessibilityRole(Some(unsafe { objc2_app_kit::NSAccessibilityImageRole }));
+                        qr.setAccessibilityLabel(Some(ns_string!("Pairing code. Scan it with your phone's camera")));
+                        rows.push((QR, vec![(qr, rect((ROW_W - QR) / 2.0, 0.0, QR, QR))]));
+                        let text = format!("Scan this with your phone's camera. It works once, for 5 minutes, and opens {host}:{}.", focal_core::phone::port());
+                        let (l, h) = wrapped(&text, &p.sub);
+                        rows.push((h, vec![(as_view(&l), rect(0.0, 0.0, ROW_W, h))]));
+                    }
+                    None => {
+                        let (l, h) = wrapped("This Mac doesn't seem to be on a network. Connect it to Wi-Fi, then try again.", &orange);
+                        rows.push((h, vec![(as_view(&l), rect(0.0, 0.0, ROW_W, h))]));
+                    }
+                },
+                Some(PairingView::Asking { name, code }) => {
+                    let ask = label(mtm, &format!("“{name}” wants to control Focal"), 14.0, unsafe { NSFontWeightSemibold });
+                    ask.setTextColor(Some(&p.ink));
+                    rows.push((19.0, vec![(as_view(&ask), rect(0.0, 0.0, ROW_W, 19.0))]));
+                    let digits = label(mtm, &code.chars().map(String::from).collect::<Vec<_>>().join(" "), 34.0, unsafe { NSFontWeightSemibold });
+                    digits.setAlignment(NSTextAlignment::Center);
+                    digits.setTextColor(Some(&p.ink));
+                    digits.setAccessibilityLabel(Some(&NSString::from_str(&format!("Code {}", code.chars().map(String::from).collect::<Vec<_>>().join(" ")))));
+                    rows.push((42.0, vec![(as_view(&digits), rect(0.0, 0.0, ROW_W, 42.0))]));
+                    let (l, h) = wrapped("Allow it only if your phone shows the same code.", &p.sub);
+                    rows.push((h, vec![(as_view(&l), rect(0.0, 0.0, ROW_W, h))]));
+                }
+            }
+            for (i, (name, used)) in phone.view.devices.iter().enumerate() {
+                let icon = symbol(mtm, "iphone", 18.0);
+                icon.setContentTintColor(Some(&p.ink));
+                ax::decorative(&icon);
+                let n = label(mtm, name, 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+                n.setTextColor(Some(&p.ink));
+                let u = label(mtm, used, 12.0, unsafe { NSFontWeightRegular });
+                u.setTextColor(Some(&p.sub));
+                ax::decorative(&u);
+                n.setAccessibilityHelp(Some(&NSString::from_str(used)));
+                let t = button("Remove", ROW_W - 80.0, 80.0, sel!(phoneRemove:));
+                t.setTag(i as isize);
+                t.setAccessibilityLabel(Some(&NSString::from_str(&format!("Remove {name}"))));
+                rows.push((36.0, vec![
+                    (as_view(&icon), rect(4.0, 8.0, 22.0, 22.0)),
+                    (as_view(&n), rect(36.0, 18.0, ROW_W - 36.0 - 90.0, 19.0)),
+                    (as_view(&u), rect(36.0, 1.0, ROW_W - 36.0 - 90.0, 16.0)),
+                    (as_view(&t), rect(ROW_W - 80.0, 5.0, 80.0, 26.0)),
+                ]));
+            }
+            let buttons: Vec<(Retained<Tile>, CGFloat)> = match &phone.view.pairing {
+                None => {
+                    let pair = button("Pair a phone…", 0.0, 140.0, sel!(phonePair:));
+                    pair.setAccessibilityHelp(Some(ns_string!("Shows a code to scan with your phone")));
+                    vec![(pair, 0.0)]
+                }
+                Some(PairingView::Code(_)) => vec![(button("Cancel", 0.0, 90.0, sel!(phoneCancel:)), 0.0)],
+                Some(PairingView::Asking { .. }) => {
+                    let deny = button("Deny", 0.0, 90.0, sel!(phoneDeny:));
+                    let allow = button("Allow", 0.0, 90.0, sel!(phoneAllow:));
+                    // Allow stands out: it is the answer that is asked for.
+                    if let Some(layer) = allow.layer() {
+                        layer.setBorderColor(Some(&p.swatch_ring));
+                        layer.setBorderWidth(1.5);
+                    }
+                    vec![(deny, ROW_W - 190.0), (allow, ROW_W - 90.0)]
+                }
+            };
+            rows.push((BUTTON, buttons.into_iter().map(|(b, x)| {
+                let w = b.frame().size.width;
+                (as_view(&b), rect(x, 0.0, w, BUTTON))
+            }).collect()));
+        }
+
+        let h = CARD_PAD * 2.0 + rows.iter().map(|(h, _)| h).sum::<CGFloat>() + 12.0 * rows.len().saturating_sub(1) as CGFloat;
+        card.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
+        let mut top = CARD_PAD;
+        for (rh, items) in rows {
+            let bottom = h - top - rh;
+            for (v, f) in items {
+                v.setFrame(rect(CARD_PAD + f.origin.x, bottom + f.origin.y, f.size.width, f.size.height));
+                card.addSubview(&v);
+                self.phone_rows.push(v);
+            }
+            top += rh + 12.0;
+        }
+        self.layout();
     }
 
     /// Rebuild the pinned-windows card: each window with Unpin, then "Pin a
@@ -1345,7 +1525,7 @@ impl More {
     }
 
     /// Show `s`. Controls being dragged are left alone by AppKit.
-    pub fn update(&mut self, s: &Settings, blur_unavailable: bool, pinned: &[Pinned], look: (bool, bool), p: &Palette) {
+    pub fn update(&mut self, s: &Settings, blur_unavailable: bool, pinned: &[Pinned], phone: &PhonePanel, look: (bool, bool), p: &Palette) {
         let recolour = self.palette_look != Some(look);
         if recolour {
             for l in &self.inks {
@@ -1357,7 +1537,7 @@ impl More {
             for i in &self.icons {
                 i.setContentTintColor(Some(&p.ink));
             }
-            for c in self.cards.iter().chain([&self.ignored_card, &self.groups_card, &self.pins_card]) {
+            for c in self.cards.iter().chain([&self.ignored_card, &self.groups_card, &self.pins_card, &self.phone_card]) {
                 super::paint(&c.view, &p.tile, &p.tile_edge);
             }
             for c in &self.chips {
@@ -1381,6 +1561,7 @@ impl More {
             self.ignored_shown = None;
             self.groups_shown = None;
             self.pins_shown = None;
+            self.phone_shown = None;
             self.palette_look = Some(look);
         }
         for (row, control) in ROWS.iter().zip(&self.controls) {
@@ -1483,6 +1664,10 @@ impl More {
         if self.pins_shown.as_ref() != Some(&pins) {
             self.show_pins(pinned, if shortcut == "None" { "a shortcut" } else { &shortcut }, p);
             self.pins_shown = Some(pins);
+        }
+        if self.phone_shown.as_ref() != Some(phone) {
+            self.show_phone(phone, p);
+            self.phone_shown = Some(phone.clone());
         }
         let shown = (s.rules.groups.clone(), ids, self.open_group);
         if self.groups_shown.as_ref() != Some(&shown) && !self.renaming() {

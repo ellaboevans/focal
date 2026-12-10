@@ -9,6 +9,7 @@ mod hotkeys;
 pub mod keycodes;
 mod login;
 mod overlay;
+mod phone;
 mod panel;
 mod remote;
 mod statusbar;

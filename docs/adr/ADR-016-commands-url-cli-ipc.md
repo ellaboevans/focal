@@ -1,6 +1,6 @@
 # ADR-016: A single command bus fed by hotkeys, gestures, UI, a URL scheme and a CLI over local IPC (with state read-back)
 
-- **Status**: Accepted. Built on macOS on 2026-12-06 (see Implementation)
+- **Status**: Accepted. Built on macOS on 2026-12-06 (see Implementation). "No TCP port is opened" partly superseded by ADR-037 (an opt-in phone remote on the local network)
 - **Date**: 2026-12-05
 
 ## Context
