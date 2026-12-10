@@ -157,6 +157,7 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         "reveal": reveal_name(settings.general.reveal),
         "app_strip": settings.general.app_strip,
         "check_for_updates": settings.general.check_for_updates,
+        "phone_remote": settings.general.phone_remote,
     })
 }
 

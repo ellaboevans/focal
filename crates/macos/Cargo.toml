@@ -15,6 +15,8 @@ objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", features = ["CFArray", "CFString", "CFCGTypes", "CFDictionary"] }
 objc2-core-graphics = { version = "0.3", features = ["CGPath", "CGAffineTransform", "CGWindow", "CGDirectDisplay", "CGColor", "CGColorSpace", "CGContext", "CGBitmapContext", "CGImage"] }
 objc2-quartz-core = { version = "0.3", features = ["CALayer", "CAGradientLayer", "CAShapeLayer", "CATransaction", "objc2-core-graphics"] }
+libc = "0.2"
+objc2-system-configuration = { version = "0.3", default-features = false, features = ["std", "SCDynamicStore", "SCDynamicStoreCopySpecific"] }
 objc2-service-management = { version = "0.3", features = ["SMAppService"] }
 objc2-foundation = { version = "0.3", features = [
   "NSGeometry", "NSArray", "NSString", "NSDictionary", "NSValue", "NSTimer", "NSDate", "NSRunLoop",

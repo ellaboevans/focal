@@ -1,9 +1,11 @@
 # Security Policy
 
 Focal is a local macOS utility built on two promises: it needs **no permissions**
-by default, and it **never touches the network** (no telemetry, analytics,
-licensing, or auto-update). Those promises are the security model. Anything that
-breaks them is a security issue, even if nothing "crashes".
+by default, and it **stays off the network** apart from what you can see and turn
+off: one update check a day (ADR-036), and, only if you turn it on, a listener
+for phones you pair on your own network (ADR-037). No telemetry, analytics or
+licensing. Those promises are the security model. Anything that breaks them is a
+security issue, even if nothing "crashes".
 
 ## What counts as a security issue
 
@@ -11,12 +13,19 @@ Please treat these as security reports, not ordinary bugs:
 
 - Focal requesting, or being able to request, a permission (Screen Recording,
   Accessibility, Automation, …) without the user opting in and being told why.
-- Any network connection made by the app or one of its dependencies.
+- Any network connection made by the app or one of its dependencies, other than
+  the update check and the phone remote.
+- The phone remote (More settings › Phone): any way to send it a command or read
+  its replies without a phone the user allowed, to reach it from outside the
+  local network while it's on, to make it listen while it's off, or to make it
+  do more than the panel can (quit Focal, run something, read a file).
+  That includes getting linked as a paired phone (ADR-037) without sharing
+  its network address while it is in use.
 - Reading, writing, or leaking data outside Focal's own settings and log files.
 - A way to make Focal capture or expose screen contents it shouldn't.
 - A dependency with a known vulnerability that affects Focal.
 - Code execution or privilege escalation via the `focal://` URL scheme, the CLI,
-  or the settings file.
+  the phone remote, or the settings file.
 
 ## Reporting a vulnerability
 
