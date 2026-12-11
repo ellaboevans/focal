@@ -12,6 +12,7 @@ mod env;
 mod hotkeys;
 mod login;
 mod overlay;
+mod phone;
 mod pointer;
 mod remote;
 mod settings_window;
@@ -26,6 +27,13 @@ pub use app::run;
 /// The settings window, run as `focal.exe --settings`.
 pub fn settings() {
     settings_window::run();
+}
+
+/// `focal.exe --firewall add|remove`, which the Phone page runs with
+/// Windows' administrator prompt: add or remove Focal's firewall rule
+/// (ADR-037). Returns the exit code.
+pub fn firewall(what: &str) -> i32 {
+    phone::firewall(what)
 }
 
 /// Let the command line print to the terminal it was started from:

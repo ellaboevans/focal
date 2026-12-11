@@ -56,6 +56,17 @@ static SPARKLE: OnceLock<Option<WinSparkle>> = OnceLock::new();
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 static AUTOMATIC: AtomicBool = AtomicBool::new(true);
 static WAITING: Mutex<Option<String>> = Mutex::new(None);
+/// The last check a phone asked for (ADR-037): when, in Unix seconds, and
+/// how it went.
+static QUIET: Mutex<Option<(u64, Quiet)>> = Mutex::new(None);
+
+/// How a check a phone asked for went.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Quiet {
+    Checking,
+    Done,
+    Failed(String),
+}
 
 fn proc<T: Copy>(lib: HMODULE, name: &[u8]) -> Option<T> {
     let f = unsafe { GetProcAddress(lib, PCSTR(name.as_ptr())) }?;
@@ -149,23 +160,64 @@ pub fn waiting() -> Option<String> {
 /// The daily check, on its own thread: read the feed, and if it offers a
 /// version newer than this one that wasn't skipped, remind.
 fn check_quietly() {
-    let feed = match fetch(updates::WINDOWS_FEED) {
-        Ok(feed) => feed,
-        // Offline, say: try again tomorrow, quietly.
-        Err(e) => {
-            log::info!("updates: could not read the feed: {e}");
-            return;
-        }
-    };
-    let Some(newest) = updates::newest(&feed) else { return };
+    // Offline, say: try again tomorrow, quietly.
+    if let Err(e) = look() {
+        log::info!("updates: could not read the feed: {e}");
+    }
+}
+
+/// Read the feed; remind of a newer version that wasn't skipped.
+fn look() -> Result<(), String> {
+    let feed = fetch(updates::WINDOWS_FEED)?;
+    let Some(newest) = updates::newest(&feed) else { return Ok(()) };
     if !updates::is_newer(&newest, env!("CARGO_PKG_VERSION")) || skipped().as_deref() == Some(newest.as_str()) {
-        return;
+        return Ok(());
     }
     log::info!("updates: Focal {newest} is available");
     if let Ok(mut w) = WAITING.lock() {
         *w = Some(newest);
     }
     post(WM_UPDATE_FOUND);
+    Ok(())
+}
+
+/// Whether this copy can check for updates itself (WinSparkle is here).
+pub fn available() -> bool {
+    SPARKLE.get().is_some_and(Option::is_some)
+}
+
+/// The last check a phone asked for.
+pub fn quiet() -> Option<(u64, Quiet)> {
+    QUIET.lock().ok().and_then(|q| q.clone())
+}
+
+/// Look for a new version now without showing anything on this PC, for a
+/// phone (ADR-037). An update it finds becomes the one `waiting`, with the
+/// tray's dot, as for the daily check. `now` is in Unix seconds.
+pub fn check_for_phone(now: u64) -> Result<(), String> {
+    if !available() {
+        return Err("This copy of Focal can't check for updates itself".into());
+    }
+    if matches!(quiet(), Some((at, Quiet::Checking)) if now.saturating_sub(at) < 45) {
+        return Err("Focal is already checking".into());
+    }
+    let set = |q: Quiet| {
+        if let Ok(mut slot) = QUIET.lock() {
+            *slot = Some((now, q));
+        }
+    };
+    set(Quiet::Checking);
+    log::info!("updates: checking now, quietly");
+    let spawned = std::thread::Builder::new().name("focal-update-check".into()).spawn(move || {
+        let outcome = look();
+        if let Ok(mut slot) = QUIET.lock() {
+            *slot = Some((now, outcome.map_or_else(Quiet::Failed, |()| Quiet::Done)));
+        }
+    });
+    if let Err(e) = spawned {
+        set(Quiet::Failed(e.to_string()));
+    }
+    Ok(())
 }
 
 /// The version "Skip This Version" was chosen for, in WinSparkle's window.

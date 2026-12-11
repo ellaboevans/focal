@@ -400,17 +400,17 @@
 <main class="screen wrap" id="s-loading">
   <img class="logo" src="/icon.png" alt="">
   <h1>Focal</h1>
-  <p class="waiting" style="margin:0 auto"><span class="spin" aria-hidden="true"></span> Connecting to your Mac…</p>
+  <p class="waiting" style="margin:0 auto"><span class="spin" aria-hidden="true"></span> <span data-win="Connecting to your PC…">Connecting to your Mac…</span></p>
 </main>
 
 <!-- Not paired. -->
 <main class="screen wrap" id="s-welcome" hidden>
   <img class="logo" src="/icon.png" alt="">
-  <h1>Pair with your Mac</h1>
+  <h1 data-win="Pair with your PC">Pair with your Mac</h1>
   <p id="welcome-why">Control Focal's blur from this phone, on your own network.</p>
   <div class="card">
     <ol class="steps">
-      <li><span>On your Mac, click Focal's iris in the menu bar and open <strong>More settings</strong>.</span></li>
+      <li><span data-win="On your PC, click Focal's icon in the taskbar's notification area and choose <strong>Settings…</strong>">On your Mac, click Focal's iris in the menu bar and open <strong>More settings</strong>.</span></li>
       <li><span>In <strong>Phone</strong>, turn on <strong>Control from your phone</strong> and choose <strong>Pair a phone…</strong></span></li>
       <li><span>Scan the code with this phone's camera.</span></li>
     </ol>
@@ -423,15 +423,15 @@
 <main class="screen wrap" id="s-pairing" hidden>
   <img class="logo" src="/icon.png" alt="">
   <h1>Almost there</h1>
-  <p>Check that your Mac shows this code, then click <strong>Allow</strong> there.</p>
+  <p data-win="Check that your PC shows this code, then click <strong>Allow</strong> there.">Check that your Mac shows this code, then click <strong>Allow</strong> there.</p>
   <div class="code glass" id="pair-code" role="img"></div>
-  <p class="waiting" style="margin:14px auto 0"><span class="spin" aria-hidden="true"></span> Waiting for your Mac…</p>
+  <p class="waiting" style="margin:14px auto 0"><span class="spin" aria-hidden="true"></span> <span data-win="Waiting for your PC…">Waiting for your Mac…</span></p>
 </main>
 
 <div id="app" hidden>
   <header class="bar"><div class="wrap">
     <span id="bar-title" aria-hidden="true"></span>
-    <button type="button" class="pill glass" id="pill"><span class="mac" aria-hidden="true"><span class="dot"></span></span><span id="mac-name">Your Mac</span></button>
+    <button type="button" class="pill glass" id="pill"><span class="mac" aria-hidden="true"><span class="dot"></span></span><span id="mac-name" data-win="Your PC">Your Mac</span></button>
   </div></header>
 
   <main class="wrap">
@@ -455,6 +455,13 @@
 
 <script>
 "use strict";
+
+/* The computer this page talks to: a Mac, or a PC. Focal marks the page
+   on Windows (crates/core/src/phone/http.rs), so it knows before pairing.
+   Text in the HTML carries its Windows words in data-win. */
+const WIN = document.documentElement.dataset.platform === "windows";
+const PC = WIN ? "PC" : "Mac";
+if (WIN) for (const e of document.querySelectorAll("[data-win]")) e.innerHTML = e.dataset.win;
 
 /* ---- SHA-256 and HMAC (FIPS 180-4, RFC 2104), and the sealed envelope ---- */
 const K256 = new Uint32Array([
@@ -683,10 +690,10 @@ async function call(op, attempt = 0, quiet = false) {
   const sealed = seal(keys, device.id, n, JSON.stringify(op));
   let j;
   try { j = await post("/api/command", { id: device.id, n, box: sealed.box, mac: sealed.mac }); }
-  catch { setOnline(false, "Can't reach your Mac. Check that it's awake and on this Wi-Fi. Trying again…"); return null; }
+  catch { setOnline(false, `Can't reach your ${PC}. Check that it's awake and on this Wi-Fi. Trying again…`); return null; }
   if (j.ok) {
     const plain = unseal(keys, device.id, n, j.box, j.mac);
-    if (plain == null) { setOnline(false, "Your Mac sent an answer this page can't read. Reload the page."); return null; }
+    if (plain == null) { setOnline(false, `Your ${PC} sent an answer this page can't read. Reload the page.`); return null; }
     const body = JSON.parse(plain);
     setOnline(true);
     if (body.state) applyState(body.state);
@@ -697,12 +704,12 @@ async function call(op, attempt = 0, quiet = false) {
     case "pending": return "pending";
     case "replay": if (attempt < 2) return call(op, attempt + 1, quiet); break;
     case "busy": if (attempt < 4) { await sleep(200); return call(op, attempt + 1, quiet); } break;
-    case "off": setOnline(false, "Control from your phone is turned off in Focal's settings on your Mac."); return null;
+    case "off": setOnline(false, `Control from your phone is turned off in Focal's settings on your ${PC}.`); return null;
     case "unknown": if (quiet) return "unpaired"; lost(j.message); return null;
     case "denied": if (quiet) return "unpaired"; unpair(j.message); return null;
   }
   if (j.error) toast(j.message || "Focal couldn't do that.");
-  else setOnline(false, "Can't reach Focal on your Mac. Trying again…");
+  else setOnline(false, `Can't reach Focal on your ${PC}. Trying again…`);
   return null;
 }
 
@@ -790,7 +797,7 @@ function screen(id) {
 }
 function showApp() { screen(null); }
 
-const DEAD_INVITE = "That link to Focal has been used already or has run out. On your Mac, open Focal's More settings › Phone, choose Pair a phone… and scan the code.";
+const DEAD_INVITE = `That link to Focal has been used already or has run out. On your ${PC}, open Focal's ${WIN ? "Settings" : "More settings"} › Phone, choose Pair a phone… and scan the code.`;
 const HOME_UNPAIRED = "This Home Screen app isn't paired yet. Open Focal in Safari on this phone, then come straight back here: it pairs itself.";
 /* Pair with a code from the address. Takes over the screen if it works
    (returns nothing); otherwise returns why not. */
@@ -803,8 +810,8 @@ async function pair(secretHex, kind) {
   const proof = toHex(hmac(key, utf8(`pair\n${name}`)));
   let j;
   try { j = await post("/api/pair", { nonce: nonceHex, name, proof }); }
-  catch { return "Can't reach your Mac. Check that this phone is on the same Wi-Fi as your Mac, then try again."; }
-  if (!j.ok) return kind === "i" && j.error === "no-pairing" ? DEAD_INVITE : j.message || "That code didn't work. Show a new one on your Mac and scan it again.";
+  catch { return `Can't reach your ${PC}. Check that this phone is on the same Wi-Fi as your ${PC}, then try again.`; }
+  if (!j.ok) return kind === "i" && j.error === "no-pairing" ? DEAD_INVITE : j.message || `That code didn't work. Show a new one on your ${PC} and scan it again.`;
   const code = String(new DataView(hmac(key, utf8("code")).buffer).getUint32(0) % 10000).padStart(4, "0");
   device = { id: j.id, key: toHex(key), name, code: j.paired ? null : code };
   keys = envelopeKeys(device.key);
@@ -864,7 +871,7 @@ async function waitForAllow() {
   if (!result) return;
   delete device.code;
   localStorage.setItem(STORE, JSON.stringify(device));
-  say("Paired with your Mac");
+  say("Paired with your " + PC);
   toast("Paired. You're in control.");
   start();
 }
@@ -904,7 +911,7 @@ async function boot() {
     if (r === "pending") return waitForAllow();
     if (r !== "unpaired") {
       // Paired already (or the Mac can't be reached right now: keep trying).
-      if (a.kind === "p" && r) toast("This phone is already paired with " + (S && S.mac.name || "your Mac") + ".");
+      if (a.kind === "p" && r) toast("This phone is already paired with " + (S && S.mac.name || "your " + PC) + ".");
       writeAddress();
       return start();
     }
@@ -1039,7 +1046,7 @@ function avatar(id, name) {
 function appName(id) {
   const m = S.mac;
   const running = m.apps.find(a => a.id.toLowerCase() === id.toLowerCase());
-  return (m.names && m.names[id]) || (running && running.name) || id.split(".").pop();
+  return (m.names && m.names[id]) || (running && running.name) || (WIN ? id.replace(/\.exe$/i, "") : id.split(".").pop());
 }
 /* Redraw a list only when what it shows has changed, so nothing moves under a finger. */
 function list(container, key, build) {
@@ -1154,9 +1161,9 @@ function buildFocus(v) {
   const front = h("div", { class: "card gap" });
   list(front, () => S.status.frontmost, () => {
     const f = S.status.frontmost;
-    if (!f || !f.id) return [h("div", { class: "hint" }, "No app is in front on your Mac.")];
+    if (!f || !f.id) return [h("div", { class: "hint" }, "No app is in front on your " + PC + ".")];
     const name = f.name || f.id;
-    return [h("div", { class: "row" }, avatar(f.id, name), h("div", { class: "grow" }, h("div", { class: "t" }, name), h("div", { class: "d" }, f.ignored ? "Ignored: the blur is off while it's in front" : "In front on your Mac")),
+    return [h("div", { class: "row" }, avatar(f.id, name), h("div", { class: "grow" }, h("div", { class: "t" }, name), h("div", { class: "d" }, f.ignored ? "Ignored: the blur is off while it's in front" : "In front on your " + PC)),
       h("button", { type: "button", class: "btn small", "aria-label": (f.ignored ? "Stop ignoring " : "Ignore ") + name, onclick: () => cmd("ignore/toggle") }, f.ignored ? "Stop ignoring" : "Ignore"))];
   });
   const pins = h("span", { class: "count" }), groups = h("span", { class: "count" });
@@ -1170,13 +1177,13 @@ function buildLook(v) {
   const which = h("p", { class: "foot", style: "margin-top:0" });
   bind(() => {
     const dark = get("general.dark_look");
-    which.textContent = !dark ? "" : S.mac.dark ? "Your Mac is in dark mode, so you're editing the dark mode look." : "Your Mac is in light mode, so you're editing the light mode look.";
+    which.textContent = !dark ? "" : S.mac.dark ? `Your ${PC} is in dark mode, so you're editing the dark mode look.` : `Your ${PC} is in light mode, so you're editing the light mode look.`;
     which.hidden = !dark;
   });
   v.append(which);
   const swatches = h("div", { style: "display:contents", role: "radiogroup", "aria-label": "Tint colour" });
   for (const name of ["accent", ...Object.keys(TINTS)]) {
-    swatches.append(h("button", { type: "button", class: "sw", role: "radio", "data-v": name, "aria-label": name === "accent" ? "Your Mac's accent colour" : cap(name), onclick: () => change("effect.tint", name) }));
+    swatches.append(h("button", { type: "button", class: "sw", role: "radio", "data-v": name, "aria-label": name === "accent" ? `Your ${PC}'s accent colour` : cap(name), onclick: () => change("effect.tint", name) }));
   }
   const picker = h("input", { type: "color", "aria-label": "Custom tint colour" });
   picker.addEventListener("input", () => change("effect.tint", picker.value.toLowerCase()));
@@ -1198,7 +1205,7 @@ function buildLook(v) {
     slider("Monochrome", P("effect.monochrome")),
     slider("Opacity", P("effect.opacity")),
     slider("Fade", P("effect.fade_ms"), { max: 1000, fmt: ms => (ms / 1000).toFixed(2) + " s" }),
-    toggle("Blur-free", P("effect.blur_free"), () => S.status.blur_unavailable ? "On while Reduce Transparency is on" : "Tint and monochrome only, no blur", { forced: () => S.status.blur_unavailable }),
+    toggle("Blur-free", P("effect.blur_free"), () => S.status.blur_unavailable ? (WIN ? "On while transparency effects are off" : "On while Reduce Transparency is on") : "Tint and monochrome only, no blur", { forced: () => S.status.blur_unavailable }),
     toggle("A look for dark mode", P("general.dark_look"), () => !get("general.dark_look") ? "Light and dark mode share this look" : S.mac.dark ? "Editing the dark mode look" : "Editing the light mode look"),
   ], { reset: 0 }));
   v.append(card("Gradient", [
@@ -1274,10 +1281,10 @@ const groupTitle = g => g.name.trim() || g.apps.map(appName).join(" + ");
 function pickApp(title, taken, chosen) {
   openSheet(title, body => {
     const apps = S.mac.apps.filter(a => !taken(a.id));
-    if (!apps.length) return body.append(h("p", { class: "hint" }, "Every app running on your Mac is already here. Open the app you want on your Mac, then try again."));
+    if (!apps.length) return body.append(h("p", { class: "hint" }, `Every app running on your ${PC} is already here. Open the app you want on your ${PC}, then try again.`));
     body.append(h("div", { class: "card" }, apps.map(a => h("div", { class: "row" },
       h("button", { type: "button", class: "link", onclick: () => chosen(a.id) }, avatar(a.id, a.name), h("span", { class: "grow t" }, a.name), icon("plus"))))));
-    body.append(h("p", { class: "foot" }, "These are the apps open on your Mac now."));
+    body.append(h("p", { class: "foot" }, `These are the apps open on your ${PC} now.`));
   });
 }
 function groupSheet(i) {
@@ -1307,7 +1314,7 @@ function groupSheet(i) {
   openSheet("Group", draw);
 }
 async function pinSheet() {
-  openSheet("Pin a window", body => body.append(h("p", { class: "waiting" }, h("span", { class: "spin", "aria-hidden": "true" }), "Looking at your Mac's windows…")));
+  openSheet("Pin a window", body => body.append(h("p", { class: "waiting" }, h("span", { class: "spin", "aria-hidden": "true" }), `Looking at your ${PC}'s windows…`)));
   const r = await push({ op: "windows" });
   const body = $("sheet-body");
   if ($("sheet").hidden || !r) return;
@@ -1318,19 +1325,20 @@ async function pinSheet() {
       h("button", { type: "button", class: "link", onclick: () => { push({ op: "pin", id: w.id, pid: w.pid }); closeSheet(); } },
         avatar(w.label, w.label), h("span", { class: "grow t" }, w.label), icon("plus"))))));
   } else body.append(h("p", { class: "hint" }, "No windows to pin."));
-  body.append(h("p", { class: "foot" }, "Only windows on screen can be pinned. Full-screen apps each have their own Space. They're listed by app and size: Focal doesn't read window titles."));
+  body.append(h("p", { class: "foot" }, WIN ? "Only windows on screen can be pinned. They're listed by app and size."
+    : "Only windows on screen can be pinned. Full-screen apps each have their own Space. They're listed by app and size: Focal doesn't read window titles."));
 }
 
 /* ---- Settings ---- */
 const KEYS = [..."abcdefghijklmnopqrstuvwxyz0123456789", ...Array.from({ length: 12 }, (_, i) => "f" + (i + 1)),
   "space", "tab", "return", "escape", "delete", "left", "right", "up", "down", "comma", "period", "minus", "equal", "slash"];
-const KEYCAP = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", space: "Space", tab: "⇥", return: "↩", escape: "⎋", delete: "⌫", left: "←", right: "→", up: "↑", down: "↓",
+const KEYCAP = { ...(WIN ? { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Win" } : { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" }), space: "Space", tab: "⇥", return: "↩", escape: "⎋", delete: "⌫", left: "←", right: "→", up: "↑", down: "↓",
   comma: ",", period: ".", minus: "-", equal: "=", slash: "/" };
-const KEYWORD = { ctrl: "Control", alt: "Option", shift: "Shift", cmd: "Command", comma: "Comma", period: "Period", minus: "Minus", equal: "Equals", slash: "Slash" };
+const KEYWORD = { ctrl: "Control", alt: WIN ? "Alt" : "Option", shift: "Shift", cmd: WIN ? "Windows" : "Command", comma: "Comma", period: "Period", minus: "Minus", equal: "Equals", slash: "Slash" };
 const SHORTCUTS = [["toggle", "Turn the blur on or off"], ["ignore_app", "Ignore the app in front"], ["settings", "Open settings"], ["pin", "Pin the window in front"]];
 function parseSpec(spec) {
   const parts = String(spec || "").toLowerCase().split("+").map(s => s.trim()).filter(Boolean);
-  const norm = { control: "ctrl", opt: "alt", option: "alt", command: "cmd", super: "cmd", enter: "return", esc: "escape", backspace: "delete", equals: "equal" };
+  const norm = { control: "ctrl", opt: "alt", option: "alt", command: "cmd", super: "cmd", win: "cmd", windows: "cmd", enter: "return", esc: "escape", backspace: "delete", equals: "equal" };
   return parts.map(p => norm[p] || p);
 }
 function keycaps(spec) {
@@ -1346,11 +1354,11 @@ function shortcutSheet(key, label) {
     let k = parts.find(p => !mods.has(p)) || "f";
     const show = h("div", { style: "text-align:center;padding:10px 0 2px;font-size:1.3rem" });
     const note = h("p", { class: "foot", style: "text-align:center;min-height:2.4em" });
-    const spec = () => [...["ctrl", "alt", "shift", "cmd"].filter(m => mods.has(m)), k].join("+");
+    const spec = () => [...["ctrl", "alt", "shift", "cmd"].filter(m => mods.has(m)).map(m => WIN && m === "cmd" ? "win" : m), k].join("+");
     const ok = () => mods.has("ctrl") || mods.has("alt") || mods.has("cmd") || /^f\d+$/.test(k);
     const paint = () => {
       show.replaceChildren(keycaps(spec()));
-      note.textContent = ok() ? "" : "Add Control, Option or Command: only F-keys can go without.";
+      note.textContent = ok() ? "" : WIN ? "Add Ctrl, Alt or the Windows key: only F-keys can go without." : "Add Control, Option or Command: only F-keys can go without.";
       save.disabled = !ok();
     };
     const row = h("div", { class: "mods", role: "group", "aria-label": "Modifier keys" }, ["ctrl", "alt", "shift", "cmd"].map(m => {
@@ -1363,7 +1371,7 @@ function shortcutSheet(key, label) {
     select.addEventListener("change", () => { k = select.value; paint(); });
     const save = h("button", { type: "button", class: "btn primary wide", style: "margin-top:14px", onclick: async () => { closeSheet(); await change("hotkeys." + key, spec()); } }, "Save shortcut");
     const clear = h("button", { type: "button", class: "btn wide", style: "margin-top:10px", onclick: () => { closeSheet(); change("hotkeys." + key, ""); } }, "No shortcut");
-    body.append(show, note, row, select, save, clear, h("p", { class: "foot" }, "The shortcut works on your Mac's keyboard, in any app."));
+    body.append(show, note, row, select, save, clear, h("p", { class: "foot" }, `The shortcut works on your ${PC}'s keyboard, in any app.`));
     paint();
   });
 }
@@ -1374,7 +1382,7 @@ function ago(at) {
 function buildSettings(v) {
   v.append(card("Gestures", [
     toggle("Shake to toggle", P("gestures.shake_toggle"), "Shake the pointer to turn it on or off"),
-    toggle("Hold ⇧ and shake to peek", P("gestures.shake_peek"), "See behind the blur while Shift is down"),
+    toggle(WIN ? "Hold Shift and shake to peek" : "Hold ⇧ and shake to peek", P("gestures.shake_peek"), "See behind the blur while Shift is down"),
     slider("Sensitivity", P("gestures.sensitivity"), { min: 1, max: 10, fmt: String, show: n => n >= 8 ? n + " · may trigger by accident" : String(n), warn: n => n >= 8 }),
     segments("Corner Peek", P("gestures.corner_peek"), [["off", "Off"], ["top-left", "↖", "Top left"], ["top-right", "↗", "Top right"], ["bottom-left", "↙", "Bottom left"], ["bottom-right", "↘", "Bottom right"]],
       () => S.mac.hot_corner_taken ? { text: "A macOS Hot Corner is set here too", warn: true } : "Push the pointer into the corner to peek"),
@@ -1385,7 +1393,8 @@ function buildSettings(v) {
     segments("Turning on and off", P("general.reveal"), [["fade", "Fade"], ["cursor", "From the pointer"]]),
     toggle("Blur when Focal starts", P("general.start_enabled")),
     toggle("Launch at login", P("general.launch_at_login")),
-    segments("Clicking the menu-bar icon", P("general.menu_bar_click"), [["toggle", "Opens the panel"], ["menu", "Opens the menu"]]),
+    WIN ? segments("Clicking the tray icon", P("general.menu_bar_click"), [["toggle", "Turns the blur on or off"], ["menu", "Opens the menu"]])
+      : segments("Clicking the menu-bar icon", P("general.menu_bar_click"), [["toggle", "Opens the panel"], ["menu", "Opens the menu"]]),
   ]));
 
   const keysCard = h("div", { class: "card" });
@@ -1398,7 +1407,7 @@ function buildSettings(v) {
     const u = S.mac.update, c = u.checked;
     const checking = c && c.result === "checking" && (S.mac.now - c.at) < 45;
     let line, warn = false;
-    if (u.waiting) line = `Focal ${u.waiting} is ready to install on your Mac.`;
+    if (u.waiting) line = `Focal ${u.waiting} is ready to install on your ${PC}.`;
     else if (checking) line = "Checking for a new version…";
     else if (c && c.result === "failed") { line = "Couldn't check: " + (c.message || "no answer") + "."; warn = true; }
     else if (c && c.result === "done") line = `You have the newest version. Checked ${ago(c.at)}.`;
@@ -1406,7 +1415,7 @@ function buildSettings(v) {
     else line = u.can_check ? "Focal looks for a new version once a day." : "This copy of Focal can't check by itself. The changelog says whether a newer one is out.";
     const rows = [h("div", { class: "row" }, h("img", { src: "/icon.png", alt: "", width: 44, height: 44, style: "border-radius:11px" }),
       h("div", { class: "grow" }, h("div", { class: "t" }, "Focal " + S.status.version), h("div", { class: "d" + (warn ? " warn" : ""), role: "status" }, line)))];
-    if (u.waiting) rows.push(h("div", { class: "row" }, h("button", { type: "button", class: "btn primary wide", onclick: () => { cmd("check-updates"); toast("The update window is open on your Mac."); } }, "Show the update on my Mac")));
+    if (u.waiting) rows.push(h("div", { class: "row" }, h("button", { type: "button", class: "btn primary wide", onclick: () => { cmd("check-updates"); toast(`The update window is open on your ${PC}.`); } }, "Show the update on my " + PC)));
     else if (u.can_check) rows.push(h("div", { class: "row" }, h("button", { type: "button", class: "btn wide", disabled: checking, onclick: () => push({ op: "check-updates" }) }, checking ? "Checking…" : "Check for Updates")));
     rows.push(h("div", { class: "row" }, h("a", { class: "btn wide", href: u.changelog, target: "_blank", rel: "noopener noreferrer" }, u.can_check ? "What's new" : "Open the changelog")));
     return rows;
@@ -1420,13 +1429,13 @@ function buildSettings(v) {
   bind(() => { paired.textContent = `Paired as “${S.mac.device || device.name}”` + (S.mac.name ? ` with ${S.mac.name}` : ""); });
   me.append(h("div", { class: "row" }, h("div", { class: "grow" }, h("div", { class: "t" }, "This phone"), paired)));
   if (!standalone) me.append(linkRow("Add Focal to your Home Screen", null, homeSheet));
-  const forget = twoTap(h("button", { type: "button", class: "btn wide danger" }), "Forget this Mac", "Tap again to forget", async () => {
+  const forget = twoTap(h("button", { type: "button", class: "btn wide danger" }), "Forget this " + PC, "Tap again to forget", async () => {
     await push({ op: "forget" });
-    unpair("This phone is no longer paired with your Mac, in Safari or on the Home Screen. Scan a new code to pair it again.");
+    unpair(`This phone is no longer paired with your ${PC}, in Safari or on the Home Screen. Scan a new code to pair it again.`);
   });
   me.append(h("div", { class: "row" }, forget));
   v.append(h("h2", { class: "label", id: "l-phone" }, "This phone"), me,
-    h("p", { class: "foot" }, "Your phone talks to your Mac directly over your network, encrypted. Nothing goes through the internet."));
+    h("p", { class: "foot" }, `Your phone talks to your ${PC} directly over your network, encrypted. Nothing goes through the internet.`));
 }
 
 /* The Home Screen icon opens the address this page has when it's added,
@@ -1438,7 +1447,7 @@ async function homeSheet() {
   await refreshInvite(true);
   if ($("sheet").hidden) return;
   const body = $("sheet-body");
-  if (!invite && isIOS) return body.replaceChildren(h("p", { class: "hint" }, "Couldn't reach your Mac. Close this and try again."));
+  if (!invite && isIOS) return body.replaceChildren(h("p", { class: "hint" }, `Couldn't reach your ${PC}. Close this and try again.`));
   const share = h("span", {}, "Tap ", icon("share"), h("span", { class: "sr" }, "Share"), " in Safari's toolbar.");
   const steps = isIOS
     ? [share, "Choose “Add to Home Screen”. You may need to scroll down or tap More.", "Leave “Open as Web App” on, then tap Add."]
@@ -1505,7 +1514,7 @@ function go(name, anchor) {
 /* The status capsule: the Mac's name, and a dot for the blur's state. */
 const STATE_WORDS = { on: "blur on", off: "blur off", paused: "blur paused", peeking: "peeking" };
 function paintPill() {
-  const pill = $("pill"), name = S && S.mac.name || "Your Mac";
+  const pill = $("pill"), name = S && S.mac.name || "Your " + PC;
   const state = !online ? "bad" : !S ? "" : S.status.state === "on" ? "on" : S.status.state === "off" ? "" : "warn";
   for (const c of ["on", "warn", "bad"]) pill.classList.toggle(c, c === state);
   $("mac-name").textContent = name;

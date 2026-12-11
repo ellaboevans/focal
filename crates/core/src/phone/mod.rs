@@ -194,6 +194,9 @@ pub enum Refusal {
     NotAllowed(String),
 }
 
+/// What the phone page calls this computer.
+const COMPUTER: &str = if cfg!(windows) { "PC" } else { "Mac" };
+
 impl Refusal {
     /// The HTTP status and the JSON body.
     pub fn reply(&self) -> (u16, Value) {
@@ -209,25 +212,24 @@ impl Refusal {
             Refusal::NoPairing => (
                 410,
                 "no-pairing",
-                "That pairing code has run out. Show a new one in Focal's settings on your Mac."
-                    .into(),
+                format!("That pairing code has run out. Show a new one in Focal's settings on your {COMPUTER}."),
             ),
             Refusal::Busy => (
                 409,
                 "busy",
-                "Another phone is pairing. Allow or deny it on your Mac first.".into(),
+                format!("Another phone is pairing. Allow or deny it on your {COMPUTER} first."),
             ),
             Refusal::BadProof => (
                 401,
                 "bad-proof",
-                "That didn't check out. Scan the code on your Mac again.".into(),
+                format!("That didn't check out. Scan the code on your {COMPUTER} again."),
             ),
             Refusal::Pending => (
                 202,
                 "pending",
-                "Waiting for you to click Allow on your Mac.".into(),
+                format!("Waiting for you to click Allow on your {COMPUTER}."),
             ),
-            Refusal::Denied => (403, "denied", "Pairing was denied on your Mac.".into()),
+            Refusal::Denied => (403, "denied", format!("Pairing was denied on your {COMPUTER}.")),
             Refusal::Unknown => (
                 401,
                 "unknown",
@@ -744,8 +746,9 @@ fn devices_text(devices: &[Device]) -> String {
         devices: devices.to_vec(),
     })
     .unwrap_or_default();
+    let place = if cfg!(windows) { "Settings › Phone" } else { "More settings › Phone" };
     format!(
-        "# Phones paired with Focal (More settings › Phone). Each key lets that phone\n\
+        "# Phones paired with Focal ({place}). Each key lets that phone\n\
          # control Focal on your network: remove phones in Focal, not by hand.\n\n{body}"
     )
 }

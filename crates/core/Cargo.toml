@@ -16,3 +16,7 @@ hmac = "0.13"
 qrcode = { version = "0.15", default-features = false }
 getrandom = "0.4"
 x25519-dalek = { version = "3", default-features = false }
+
+# The phone remote's listener takes IPv4 and IPv6 on one socket (ADR-037).
+[target.'cfg(windows)'.dependencies]
+socket2 = "0.6"
