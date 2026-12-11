@@ -189,7 +189,12 @@ impl Tray {
         unsafe {
             if self.added {
                 let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
-            } else if Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
+            } else if Shell_NotifyIconW(NIM_ADD, &nid).as_bool()
+                // Windows also announces a new taskbar when the old one is
+                // still there, with our icon on it: then adding fails, and
+                // the icon only needs updating.
+                || Shell_NotifyIconW(NIM_MODIFY, &nid).as_bool()
+            {
                 nid.Anonymous.uVersion = NOTIFYICON_VERSION_4;
                 let _ = Shell_NotifyIconW(NIM_SETVERSION, &nid);
                 self.added = true;
