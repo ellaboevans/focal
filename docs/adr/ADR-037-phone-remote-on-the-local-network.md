@@ -1,6 +1,6 @@
 # ADR-037: Control from a phone on the same network, paired by QR code
 
-- **Status**: Proposed. Built on macOS on 2026-12-10. Tested against the running app from Node, headless Chrome (interaction and accessibility audits) and Safari in the iOS Simulator; to be tested on real phones. Partly supersedes ADR-016 ("no TCP port is opened").
+- **Status**: Proposed. Built on macOS on 2026-12-10, and on Windows on 2026-12-11. Tested against the running app from Node, headless Chrome (interaction and accessibility audits) and Safari in the iOS Simulator; on Windows, paired and used from a real iPhone. Partly supersedes ADR-016 ("no TCP port is opened").
 - **Date**: 2026-12-10
 
 ## Context
@@ -44,7 +44,15 @@ Option 1, off by default (`general.phone_remote`, More settings › Phone, `foca
   - **Text contrast** is measured against the rendered glass, not computed from the CSS, because the colour behind each word depends on what the glass blurs. It meets WCAG AA in light and dark at every scroll position tested. Segmented controls sit in darker wells, and tiles that are on use a deep tint, for this reason.
   - **Accessibility settings:** Reduce Transparency and Increase Contrast make all glass solid. Switches are Safari's own `<input switch>` where it exists.
   - **Cost:** about a dozen blurred layers are on screen at once on the busiest tab. Each is re-blurred as the page scrolls over the fixed backdrop. This is the main cost on older iPhones.
-- **Shared code:** pairing, keys, checks, the allowlist, the HTTP server and the page are in `focal_core::phone`, for Windows to reuse. The Mac adapter adds the `.local` name (SystemConfiguration), its networks (`getifaddrs`), the QR image and the panel card.
+- **Shared code:** pairing, keys, checks, the allowlist, the HTTP server and the page are in `focal_core::phone`. The Mac adapter adds the `.local` name (SystemConfiguration), its networks (`getifaddrs`), the QR image and the panel card.
+- **Windows** (`crates/windows/src/phone.rs`, the settings window's Phone page). Checked first with a throwaway listener and a real iPhone on 2026-12-11.
+  - **Listening:** one IPv6 socket with `IPV6_V6ONLY` off, because on Windows it doesn't take IPv4 otherwise.
+  - **The firewall:** Windows Firewall blocks a program that listens without a rule, and usually asks about it first. A standard user's Cancel there leaves a block rule for good. So Focal listens only once its own rule exists, or the firewall is off for Private networks. The rule, "Focal phone remote", is for `focal.exe`, TCP port 7419, the local subnet and Private networks only. The Phone page explains why, then runs `focal.exe --firewall add` with Windows' administrator prompt. Turning the remote off offers **Remove the rule…** the same way, as the uninstaller has no administrator rights to remove it.
+  - **What the page warns about:** a Public network (where the rule doesn't apply; the page links to network settings to make it Private), a work (domain) network, and a policy that makes the firewall ignore rules made on the PC (as on a managed PC). It reads these with `INetFwPolicy2` and `INetworkListManager`, which need no administrator rights.
+  - **Names:** Windows 11 answers mDNS for its own `<name>.local`, so the QR code names the PC as on the Mac. The address shown beside it comes from the adapter with a gateway, Wi-Fi first.
+  - **The settings window:** it is a process of its own, so it asks the running Focal over the command line's pipe what to show (`{"phone":"panel"}`), about once a second while the Phone page is open, and sends its clicks (`pair`, `allow`, `deny`, `cancel`, `remove`) the same way. The QR image is drawn from `focal_core::phone::qr_modules`.
+  - **The phone page** is served with `data-platform="windows"`, which changes its words (PC, Settings, Ctrl, Alt and the Windows key, `.exe` names) and the choices that differ (the tray icon's click). Windows' pin list labels windows by app and size.
+  - **Check for Updates** from a phone reads the feed quietly, as the daily check does; installing happens on the PC.
 
 ## Consequences
 - Focal can open a listening port. It is off until turned on, and closes when turned off. `SECURITY.md` now puts it in scope.
@@ -57,7 +65,7 @@ Option 1, off by default (`general.phone_remote`, More settings › Phone, `foca
 - If the phone reaches the Mac over IPv4 in one place and IPv6 in another, the addresses differ and linking is refused; the steps then show **Try again**. Not seen in testing, which was on one machine.
 - Safari's address carries a working invite for up to a week. Someone with the phone's browsing history (on the phone, or synced to the person's other devices) could use it once, on the same network, within that time. It is one-use, and appears in the panel as the same phone.
 - Safari may clear a site's storage after seven days without a visit. A Safari tab that loses its key pairs itself again from the invite in its address, if that is still unused and in date; otherwise it shows the steps to scan again. The Home Screen app isn't subject to this.
-- Windows: the IPv6 socket there doesn't take IPv4, it needs a firewall rule (one UAC prompt, the research's section 3), and it needs the same card in its settings window.
+- Windows needs an administrator's approval once, for the firewall rule. A standard user without an administrator's password can't use the phone remote, and the page says why. On a managed PC a policy may ignore the rule. The rule outlives Focal if it is uninstalled while the remote is on; it allows only `focal.exe` at that path, which no longer exists.
 - If another app holds port 7419, the card says so; `FOCAL_PHONE_PORT` is the way round until there is a setting.
 
 ## Revisit when

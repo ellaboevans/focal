@@ -20,6 +20,12 @@ fn main() {
         focal_windows::settings();
         return;
     }
+    // Run with administrator rights by the Phone page (ADR-037).
+    #[cfg(windows)]
+    if args.len() == 2 && args[0] == "--firewall" {
+        logger::init();
+        std::process::exit(focal_windows::firewall(&args[1]));
+    }
     // A `focal://` URL that should start Focal: on Windows and Linux each
     // URL starts `focal` with it (Linux through xdg-open), and a running
     // Focal takes it over the pipe or socket instead (macOS hands URLs to

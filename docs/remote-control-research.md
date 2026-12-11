@@ -76,6 +76,8 @@ Prepared 10 December 2026, against the code at `b34744f` (v1.5.0). Research only
 
 This is where the work is.
 
+> **Result (2026-12-11).** Checked with a throwaway listener and a real iPhone, then built (ADR-037, Windows). Windows 11 answers its own `.local` name. The IPv6 socket needs `IPV6_V6ONLY` off to take IPv4. A program rule on the local subnet and Private networks let the phone in once the Wi-Fi was Private. Focal adds the rule itself with the COM firewall API from `focal.exe --firewall add`, rather than `netsh`, and the settings window's Phone page has the card. On a managed PC, check that policy lets local rules apply.
+
 **The firewall rule.** Focal installs per user with no administrator rights (`packaging/windows/focal.iss:33`), into `%LOCALAPPDATA%\Programs\Focal`. When a program first listens on the network without a rule, Windows shows its "Windows Defender Firewall has blocked some features" alert:
 - An administrator who clicks **Allow** creates an allow rule.
 - A **standard user**, or anyone who clicks **Cancel**, creates a **block rule**. The alert never appears again, and block rules override allow rules, so Remote would silently never work.
