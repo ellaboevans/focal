@@ -56,6 +56,7 @@ Prepared 5 December 2026. Research only: this folder contains no code, by reques
 | `10-risks-and-open-questions.md` | Risk register, unknowns, items to verify |
 | `11-testing-strategy.md` | How to test overlay/z-order/multi-monitor behaviour |
 | `12-sources.md` | Every source consulted, with notes on reliability |
+| `guest-lock-research.md` | Locking the computer to chosen windows: platform facts, threat model, design (Guest Lock, ADR-038) |
 | `adr/` | **32 Architecture Decision Records** plus a template (index in `adr/README.md`) |
 
 ## Confidence labels used throughout
