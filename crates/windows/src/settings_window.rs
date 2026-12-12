@@ -296,6 +296,8 @@ slint::slint! {
         in property <int> phone-pairing;
         in property <image> phone-qr;
         in property <string> phone-qr-text;
+        // "Use Address" or "Use Name" while both can be shown, else "".
+        in property <string> phone-other;
         in property <string> phone-asking;
         in property <string> phone-code;
         in property <[PhoneDevice]> phone-devices;
@@ -334,6 +336,7 @@ slint::slint! {
         callback phone-shown();
         callback phone(string, int);
         callback phone-firewall(string);
+        callback phone-switch();
         callback open-network-settings();
 
         property <[string]> pages: ["Look", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Apps", "General", "Phone", "About"];
@@ -726,7 +729,9 @@ slint::slint! {
                                 }
                                 HorizontalLayout {
                                     alignment: center;
+                                    spacing: 8px;
                                     Button { text: "Cancel"; clicked => { root.phone("cancel", 0); } }
+                                    if root.phone-other != "": Button { text: root.phone-other; clicked => { root.phone-switch(); } }
                                 }
                             }
                             if root.phone-remote && root.phone-listening && root.phone-pairing == 2: VerticalLayout {

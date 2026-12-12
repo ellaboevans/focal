@@ -1196,7 +1196,12 @@ impl More {
             rows.push((h, vec![(as_view(&l), rect(0.0, 0.0, ROW_W, h))]));
         }
         if phone.listening {
-            let host = phone.host.clone().or_else(|| phone.address.clone());
+            // The `.local` name survives a new address, so it comes first.
+            // Some browsers (Chrome with its own DNS, Android) can't look
+            // it up: then the code can open the address instead.
+            let by_address = (phone.by_address && phone.address.is_some()) || phone.host.is_none();
+            let host = if by_address { phone.address.clone() } else { phone.host.clone() };
+            let other = if by_address { phone.host.clone().filter(|_| phone.address.is_some()) } else { phone.address.clone() };
             match &phone.view.pairing {
                 None => {
                     let (l, h) = wrapped(
@@ -1222,7 +1227,12 @@ impl More {
                         qr.setAccessibilityRole(Some(unsafe { objc2_app_kit::NSAccessibilityImageRole }));
                         qr.setAccessibilityLabel(Some(ns_string!("Pairing code. Scan it with your phone's camera")));
                         rows.push((QR, vec![(qr, rect((ROW_W - QR) / 2.0, 0.0, QR, QR))]));
-                        let text = format!("Scan this with your phone's camera. It works once, for 5 minutes, and opens {host}:{}.", focal_core::phone::port());
+                        let port = focal_core::phone::port();
+                        let text = match (&other, by_address) {
+                            (Some(_), false) => format!("Scan this with your phone's camera. It works once, for 5 minutes, and opens {host}:{port}. If the page doesn't open, choose Use Address."),
+                            (_, true) => format!("Scan this with your phone's camera. It works once, for 5 minutes, and opens {host}:{port}. If this Mac's address changes, the phone has to pair again."),
+                            (None, false) => format!("Scan this with your phone's camera. It works once, for 5 minutes, and opens {host}:{port}."),
+                        };
                         let (l, h) = wrapped(&text, &p.sub);
                         rows.push((h, vec![(as_view(&l), rect(0.0, 0.0, ROW_W, h))]));
                     }
@@ -1270,7 +1280,17 @@ impl More {
                     pair.setAccessibilityHelp(Some(ns_string!("Shows a code to scan with your phone")));
                     vec![(pair, 0.0)]
                 }
-                Some(PairingView::Code(_)) => vec![(button("Cancel", 0.0, 90.0, sel!(phoneCancel:)), 0.0)],
+                Some(PairingView::Code(_)) => {
+                    let mut v = vec![(button("Cancel", 0.0, 90.0, sel!(phoneCancel:)), 0.0)];
+                    if let Some(other) = &other {
+                        let (text, tag) = if by_address { ("Use Name", 0) } else { ("Use Address", 1) };
+                        let b = button(text, 0.0, 120.0, sel!(phoneUseAddress:));
+                        b.setTag(tag);
+                        b.setAccessibilityHelp(Some(&NSString::from_str(&format!("Shows a code that opens {other} instead"))));
+                        v.push((b, ROW_W - 120.0));
+                    }
+                    v
+                }
                 Some(PairingView::Asking { .. }) => {
                     let deny = button("Deny", 0.0, 90.0, sel!(phoneDeny:));
                     let allow = button("Allow", 0.0, 90.0, sel!(phoneAllow:));
