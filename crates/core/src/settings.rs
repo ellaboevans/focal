@@ -61,7 +61,8 @@ pub struct General {
     /// How the blur comes and goes when it turns on or off (F11).
     pub reveal: Reveal,
     /// Show the apps behind the blur in a strip on it; a click brings one
-    /// forward (ADR-035). macOS and Windows.
+    /// forward (ADR-035). macOS and Windows; on by default there since
+    /// 2026-12-12. Linux has no strip, so it is off there.
     pub app_strip: bool,
     /// Look for a new version once a day and say when one is out (ADR-036).
     /// Nothing installs without a click. macOS and Windows; on Linux the
@@ -279,7 +280,7 @@ impl Effect {
 
 impl Default for General {
     fn default() -> Self {
-        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle, dark_look: false, reveal: Reveal::Fade, app_strip: false, check_for_updates: true, phone_remote: false }
+        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle, dark_look: false, reveal: Reveal::Fade, app_strip: cfg!(any(target_os = "macos", windows)), check_for_updates: true, phone_remote: false }
     }
 }
 
@@ -539,7 +540,7 @@ corner_peek = "off"         # push the pointer into this corner to peek: "off", 
 #[cfg(target_os = "macos")]
 pub const DEFAULT_FILE: &str = default_file!(
     r##"menu_bar_click = "toggle"   # left click on the menu-bar icon: "toggle" or "menu"
-app_strip = false           # true: list the apps behind the blur in a strip on it; click one to bring it forward
+app_strip = true            # list the apps behind the blur in a strip on it; click one to bring it forward
 check_for_updates = true    # look for a new version once a day; nothing installs until you click
 phone_remote = false        # true: a phone you paired can control Focal over this network (More settings › Phone)
 "##,
@@ -568,7 +569,7 @@ time_limit = 0              # minutes until the locked windows are covered too; 
 #[cfg(windows)]
 pub const DEFAULT_FILE: &str = default_file!(
     r##"menu_bar_click = "toggle"   # left click on the tray icon: "toggle" or "menu"
-app_strip = false           # true: list the apps behind the blur in a strip on it; click one to bring it forward
+app_strip = true            # list the apps behind the blur in a strip on it; click one to bring it forward
 check_for_updates = true    # look for a new version once a day; nothing installs until you click
 "##,
     r##"# Apps that switch the blur off while they are in front (program file names).
@@ -1062,6 +1063,17 @@ mod tests {
         let old = "[general]\nstart_enabled = true\n";
         let out = set_all(old, &changed).unwrap();
         assert_eq!(parse(&out).unwrap().0.guest_lock.strict, cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn the_app_strip_is_on_by_default_where_there_is_one() {
+        let has_strip = cfg!(any(target_os = "macos", windows));
+        assert_eq!(Settings::default().general.app_strip, has_strip);
+        assert_eq!(parse(DEFAULT_FILE).unwrap().0.general.app_strip, has_strip, "the file written on first run agrees");
+        // A file that says off keeps it off: the default only fills in a
+        // missing key.
+        assert!(!parse("[general]\napp_strip = false\n").unwrap().0.general.app_strip);
+        assert_eq!(parse("[general]\nstart_enabled = true\n").unwrap().0.general.app_strip, has_strip);
     }
 
     #[test]

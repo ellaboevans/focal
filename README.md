@@ -60,7 +60,7 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
   - **Browsers:** in your own browser window a guest can open a new tab and reach every site you're signed in to. For Chrome, Edge and Brave, **Open a Guest Window** opens one with none of your accounts, and it takes the browser's place in the card.
 
   While locked, the URL scheme, the command line and paired phones can only read the state, and changes to the settings file wait. If Focal stops during a lock, the Mac goes to its lock screen. Guest Lock can't stop someone holding the power button, starting from another disk or coming in over SSH; for that, use a separate user account. Why and how: [ADR-038](docs/adr/ADR-038-guest-lock.md).
-- **Apps behind the blur (optional):** turn on **List the apps behind the blur** (More settings › Displays) and a small glass strip on the blur shows each app with a window behind it. Click one to bring that app forward. It lists apps rather than window previews because previews need Screen Recording access, and Focal asks for no permissions. The strip sits above or below the window in use and is left out when that window leaves no room.
+- **Apps behind the blur:** a small glass strip on the blur shows each app with a window behind it. It is on by default; turn it off with **List the apps behind the blur** (More settings › Displays) or `focal app-strip off`. Click one to bring that app forward. It lists apps rather than window previews because previews need Screen Recording access, and Focal asks for no permissions. The strip sits above or below the window in use and is left out when that window leaves no room.
 - **Updates:** from version 1.5.0, Focal checks once a day for a new version, on the Mac and on Windows. When there is one, its menu-bar or tray icon gets a dot and the menu offers **Update to Focal x.y.z…**, which shows what's new and installs it with one click. Nothing installs on its own. The check fetches one small file from tryfocal.elabo.me and sends nothing about you; turn it off in Settings › General, or with `focal auto-updates off`. **Check for Updates…** checks straight away. In versions up to 1.4.0, **Check for Updates…** opens [the changelog](https://tryfocal.elabo.me/changelog) in your browser with your version, and the page says whether a newer one is out.
 - **Log:** `~/Library/Logs/Focal/focal.log`.
 
@@ -111,7 +111,7 @@ How it differs from the Mac version:
 - **File Explorer** is ignored by default, like Finder on the Mac.
 - **Hiding while dragging** works for any drag that shows an image, not only files.
 - Windows' own taskbar, Start, Alt-Tab and always-on-top windows stay above the blur.
-- **Apps behind the blur** (Settings › Displays, off by default) works as on the Mac. A click raises that app's front window behind the blur, not all of its windows.
+- **Apps behind the blur** (Settings › Displays, on by default) works as on the Mac. A click raises that app's front window behind the blur, not all of its windows.
 
 | Shortcut | Action |
 |---|---|

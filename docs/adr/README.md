@@ -43,7 +43,7 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 | 032 | Respect accessibility and appearance settings | Accessibility | S9 | Proposed |
 | 033 | The overlay process never activates (Prohibited activation policy) | macOS | S2 (done), S9 (done: separate Settings process) | Accepted (Settings part superseded by 034) |
 | 034 | Settings live in a native glass panel in the overlay process | macOS UI | — | Accepted |
-| 035 | An opt-in strip of the apps behind the blur, not window thumbnails | macOS UI | — | Accepted |
+| 035 | An opt-in strip of the apps behind the blur, not window thumbnails | macOS UI | — | Accepted (amended: on by default) |
 | 036 | Updates through Sparkle, with gentle reminders | Delivery | Local feed test | Accepted (Mac; supersedes 026's "no update checks") |
 | 037 | Control from a phone on the same network, paired by QR code | Inputs | Real phones | Proposed (Mac built; partly supersedes 016) |
 | 038 | Guest Lock: a privacy lock for trusted guests, not a security boundary | Inputs / rendering | S11 (guest-lock) | Proposed (Mac Basic lock built; amends 003, 005, 009, 016, 037) |

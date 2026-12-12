@@ -1,6 +1,6 @@
 # ADR-035: An opt-in strip of the apps behind the blur, not window thumbnails
 
-- **Status**: Accepted (tested by the owner on macOS)
+- **Status**: Accepted (tested by the owner on macOS). Amended 2026-12-12: on by default.
 - **Date**: 2026-12-09
 
 ## Context
@@ -63,3 +63,10 @@ Known gaps:
 - During a motion the window is a little wider than the pill, so for that moment a click just beside the pill lands on the strip and does nothing.
 
 This replaces the consequence "Windows and Linux have no strip" for Windows. Linux still has none.
+
+## Amendment: on by default (2026-12-12)
+People who tried the strip asked for it to be on from the start: it needs no permission, and while it is off most people never find it. So `general.app_strip` now defaults to on, on macOS and Windows, and the settings file written on first run says `app_strip = true`. Linux has no strip, so it stays off there.
+- **Existing installs keep their setting.** The first-run file has always written the key, so a file from before says `app_strip = false` whether or not anyone chose it, and Focal can't tell the two apart. Only new installs, and files with no `app_strip` line, get it on.
+- Nothing else changes: it still hides when there is no room, and during a guest lock (ADR-038).
+
+This replaces "off by default" in the Decision.
