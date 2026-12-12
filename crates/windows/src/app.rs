@@ -272,6 +272,10 @@ impl Controller {
                 }
             }
             Action::CheckForUpdates => crate::updater::check_now(),
+            // Guest Lock (ADR-038) is not built on Windows yet. The engine
+            // starts no lock here (`allow_guest_lock` is never called), so
+            // these never arrive.
+            Action::LockStarted(_) | Action::VerifyOwner | Action::LockEnded(_) => {}
             Action::Quit => {
                 self.tray.remove();
                 for d in &self.overlays {

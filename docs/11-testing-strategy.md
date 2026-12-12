@@ -18,7 +18,24 @@ Overlay apps fail in the seams: z-order, multi-display, sleep, Spaces and deskto
    - Mac: Stage Manager on/off; "Displays have separate Spaces" on/off; Reduce Transparency on/off; light/dark switch.
    - Windows: Battery Saver on; Transparency effects off; elevated window (admin terminal) foreground; UAC prompt; fullscreen game; Snap layouts; Start menu and Win+Tab.
    - Screen-share in a video-call app: the overlay should be visible to viewers by default.
-5. **Performance runs**: a 10-minute idle run and a 10-minute "switch every 2 seconds" run, recording CPU, GPU and energy impact (Activity Monitor energy column / Windows Task Manager GPU engine + power usage). The ADR-024 budget must hold.
+5. **Guest Lock escape checklist** (macOS, before each release; ADR-038, spike S11). Lock to one window with ⌃⌥⌘L, then to two windows from the panel's Guest Lock card, once Basic and once Strict. Run with `FOCAL_LOG=debug` and keep the log. Each item should end with the guest still in the locked windows, or at the system's lock screen:
+   - The look is Focal's blur, with the locked windows sharp; the Dock is dimmed. Click the desktop, the Dock and other apps' windows: the Touch ID or password prompt appears; Cancel leaves you in the locked windows. The menu bar, its items and Control Center still work; an app opened from them is sent away at once and brings the prompt.
+   - Cmd-Tab and Mission Control (keys and swipes) to other apps, with two locked windows overlapping. Basic: the app disappears at once, the prompt appears, and the locked windows stay whole behind it (no part of them blurred); Touch ID unlocks and brings that app forward; Cancel leaves the locked windows (`guest lock: … came forward`, `hid it`, `asking for the owner`). Strict: they don't open.
+   - Swipe to another desktop (three or four fingers, and Ctrl-arrow). Basic: the slide looks as it does when not locked, with no black screen; the new desktop is blurred when it lands; the prompt appears; Cancel slides back to the locked windows. Strict: the swipe doesn't happen (check the `Dock gesture events` count in the log when the lock ends).
+   - Cmd-Space, Cmd-Shift-3/4/5, Cmd-Opt-Esc and the locked app's Cmd-N/T/O/W/Q. Strict: none acts. Globe-C (Control Center) still works. Then the same with a password field focused (Secure Input): note what gets through.
+   - Type `focal://quit` and `focal://off` in a locked browser; run `focal unpin all` and `focal quit` in a locked terminal; use a paired phone. All refused.
+   - Edit the settings file during the lock: the change applies when the lock ends.
+   - Open Mission Control slowly with three fingers, and close it: the blur leaves and comes back with Mission Control's own animation, with no hole jumping or blink. Open it and pick another app's window: it is hidden when Mission Control closes, and the holes are where the locked windows are.
+   - Click outside the locked windows a few times: the blur stays.
+   - Drag and resize a locked window; open a sheet or a second window in it (blurred, can't be clicked). Close a locked window: its place is covered and the lock stays on.
+   - Plug in or unplug a display; sleep and wake; close and open the lid.
+   - Unlock with Touch ID, with the password (one wrong try first), with Cancel (stays locked), and by locking the Mac and signing back in. Every hidden app comes back.
+   - Time limit 30 min (or edit `time_limit = 1`): when it runs out, the locked windows are blurred too.
+   - Quit Focal from Activity Monitor during a lock, and `kill -9` it: the Mac goes to the login screen, and after signing in the hidden apps are back.
+   - A Mac with no login password: Lock does nothing and says why.
+   - Browser: choose a Chrome window, **Open a Guest Window**; the Guest window replaces it in the card.
+   - VoiceOver: the panel's Guest Lock card and Focal's menu-bar icon ("Locked to a window") read sensibly; Reduce Transparency (the blur turns to a tint) and Increase Contrast.
+6. **Performance runs**: a 10-minute idle run and a 10-minute "switch every 2 seconds" run, recording CPU, GPU and energy impact (Activity Monitor energy column / Windows Task Manager GPU engine + power usage). The ADR-024 budget must hold.
 
 ## 11.2 Environment matrix
 | Platform | Versions | Displays | Scales |

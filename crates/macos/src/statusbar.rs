@@ -55,6 +55,11 @@ define_class!(
             app::dispatch(Command::UnpinAll);
         }
 
+        #[unsafe(method(lock:))]
+        fn lock(&self, _sender: Option<&AnyObject>) {
+            app::dispatch(Command::Lock);
+        }
+
         #[unsafe(method(loginItem:))]
         fn login_item(&self, _sender: Option<&AnyObject>) {
             app::toggle_launch_at_login();
@@ -94,6 +99,7 @@ pub struct StatusBar {
     ignore: Retained<NSMenuItem>,
     pin: Retained<NSMenuItem>,
     unpin_all: Retained<NSMenuItem>,
+    lock: Retained<NSMenuItem>,
     login: Retained<NSMenuItem>,
     updates: Retained<NSMenuItem>,
     /// The iris glyph: on, off, paused (`assets/icon/make_icons.py`).
@@ -166,14 +172,18 @@ impl StatusBar {
         let ignore = item(mtm, "Ignore App", Some(sel!(ignore:)), &target);
         let pin = item(mtm, "Pin This Window", Some(sel!(pin:)), &target);
         let unpin_all = item(mtm, "Unpin All Windows", Some(sel!(unpinAll:)), &target);
+        let lock = item(mtm, "Lock to This Window", Some(sel!(lock:)), &target);
+        lock.setToolTip(Some(ns_string!(
+            "Covers everything but the window in front and the pinned windows until you unlock with Touch ID or your password. A privacy lock for guests you trust, not a security boundary."
+        )));
         let login = item(mtm, "Launch at Login", Some(sel!(loginItem:)), &target);
         let settings = item(mtm, "Settings…", Some(sel!(settings:)), &target);
         let version = item(mtm, &format!("Focal {}", env!("CARGO_PKG_VERSION")), None, &target);
         let updates = item(mtm, "Check for Updates…", Some(sel!(checkUpdates:)), &target);
         updates.setToolTip(Some(ns_string!("Looks for a newer version of Focal")));
         let quit = item(mtm, "Quit Focal", Some(sel!(quit:)), &target);
-        for (i, mi) in [&state, &toggle, &ignore, &pin, &unpin_all, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
-            if matches!(i, 1 | 2 | 5 | 7) {
+        for (i, mi) in [&state, &toggle, &ignore, &pin, &unpin_all, &lock, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
+            if matches!(i, 1 | 2 | 5 | 6 | 8) {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }
             menu.addItem(mi);
@@ -184,7 +194,7 @@ impl StatusBar {
             glyph(mtm, include_bytes!("../assets/menubar-paused.png")),
         ];
         let badged = glyphs.each_ref().map(|g| g.as_deref().map(with_dot));
-        Self { item: status_item, menu, state, toggle, ignore, pin, unpin_all, login, updates, glyphs, badged, _target: target }
+        Self { item: status_item, menu, state, toggle, ignore, pin, unpin_all, lock, login, updates, glyphs, badged, _target: target }
     }
 
     /// Refresh the icon, tooltip and menu titles.
@@ -219,6 +229,8 @@ impl StatusBar {
             };
             button.setAccessibilityValueDescription(Some(&NSString::from_str(&value)));
             let help = match &toggle_hint {
+                // During a guest lock a click only asks to unlock.
+                _ if status.locked => "Asks for Touch ID or your password to unlock.".to_string(),
                 Some(hk) => format!("Opens Focal's controls. {} turns the blur on or off.", crate::panel::spoken_shortcut(hk)),
                 None => "Opens Focal's controls.".to_string(),
             };
@@ -237,6 +249,8 @@ impl StatusBar {
         self.pin.setEnabled(m.pin_enabled);
         self.unpin_all.setTitle(&NSString::from_str(&m.unpin_all));
         self.unpin_all.setEnabled(m.unpin_all_enabled);
+        self.lock.setTitle(&NSString::from_str(&format!("Lock to This Window    {}", crate::app::lock_hint())));
+        self.lock.setEnabled(m.pin_enabled && !status.locked);
         self.login.setState(if launch_at_login { NSControlStateValueOn } else { NSControlStateValueOff });
         let updates = match &waiting {
             Some(v) => format!("Update to Focal {v}…"),

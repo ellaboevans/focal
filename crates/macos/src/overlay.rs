@@ -305,6 +305,49 @@ impl EffectView {
     }
 }
 
+thread_local! {
+    /// Whether the blur is in a guest lock (ADR-038): on top of every
+    /// ordinary window instead of below the one in use. Read by every
+    /// overlay, so pairs made for a new Space or display during a lock
+    /// follow it too.
+    static LOCKED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// How the blur takes part in Spaces and Mission Control. The blur is
+/// always an ordinary-level window, kept by `DisplaySpaces` one pair per
+/// Space, so a swipe to another desktop looks the same locked or not.
+/// (For a while the lock raised it above the Dock. Spike S11, `guest-lock
+/// spaces`: every raised window is on every desktop, and its blur goes
+/// dead the moment a desktop starts to slide. That was a black screen on
+/// every swipe.)
+/// - Normally Stationary: Mission Control is handled by pausing the blur
+///   (`Suspension::MissionControl`).
+/// - In a guest lock, Transient: Mission Control itself hides it, in step
+///   with its animation, and shows it again after (S11, `guest-lock mc`
+///   and `spaces membership`). With holes at the locked windows, pausing a
+///   quarter second late showed as a cut-out, then a blink.
+fn collection_behavior(locked: bool) -> NSWindowCollectionBehavior {
+    let mission_control = if locked { NSWindowCollectionBehavior::Transient } else { NSWindowCollectionBehavior::Stationary };
+    NSWindowCollectionBehavior::MoveToActiveSpace
+        | mission_control
+        | NSWindowCollectionBehavior::IgnoresCycle
+        | NSWindowCollectionBehavior::FullScreenAuxiliary
+}
+
+/// Put every overlay in or out of guest-lock mode (see `LOCKED`).
+pub fn set_locked(spaces: &[DisplaySpaces], locked: bool) {
+    if LOCKED.with(|l| l.replace(locked)) == locked {
+        return;
+    }
+    for d in spaces {
+        for set in &d.sets {
+            for o in &set.slots {
+                o.window.setCollectionBehavior(collection_behavior(locked));
+            }
+        }
+    }
+}
+
 pub struct Overlay {
     window: Retained<NSWindow>,
     /// The content view: its layer's mask draws the reveal from the
@@ -455,18 +498,14 @@ impl Overlay {
         // behind it, not stop on a screen-sized Focal window.
         window.setAccessibilityElement(false);
         // Normal level: ordering relative to other apps' windows only works
-        // within one level (S4).
+        // within one level (S4), and only ordinary windows keep their blur
+        // while desktops slide (S11).
         window.setLevel(NSNormalWindowLevel);
         // One Space per window, so each Space's blur slides with its
         // windows when Spaces change (a window on every Space stays put and
         // covers the incoming Space). Shown again, it moves to the active
         // Space. `DisplaySpaces` keeps one pair per Space.
-        window.setCollectionBehavior(
-            NSWindowCollectionBehavior::MoveToActiveSpace
-                | NSWindowCollectionBehavior::Stationary
-                | NSWindowCollectionBehavior::IgnoresCycle
-                | NSWindowCollectionBehavior::FullScreenAuxiliary,
-        );
+        window.setCollectionBehavior(collection_behavior(LOCKED.with(Cell::get)));
         let bounds = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
         let reveal_view = NSView::initWithFrame(mtm.alloc::<NSView>(), bounds);
         reveal_view.setWantsLayer(true);
@@ -676,9 +715,33 @@ impl Overlay {
 
     /// Order directly below `below` (or behind every window when `None`),
     /// unless the stack shows it is already there. Returns whether it moved.
-    pub fn place(&self, below: Option<u64>, stack: &[u64], ours: &[u64]) -> bool {
+    /// `front`: in a guest lock, the frontmost window of another app on
+    /// this overlay's display, if there is one.
+    pub fn place(&self, below: Option<u64>, stack: &[u64], ours: &[u64], front: Option<u64>) -> bool {
         let me = self.number();
         let visible = self.window.isVisible();
+        // In a guest lock: in front of every other ordinary window on its
+        // display. A window that comes forward (a click on a locked window,
+        // something new) lands above it; the next look at the stack puts it
+        // back on top. Ordered against that display's front window, as
+        // below a window normally: never against a window of another
+        // display, which could be on another Space.
+        if LOCKED.with(Cell::get) {
+            let _ = ours;
+            let at = |n: u64| stack.iter().position(|s| *s == n);
+            let on_top = match (at(me), front.and_then(at)) {
+                (Some(mine), Some(theirs)) => mine < theirs,
+                // Nothing of another app on this display.
+                (Some(_), None) => true,
+                // Not on screen: not shown yet, or on another Space.
+                (None, _) => false,
+            };
+            if visible && on_top {
+                return false;
+            }
+            self.window.orderWindow_relativeTo(NSWindowOrderingMode::Above, front.map_or(0, |n| n as isize));
+            return true;
+        }
         match below {
             Some(target) => {
                 if visible && directly_below(stack, target, me, ours) {
@@ -752,6 +815,7 @@ impl DisplayOverlays {
         stack: &[u64],
         ours: &[u64],
         reorder: bool,
+        front: Option<u64>,
     ) -> bool {
         let mut moved = false;
         for (o, v) in self.slots.iter().zip(self.fader.view(now)) {
@@ -782,7 +846,7 @@ impl DisplayOverlays {
                 }
             }
             if !o.is_visible() || (reorder && v.tracks) {
-                moved |= o.place(v.below, stack, ours);
+                moved |= o.place(v.below, stack, ours, front);
             }
         }
         moved
@@ -885,6 +949,19 @@ impl DisplaySpaces {
             self.sets[pick].fader = Fader::new();
         }
         Some(note)
+    }
+
+    /// A guest lock started or the desktop changed during one: the pairs
+    /// left on other Spaces blur everything there (no holes for windows
+    /// that were sharp when they were last drawn).
+    pub fn blur_others(&self) {
+        for (i, set) in self.sets.iter().enumerate() {
+            if i != self.current {
+                for o in set.slots.iter().filter(|o| o.is_visible()) {
+                    o.set_mask(&[]);
+                }
+            }
+        }
     }
 
     /// Hide the pairs on other Spaces (the blur is off or suspended).

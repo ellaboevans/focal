@@ -248,6 +248,7 @@ mod tests {
             blur_unavailable: false,
             focused_pinned: false,
             pins: 0,
+            locked: false,
         }
     }
 

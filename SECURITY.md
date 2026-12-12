@@ -1,7 +1,7 @@
 # Security Policy
 
 Focal is a local macOS utility built on two promises: it needs **no permissions**
-by default, and it **stays off the network** apart from what you can see and turn
+by default (Guest Lock's Strict mode asks for Accessibility only when turned on), and it **stays off the network** apart from what you can see and turn
 off: one update check a day (ADR-036), and, only if you turn it on, a listener
 for phones you pair on your own network (ADR-037). No telemetry, analytics or
 licensing. Those promises are the security model. Anything that breaks them is a
@@ -21,6 +21,18 @@ Please treat these as security reports, not ordinary bugs:
   do more than the panel can (quit Focal, run something, read a file).
   That includes getting linked as a paired phone (ADR-037) without sharing
   its network address while it is in use.
+- Guest Lock (ADR-038), within what it promises: any way for someone at the
+  keyboard to end or change a lock through Focal itself (the `focal://` URL
+  scheme, the CLI, a paired phone, the settings file, the menu, the panel, a
+  hotkey other than unlock) without the owner's Touch ID or password; a way
+  for a lock to start that nobody can end; Focal seeing, storing or logging a
+  password, or Strict's keyboard filter recording or logging keys; the
+  fail-closed helper doing anything but lock the screen and show the apps
+  Focal hid. Its stated limits are not security issues: Guest Lock is a
+  privacy lock for guests you trust, and can't stop the power button, another
+  boot disk, SSH, typing blind into an app behind the cover, or what the
+  locked window itself can reach (a signed-in browser). A focused password
+  field turning Strict's filter off is macOS behaviour (Secure Input).
 - Reading, writing, or leaking data outside Focal's own settings and log files.
 - A way to make Focal capture or expose screen contents it shouldn't.
 - A dependency with a known vulnerability that affects Focal.

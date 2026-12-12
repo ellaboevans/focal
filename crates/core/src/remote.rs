@@ -157,6 +157,9 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["unpin"] => Request::Command(Command::PinFocused(false)),
         ["pin", "toggle"] => Request::Command(Command::TogglePinFocused),
         ["unpin", "all"] => Request::Command(Command::UnpinAll),
+        // Ending a lock is never a command: it needs the owner at the
+        // system's own prompt (ADR-038).
+        ["lock"] => Request::Command(Command::Lock),
         ["blur", v] => Request::Edit(Edit::Blur(percent(v)?)),
         ["blurfree" | "blur-free", s] => Request::Edit(Edit::BlurFree(switch(s)?)),
         ["grain", v] => Request::Edit(Edit::Grain(percent(v)?)),
@@ -338,6 +341,10 @@ pub const HELP: &str = help!(
 ",
     "  phone on|off|toggle        let a paired phone control Focal over this
                              network (pair it in More settings)
+  lock                       lock the Mac to the window in front and the
+                             pinned windows, until Touch ID or your
+                             password unlocks it (a privacy lock for
+                             guests you trust, not a security boundary)
 "
 );
 
@@ -421,6 +428,8 @@ mod tests {
         assert_eq!(parse("focal://unpin"), Ok(Request::Command(Command::PinFocused(false))));
         assert_eq!(parse("pin/toggle"), Ok(Request::Command(Command::TogglePinFocused)));
         assert_eq!(parse("unpin/all"), Ok(Request::Command(Command::UnpinAll)));
+        assert_eq!(parse("focal://lock"), Ok(Request::Command(Command::Lock)));
+        assert!(parse("unlock").is_err(), "no command ends a lock");
         assert_eq!(parse("ignore/com.Apple.Safari"), Ok(Request::Command(Command::IgnoreApp("com.Apple.Safari".into()))));
     }
 

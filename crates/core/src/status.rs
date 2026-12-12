@@ -12,6 +12,9 @@ use crate::command::Suspension;
 
 /// Status text for the first menu line and the tooltip.
 pub fn describe(status: &Status) -> String {
+    if status.locked {
+        return "Locked to a window".into();
+    }
     if !status.enabled {
         return "Blur is off".into();
     }
@@ -91,6 +94,9 @@ pub fn menu_text(status: &Status) -> MenuText {
 
 /// The icon's tooltip: the state, and the hotkey that toggles it.
 pub fn tooltip(status: &Status, toggle_hint: Option<&str>) -> String {
+    if status.locked {
+        return "Focal: Locked to a window. Click to unlock.".into();
+    }
     let text = describe(status);
     match toggle_hint {
         Some(hk) => format!("Focal: {text} ({hk} to toggle)"),
@@ -100,7 +106,9 @@ pub fn tooltip(status: &Status, toggle_hint: Option<&str>) -> String {
 
 /// The state as `focal status` reports it, with the effect settings in use.
 pub fn json(status: &Status, settings: &Settings) -> Value {
-    let state = if !status.enabled {
+    let state = if status.locked {
+        "locked"
+    } else if !status.enabled {
         "off"
     } else if status.suspended.iter().any(|s| matches!(s, Suspension::Peek | Suspension::CornerPeek)) {
         "peeking"
@@ -151,6 +159,7 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         "app_wide": settings.rules.app_wide,
         "groups": settings.rules.groups,
         "pinned_windows": status.pins,
+        "locked": status.locked,
         "focused_pinned": status.focused_pinned,
         "corner_peek": corner_name(settings.gestures.corner_peek),
         "dark_look": settings.general.dark_look,
@@ -175,6 +184,7 @@ mod tests {
             blur_unavailable: false,
             focused_pinned: false,
             pins: 0,
+            locked: false,
         }
     }
 
@@ -232,5 +242,11 @@ mod tests {
         assert_eq!(json(&s, &settings)["bypass"], "desktop");
         s.enabled = false;
         assert_eq!(json(&s, &settings)["state"], "off");
+        assert_eq!(json(&s, &settings)["locked"], false);
+        s.locked = true;
+        assert_eq!(json(&s, &settings)["locked"], true);
+        assert_eq!(json(&s, &settings)["state"], "locked");
+        assert_eq!(describe(&s), "Locked to a window", "said first, whatever the blur is doing");
+        assert_eq!(tooltip(&s, Some("⌃⌥⌘F")), "Focal: Locked to a window. Click to unlock.");
     }
 }

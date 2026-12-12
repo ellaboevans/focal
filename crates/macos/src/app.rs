@@ -36,15 +36,17 @@ use focal_core::settings::{self, Edge, Reveal, ScreenCorner, SettingsFile, Textu
 use focal_core::shake::{Gestures, Sample};
 use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
 
+use crate::barrier::Barrier;
 use crate::displays::{self, Screen};
+use crate::guard::{self, Guard};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
-use crate::overlay::DisplaySpaces;
+use crate::overlay::{self, DisplaySpaces};
 use crate::panel::{self, AppStrip, Panel, PanelAction, PanelState, StripEntry};
 use crate::windowlist::Hit;
 use crate::remote;
 use crate::phone;
 use crate::statusbar::{self, StatusBar};
-use crate::{login, windowlist};
+use crate::{keyfilter, login, owner, windowlist};
 
 
 /// Whether the blur shows and hides by sweeping from the pointer: chosen,
@@ -92,6 +94,8 @@ struct Controller {
     space_changed: bool,
     /// Mission Control is open: the blur is paused.
     mission_control: bool,
+    /// When Mission Control last closed (the adapter's clock).
+    mission_control_closed: f64,
     /// A Space is sliding: observations change nothing until it ends.
     sliding: bool,
     /// Effect and accent from the last render, for fade frames.
@@ -157,6 +161,75 @@ struct Controller {
     phone_timer: Option<Retained<NSTimer>>,
     /// Display names of apps in the ignore list and groups, for phones.
     phone_names: std::collections::HashMap<String, String>,
+    /// Guest Lock's barrier (ADR-038), and while a lock is on: the timer
+    /// that keeps its holes on the locked windows, and the settings file's
+    /// newest text, held until the lock ends.
+    barrier: Barrier,
+    /// While a lock is on and a mouse button is down: keeps the holes on
+    /// the locked windows as they are dragged or resized.
+    follow_timer: Option<Retained<NSTimer>>,
+    held_settings: Option<String>,
+    /// The windows chosen in the Guest Lock card, for this session.
+    lock_choice: Vec<(u64, i32)>,
+    /// What the items of the last "Add a window…" menu were.
+    lock_picker: Vec<WindowChoice>,
+    /// A browser's Guest window asked for from the Guest Lock card: it
+    /// takes the place of that browser's chosen windows when it shows.
+    pending_guest: Option<PendingGuest>,
+    /// Apps hidden because they came forward during a lock, each with when
+    /// it was last told to hide, to show again when the lock ends; and the
+    /// one in front now, if any.
+    hidden_apps: Vec<(i32, f64)>,
+    /// The app whose coming forward raised the unlock prompt that is up:
+    /// if the owner unlocks, it comes forward.
+    reached_for: Option<i32>,
+    /// During a lock without the keyboard filter: looks at the windows ten
+    /// times a second.
+    watch_timer: Option<Retained<NSTimer>>,
+    /// When the lock started (the adapter's clock).
+    lock_started_at: f64,
+    /// After the owner wasn't verified on another desktop: how often the
+    /// locked app has been asked forward, and when last.
+    bringing_back: Option<(u32, f64)>,
+    intruder: Option<Intruder>,
+    /// The helper that locks the Mac if Focal stops during a lock.
+    guard: Option<Guard>,
+    /// During a lock: the window server last said the lock screen was up.
+    screen_was_locked: bool,
+    /// During a lock: "time is up" has been said.
+    expiry_announced: bool,
+    /// During a lock: none of the locked windows was on screen at the last
+    /// look (the guest went to another desktop).
+    lock_away: bool,
+    /// When the owner was last not verified (the adapter's clock).
+    returned_at: f64,
+    /// When closed windows were last looked for (the adapter's clock).
+    closed_checked: f64,
+}
+
+/// A browser's Guest window on its way (see `open_guest_window`).
+struct PendingGuest {
+    pid: i32,
+    /// The browser's windows when it was asked; the new one is not here.
+    known: Vec<u64>,
+    /// Given up on after this (the adapter's clock, s).
+    until: f64,
+}
+
+/// How long a browser gets to show the Guest window asked for (s).
+const GUEST_WAIT: f64 = 15.0;
+
+/// An app that came forward during a guest lock.
+struct Intruder {
+    pid: i32,
+    name: String,
+    /// When it was first seen in front, and how often and when it was
+    /// last sent away.
+    since: f64,
+    tries: u32,
+    tried_at: f64,
+    /// The owner has been asked for since it came forward.
+    asked: bool,
 }
 
 struct DragWatch {
@@ -234,12 +307,126 @@ pub fn hotkey_pressed(action: HotkeyAction) {
         HotkeyAction::IgnoreApp => Command::ToggleIgnoreFrontmost,
         HotkeyAction::Settings => Command::OpenSettings,
         HotkeyAction::Pin => Command::TogglePinFocused,
+        // One key for both: the owner's way in and out. Busy: try again
+        // on the next turn, so the press is never lost.
+        HotkeyAction::Lock => match with(|c| c.engine.lock().locked()) {
+            Some(true) => Command::Unlock,
+            Some(false) => Command::Lock,
+            None => {
+                DispatchQueue::main().exec_async(move || hotkey_pressed(action));
+                return;
+            }
+        },
     };
     send(command, Source::Hotkey);
 }
 
+/// The system's unlock prompt answered. Not verified, and still locked:
+/// back to the locked windows (queued after the answer, which `send` may
+/// queue too).
+fn owner_answered(proof: focal_core::lock::Proof) {
+    // Noted before anything else: the app that was in front before the
+    // prompt is coming back this instant, and must not raise another one.
+    if proof != focal_core::lock::Proof::Verified {
+        with(|c| c.returned_at = c.now());
+    }
+    send(Command::OwnerAnswered(proof), Source::System);
+    return_to_lock_soon();
+}
+
+/// Queue `return_to_lock`, again if the controller is busy: it must not be
+/// lost, or a guest could be left outside the locked windows.
+fn return_to_lock_soon() {
+    DispatchQueue::main().exec_async(|| {
+        if with(Controller::return_to_lock).is_none() {
+            return_to_lock_soon();
+        }
+    });
+}
+
+/// A click during a guest lock, on one of Focal's windows. On a click
+/// catcher (anywhere but the locked windows) it asks for the owner.
+fn lock_click(window: isize) {
+    DispatchQueue::main().exec_async(move || {
+        with(|c| {
+            if c.engine.lock().locked() && c.barrier.owns(window) {
+                log::debug!("guest lock: a click outside the locked windows; asking for the owner");
+                c.handle(Command::Unlock, Source::Menu);
+            }
+        });
+    });
+}
+
+/// Who macOS lists under Accessibility for this Focal: "Focal" when it runs
+/// as Focal.app, else the terminal it was started from (macOS asks the app
+/// that started a bare program, not the program).
+fn accessibility_holder() -> String {
+    let bundled = objc2_foundation::NSBundle::mainBundle().bundlePath().to_string().ends_with(".app");
+    if bundled { "Focal".into() } else { "the terminal app you started Focal from".into() }
+}
+
+/// How the lock hotkey reads in the menu ("⌃⌥⌘L").
+pub fn lock_hint() -> String {
+    focal_core::hotkey::parse_hotkey(focal_core::platform::LOCK_HOTKEY).ok().flatten().map(|h| h.to_string()).unwrap_or_default()
+}
+
+/// How often the barrier's holes follow the locked windows while a mouse
+/// button is down: display rate (S2). Otherwise the regular `TICK` does.
+const LOCK_FOLLOW: f64 = 1.0 / 60.0;
+/// An app that came forward during a lock is sent away again this long
+/// (s) after the last try, if it is still in front: hiding and switching
+/// take up to 50 ms to show in the app in front (S11).
+const HIDE_EVERY: f64 = 0.3;
+/// How often the watchdog tries to send one app away before it leaves it
+/// under the blur.
+const HIDE_TRIES: u32 = 5;
+/// How often the windows are looked at during a lock without the keyboard
+/// filter (s). Each look is a round trip to the window server off the main
+/// thread, 1 to 2 ms (S2).
+const LOCK_WATCH: f64 = 0.1;
+/// When to look again after an app was told to hide or a slide ended (s).
+const SETTLE: [f64; 2] = [0.08, 0.3];
+/// How long an app told to hide may still have windows on screen (s):
+/// for that long they aren't painted over the locked windows. Hiding took
+/// up to 50 ms in S11.
+const HIDE_SETTLE: f64 = 0.4;
+/// As a lock starts, apps that come forward this long (s) just go: hiding
+/// the app that was in front can bring another forward before the locked
+/// one arrives.
+const START_GRACE: f64 = 1.0;
+/// How often, and how far apart (s), the locked app is asked forward after
+/// a Cancel on another desktop, before giving up.
+const BRING_BACK_TRIES: u32 = 4;
+const BRING_BACK_EVERY: f64 = 0.5;
+/// After the owner wasn't verified, apps that come forward this long (s)
+/// are sent away without asking again: the app that was in front before
+/// the prompt comes back by itself as the prompt closes.
+const RETURN_GRACE: f64 = 1.5;
+/// How often closed windows are looked for (s): each look at a window not
+/// on screen is a round trip to the window server.
+const CLOSED_EVERY: f64 = 1.0;
+/// How long windows take to grow back from Mission Control's thumbnails
+/// after it closes (s); during a lock their frames are ignored meanwhile.
+/// The logs showed thumbnail frames 2 ms after it closed.
+const MC_SETTLE: f64 = 0.6;
+
 pub fn status_item_clicked(secondary: bool) {
     let mtm = MainThreadMarker::new().expect("main thread");
+    // During a guest lock the menu-bar item is under the barrier. If it is
+    // reached anyway, it only asks to unlock: the panel and the menu
+    // would offer what the lock refuses.
+    match with(|c| c.engine.lock().locked()) {
+        Some(true) => {
+            send(Command::Unlock, Source::Menu);
+            return;
+        }
+        Some(false) => {}
+        // Busy: decide on the next turn, never as if unlocked.
+        None => {
+            DispatchQueue::main().exec_async(move || status_item_clicked(secondary));
+            return;
+        }
+    }
     let menu = with(|c| {
         if !statusbar::wants_menu(c.engine.settings().general.menu_bar_click, secondary) {
             let state = c.panel_state();
@@ -260,10 +447,21 @@ pub fn status_item_clicked(secondary: bool) {
 
 /// Something was clicked or dragged in the panel.
 pub fn panel_action(action: PanelAction) {
-    // The window menu tracks the mouse, and picking runs while it does:
-    // build it with the app's state, show it without.
-    if action == PanelAction::PinPicker {
-        if let Some(Some((menu, view))) = with(|c| c.window_menu()) {
+    // The panel closes when a lock starts; nothing in it acts during one.
+    match with(|c| c.engine.lock().locked()) {
+        Some(true) => return,
+        Some(false) => {}
+        // Busy: decide on the next turn, never as if unlocked.
+        None => {
+            DispatchQueue::main().exec_async(move || panel_action(action));
+            return;
+        }
+    }
+    // The window menus track the mouse, and picking runs while they do:
+    // build them with the app's state, show them without.
+    if action == PanelAction::PinPicker || action == PanelAction::LockPicker {
+        let for_lock = action == PanelAction::LockPicker;
+        if let Some(Some((menu, view))) = with(|c| c.window_menu(for_lock)) {
             panel::pop_window_menu(&menu, &view);
         }
         return;
@@ -333,6 +531,10 @@ pub fn panel_outside_click() {
 
 pub fn toggle_launch_at_login() {
     with(|c| {
+        // It writes the settings file, which waits during a lock.
+        if c.engine.lock().locked() {
+            return;
+        }
         let next = !c.engine.settings().general.launch_at_login;
         if let Err(e) = c.file.write_bool("general", "launch_at_login", next) {
             log::error!("could not save launch_at_login: {e}");
@@ -352,6 +554,12 @@ fn desktop_owner() -> Option<i32> {
 /// A mouse click anywhere (a global monitor: no permission needed).
 fn mouse_down(left: bool) {
     with(|c| {
+        if c.engine.lock().locked() {
+            // Most likely a drag or resize of a locked window: its hole
+            // follows it while the button is down.
+            c.follow_drag();
+            return;
+        }
         c.check_desktop_click();
         if left {
             c.watch_for_drag();
@@ -375,6 +583,33 @@ fn dragging_files(pb: &NSPasteboard) -> bool {
     pb.types().is_some_and(|types| types.iter().any(|t| FILE_TYPES.contains(&t.to_string().as_str())))
 }
 
+/// Where the Dock is, as far as can be told: on each display, the strip
+/// along the bottom, left or right edge that the screen's usable area
+/// leaves out (CoreGraphics coordinates). Nothing when the Dock hides
+/// itself: then it only shows when the pointer is pushed against the edge.
+/// (The Dock's own window is display-sized, so the window list can't say.)
+fn dock_strips(mtm: MainThreadMarker, screens: &[Screen]) -> Vec<focal_core::Rect> {
+    /// Thinner than this is the gap macOS leaves for a hidden Dock.
+    const MIN: f64 = 8.0;
+    let mut strips = Vec::new();
+    for s in screens {
+        let (Some(v), f) = (displays::usable(mtm, s), s.cg_frame) else { continue };
+        let bottom = (f.y + f.h) - (v.y + v.h);
+        let left = v.x - f.x;
+        let right = (f.x + f.w) - (v.x + v.w);
+        if bottom > MIN {
+            strips.push(focal_core::Rect::new(f.x, v.y + v.h, f.w, bottom));
+        }
+        if left > MIN {
+            strips.push(focal_core::Rect::new(f.x, f.y, left, f.h));
+        }
+        if right > MIN {
+            strips.push(focal_core::Rect::new(v.x + v.w, f.y, right, f.h));
+        }
+    }
+    strips
+}
+
 fn frontmost_app() -> Option<App> {
     let a = NSWorkspace::sharedWorkspace().frontmostApplication()?;
     Some(App {
@@ -394,6 +629,17 @@ fn accent() -> Rgb {
 
 impl Controller {
     fn handle(&mut self, command: Command, source: Source) {
+        self.engine.tick(self.now());
+        if matches!(command, Command::Lock | Command::LockWindows(_)) && !self.engine.lock().locked() {
+            // A lock nobody could end must not start: on a Mac with no
+            // login password the system can't verify anyone.
+            if !owner::can_verify() {
+                log::warn!("guest lock: this Mac can't verify its owner (no login password?), so there is nothing to unlock with");
+                return;
+            }
+            // Accessibility can be granted or taken away at any time.
+            self.engine.set_strict_available(keyfilter::trusted());
+        }
         for action in self.engine.handle(command, source) {
             self.run_action(action);
         }
@@ -440,6 +686,10 @@ impl Controller {
     /// Answer a phone's API call (`focal_core::phone::api`).
     fn phone_call(&mut self, path: &str, body: &[u8], peer: std::net::IpAddr) -> (u16, String) {
         use focal_core::phone::{self as core_phone, Step};
+        // A phone can't prove it is in the owner's hand (ADR-038).
+        if self.engine.lock().pauses_phone() {
+            return (503, r#"{"ok":false,"error":"locked","message":"Focal is locked to a window. Unlock it on the Mac first."}"#.into());
+        }
         if self.phone_server.is_none() {
             return (503, r#"{"ok":false,"error":"off","message":"Control from your phone is off in Focal's settings."}"#.into());
         }
@@ -499,13 +749,13 @@ impl Controller {
                 self.change_settings(view);
             }
             Op::Windows => {
-                let windows: Vec<Value> = self.window_choices().iter().map(|w| json!({ "id": w.id, "pid": w.pid, "label": w.label })).collect();
+                let windows: Vec<Value> = self.pin_choices().iter().map(|w| json!({ "id": w.id, "pid": w.pid, "label": w.label })).collect();
                 return Ok(json!({ "windows": windows }));
             }
             Op::Pin { id, pid } => {
                 // Only a window that is on offer, so a phone can't pin
                 // something Focal wouldn't list.
-                if !self.window_choices().iter().any(|w| w.id == *id && w.pid == *pid) {
+                if !self.pin_choices().iter().any(|w| w.id == *id && w.pid == *pid) {
                     return Err("That window isn't on screen any more".into());
                 }
                 self.handle(Command::Pin(*id, *pid), Source::Phone);
@@ -619,6 +869,7 @@ impl Controller {
                     (HotkeyAction::IgnoreApp, h.ignore_app),
                     (HotkeyAction::Settings, h.settings),
                     (HotkeyAction::Pin, h.pin),
+                    (HotkeyAction::Lock, self.lock_hotkey(&h)),
                 ]);
             }
             Action::SetLaunchAtLogin(on) => login::set(on),
@@ -635,7 +886,11 @@ impl Controller {
                 }
             }
             Action::CheckForUpdates => crate::updater::check_now(self.mtm),
+            Action::LockStarted(strength) => self.lock_started(strength),
+            Action::VerifyOwner => owner::verify(owner_answered),
+            Action::LockEnded(summary) => self.lock_ended(summary),
             Action::Quit => {
+                self.barrier.take_down();
                 for d in &self.overlays {
                     d.close();
                 }
@@ -650,8 +905,422 @@ impl Controller {
         self.clock.elapsed().as_secs_f64()
     }
 
+    /// The lock hotkey, unless one of the person's own hotkeys is the same.
+    fn lock_hotkey(&self, taken: &settings::ResolvedHotkeys) -> Option<focal_core::hotkey::Hotkey> {
+        let lock = focal_core::hotkey::parse_hotkey(focal_core::platform::LOCK_HOTKEY).ok().flatten()?;
+        let free = ![taken.toggle, taken.ignore_app, taken.settings, taken.pin].contains(&Some(lock));
+        if !free {
+            log::warn!("hotkey: {lock} is in use by another Focal action, so it won't lock");
+        }
+        free.then_some(lock)
+    }
+
+    fn lock_started(&mut self, strength: focal_core::lock::Strength) {
+        // Focal's own panel offers what a lock refuses.
+        self.panel.close();
+        // The blur goes in front of every other window for the lock. The
+        // pairs left on other desktops go: with the lock's settings a blur
+        // window may show on every desktop, and one of those over this
+        // desktop would blur the locked windows too. Each desktop gets its
+        // pair again when it is visited.
+        let now = self.now();
+        for d in &mut self.overlays {
+            d.hide_others(now);
+        }
+        overlay::set_locked(&self.overlays, true);
+        self.reached_for = None;
+        self.pending_guest = None;
+        self.expiry_announced = false;
+        self.lock_away = false;
+        self.returned_at = f64::NEG_INFINITY;
+        self.lock_started_at = now;
+        self.bringing_back = None;
+        self.intruder = None;
+        // An app that is in front as the lock starts, and isn't one of the
+        // locked ones, just goes: that is the lock starting, not someone
+        // trying to leave it, so nobody is asked for a password.
+        let front = frontmost_app();
+        if let Some(app) = self.intruding_app(front.as_ref().map(|a| a.pid)) {
+            let name = front.and_then(|a| a.name.or(a.id)).unwrap_or_default();
+            self.intruder = Some(Intruder { pid: app.processIdentifier(), name, since: now, tries: 0, tried_at: f64::NEG_INFINITY, asked: true });
+            self.send_back(&app, now);
+        }
+        // A lock starts at an unlocked screen; only a change counts.
+        self.screen_was_locked = owner::screen_locked() == Some(true);
+        self.start_guard();
+        let strict = strength == focal_core::lock::Strength::Strict && keyfilter::start();
+        // Without the keyboard filter a guest can swipe to another desktop
+        // or open a new window: look ten times a second, so the holes close
+        // as a slide starts and the blur is back in front of anything new.
+        // (Strict stops the swipes and shortcuts themselves.)
+        if !strict {
+            let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+                with(Controller::request_observation);
+            });
+            self.watch_timer = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(LOCK_WATCH, true, &block) });
+        }
+        let unlock = "To unlock, press Control Option Command L, or click Focal in the menu bar.";
+        let text = if strict {
+            format!("Locked to the chosen windows, with keyboard shortcuts blocked. {unlock}")
+        } else if self.engine.settings().guest_lock.strict {
+            // Asked for Strict, got Basic: say so, it isn't obvious.
+            log::warn!("guest lock: Strict was chosen, but {} doesn't have Accessibility: this lock is Basic", accessibility_holder());
+            format!("Locked to the chosen windows, without Strict: it needs Accessibility. {unlock}")
+        } else {
+            format!("Locked to the chosen windows. {unlock}")
+        };
+        panel::announce(self.mtm, &text);
+    }
+
+    /// While a lock is on and a mouse button is down, look at the windows
+    /// at display rate, so the holes follow a dragged or resized locked
+    /// window (S2). It stops when the button comes up. Otherwise the
+    /// regular `TICK` and the system's notifications are enough.
+    fn follow_drag(&mut self) {
+        if self.follow_timer.is_some() {
+            return;
+        }
+        let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+            with(|c| {
+                if (NSEvent::pressedMouseButtons() == 0 || !c.engine.lock().locked())
+                    && let Some(t) = c.follow_timer.take()
+                {
+                    t.invalidate();
+                }
+                c.request_observation();
+            });
+        });
+        self.follow_timer = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(LOCK_FOLLOW, true, &block) });
+    }
+
+    /// Each `TICK` of a lock: the time limit, the watchdog's second chance
+    /// (the system's notification comes first), and the helper.
+    fn lock_tick(&mut self) {
+        if self.engine.tick(self.now()) {
+            self.render();
+        }
+        self.check_screen_lock();
+        self.watch_front();
+        self.keep_bringing_back();
+        self.check_guard();
+    }
+
+    /// The watchdog: during a lock, an ordinary app that came forward by
+    /// the keyboard, the menu bar or Mission Control (the blur stops none
+    /// of them) means someone is trying to leave the locked windows. It is
+    /// sent away and the owner is asked for (Touch ID or the password). If
+    /// the owner is verified the lock ends and that app comes forward; if
+    /// not, the guest is where they were. Driven by the system's "an app came forward" notification
+    /// and by `TICK`, not by the window list: that one waits out Space
+    /// slides and its own queue.
+    fn watch_front(&mut self) {
+        if !self.engine.lock().locked() {
+            return;
+        }
+        let now = self.now();
+        let front = frontmost_app();
+        let Some(app) = self.intruding_app(front.as_ref().map(|a| a.pid)) else {
+            // Names are logged at debug level only (ADR-038).
+            if let Some(i) = self.intruder.take() {
+                log::debug!("guest lock: {} left the front {:.2}s after it came forward", i.name, now - i.since);
+            }
+            return;
+        };
+        let pid = app.processIdentifier();
+        if self.intruder.as_ref().map(|i| i.pid) != Some(pid) {
+            let name = front.and_then(|a| a.name.or(a.id)).unwrap_or_else(|| format!("pid {pid}"));
+            log::debug!("guest lock: {name} came forward");
+            self.intruder = Some(Intruder { pid, name, since: now, tries: 0, tried_at: f64::NEG_INFINITY, asked: false });
+        }
+        // On the locked windows' own desktop it goes at once, so those
+        // windows stay as they are behind the prompt (its window would
+        // otherwise sit over them, blurred, for as long as the prompt is
+        // up). On the way to another desktop, or on one, it stays until
+        // the owner isn't verified: sending it away would slide straight
+        // back, twice for an owner who then unlocks.
+        // Just after the owner wasn't verified, the app that was in front
+        // before the prompt comes back by itself as the prompt closes: it
+        // goes too, and nobody is asked a second time.
+        // The same as a lock starts (see `START_GRACE`).
+        let returning = now < self.returned_at + RETURN_GRACE || now < self.lock_started_at + START_GRACE;
+        if returning || !(self.sliding || self.lock_away) {
+            self.send_back(&app, now);
+        }
+        let Some(i) = self.intruder.as_mut() else { return };
+        if returning {
+            i.asked = true;
+            return;
+        }
+        if !i.asked {
+            i.asked = true;
+            self.reached_for = Some(pid);
+            log::info!("guest lock: another app came forward; asking for the owner");
+            // Nothing if the prompt is up already: its answer decides.
+            self.handle(Command::Unlock, Source::System);
+        }
+    }
+
+    /// The app in front, if it is one a lock sends away: an ordinary app
+    /// that owns none of the locked windows. Never the system's own (its
+    /// unlock prompt, the login window), and never Focal (a regular app
+    /// while Sparkle's window is up; hiding it would hide the lock).
+    fn intruding_app(&self, front: Option<i32>) -> Option<Retained<NSRunningApplication>> {
+        self.engine
+            .lock()
+            .intruder(front)
+            .filter(|pid| *pid != self.own_pid)
+            .and_then(NSRunningApplication::runningApplicationWithProcessIdentifier)
+            .filter(|a| a.activationPolicy() == NSApplicationActivationPolicy::Regular)
+    }
+
+    /// Hide `app` and bring the locked app forward: the guest is back in
+    /// the locked windows. Hidden apps are shown again when the lock ends.
+    /// Tried every `HIDE_EVERY`, at most `HIDE_TRIES` times per app.
+    fn send_back(&mut self, app: &NSRunningApplication, now: f64) {
+        let Some(i) = self.intruder.as_mut() else { return };
+        if now - i.tried_at < HIDE_EVERY || i.tries >= HIDE_TRIES {
+            return;
+        }
+        i.tried_at = now;
+        i.tries += 1;
+        let (tries, name, since) = (i.tries, i.name.clone(), i.since);
+        if tries == HIDE_TRIES {
+            // It won't go. The blur still covers it and its clicks are
+            // caught; trying forever would only cost power.
+            log::debug!("guest lock: {name} won't leave the front; leaving it under the blur");
+        }
+        let pid = app.processIdentifier();
+        // What it returns can't be trusted: false, and the app hid (S11).
+        app.hide();
+        match self.hidden_apps.iter_mut().find(|(p, _)| *p == pid) {
+            // Only the first try starts the moment its windows are left
+            // unpainted: an app that doesn't go is blurred again after it.
+            Some(entry) if tries == 1 => entry.1 = now,
+            Some(_) => {}
+            None => {
+                self.hidden_apps.push((pid, now));
+                if let Some(guard) = &mut self.guard {
+                    guard.hid(pid);
+                }
+            }
+        }
+        // Its windows take a moment to leave the screen: look again soon,
+        // so nothing of it stays painted over the locked windows.
+        self.observe_soon();
+        let how = self.bring_back_locked_app(tries);
+        log::debug!("guest lock: try {tries} on {name}, {:.2}s after it came forward: hid it and {how}", now - since);
+    }
+
+    /// Ask the locked app forward; from the second try, open it again, as a
+    /// click on its Dock icon does (macOS may turn down a request from an
+    /// app that is not in front, S9). Activating it also brings the desktop
+    /// its windows are on back, when the guest went to another one.
+    fn bring_back_locked_app(&self, tries: u32) -> &'static str {
+        let locked = self.engine.lock().windows().first().map(|(_, pid)| *pid);
+        let back = locked.and_then(NSRunningApplication::runningApplicationWithProcessIdentifier);
+        // Hidden by Cmd-H before the lock, or by a guest in Basic.
+        if let Some(back) = back.as_ref().filter(|b| b.isHidden()) {
+            back.unhide();
+        }
+        match back {
+            None => "the locked app is gone",
+            Some(back) if tries <= 1 => {
+                back.activateWithOptions(NSApplicationActivationOptions::empty());
+                "asked the locked app forward"
+            }
+            Some(back) => match back.bundleURL() {
+                Some(url) => {
+                    let configuration = objc2_app_kit::NSWorkspaceOpenConfiguration::configuration();
+                    NSWorkspace::sharedWorkspace().openApplicationAtURL_configuration_completionHandler(&url, &configuration, None);
+                    "opened the locked app again"
+                }
+                None => "the locked app has no bundle to open",
+            },
+        }
+    }
+
+    /// The owner wasn't verified (Cancel, a failed try, or no prompt could
+    /// be shown): back to the locked windows. The app that tried to come
+    /// forward is sent away; on another desktop, the locked app is brought
+    /// forward, which goes back to its desktop.
+    fn return_to_lock(&mut self) {
+        if !self.engine.lock().locked() {
+            return;
+        }
+        let now = self.now();
+        self.returned_at = now;
+        self.reached_for = None;
+        log::info!("guest lock: the owner wasn't verified; back to the locked windows");
+        if let Some(i) = self.intruder.as_mut() {
+            i.tries = 0;
+            i.tried_at = f64::NEG_INFINITY;
+        }
+        match self.intruding_app(frontmost_app().map(|a| a.pid)) {
+            Some(app) => {
+                if self.intruder.as_ref().map(|i| i.pid) != Some(app.processIdentifier()) {
+                    // Came forward while the prompt was up; not seen yet.
+                    self.watch_front();
+                }
+                self.send_back(&app, now);
+            }
+            None if self.lock_away => {
+                let how = self.bring_back_locked_app(1);
+                self.bringing_back = Some((1, now));
+                log::debug!("guest lock: on another desktop: {how}");
+            }
+            None => {}
+        }
+    }
+
+    /// After a Cancel on another desktop: if the locked windows aren't back
+    /// (the request was turned down, or the window is minimised), ask
+    /// again, opening the locked app as a Dock click does, a few times.
+    fn keep_bringing_back(&mut self) {
+        let Some((tries, at)) = self.bringing_back else { return };
+        let now = self.now();
+        if !self.lock_away || tries >= BRING_BACK_TRIES {
+            self.bringing_back = None;
+        } else if now - at >= BRING_BACK_EVERY {
+            let how = self.bring_back_locked_app(tries + 1);
+            self.bringing_back = Some((tries + 1, now));
+            log::debug!("guest lock: still on another desktop: {how}");
+        }
+    }
+
+    /// Look at the windows again shortly, twice: after something that takes
+    /// the window server a moment (an app hiding, a slide ending).
+    fn observe_soon(&self) {
+        for delay in SETTLE {
+            let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+                with(Controller::request_observation);
+            });
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(delay, false, &block) };
+        }
+    }
+
+    /// During a lock: when the guest goes to a desktop with none of the
+    /// locked windows on it (a swipe, Ctrl-arrow), ask for the owner; if
+    /// the owner isn't verified, `return_to_lock` brings the locked app,
+    /// and with it its desktop, back. Asked once per time away.
+    fn watch_desktop(&mut self) {
+        let away = self.engine.lock().away(self.engine.snapshot());
+        if away && !self.lock_away {
+            log::info!("guest lock: went to another desktop; asking for the owner");
+            self.lock_away = true;
+            self.handle(Command::Unlock, Source::System);
+        }
+        self.lock_away = away;
+    }
+
+    /// During a lock: has the system's lock screen come up, or been
+    /// passed, since the last look? Read from the window server's record,
+    /// never from the notifications alone (any process can post those).
+    fn check_screen_lock(&mut self) {
+        if !self.engine.lock().locked() {
+            return;
+        }
+        match owner::screen_locked() {
+            Some(true) if !self.screen_was_locked => {
+                self.screen_was_locked = true;
+                self.handle(Command::SystemLocked, Source::System);
+            }
+            Some(false) if self.screen_was_locked => {
+                self.screen_was_locked = false;
+                self.handle(Command::OwnerSignedIn, Source::System);
+            }
+            _ => {}
+        }
+    }
+
+    /// The helper that locks the Mac if Focal stops (see `guard`). A new
+    /// one is told which apps are hidden already. If it can't start,
+    /// nothing tries again until the next lock.
+    fn start_guard(&mut self) {
+        match Guard::start() {
+            Ok(mut guard) => {
+                for (pid, _) in &self.hidden_apps {
+                    guard.hid(*pid);
+                }
+                self.guard = Some(guard);
+            }
+            Err(e) => {
+                self.guard = None;
+                log::warn!("guest lock: the helper that locks the Mac if Focal stops did not start ({e}); the lock will end if Focal stops");
+            }
+        }
+    }
+
+    /// While locked: the helper should be there. If it was killed, start
+    /// another; if this macOS can't lock the screen, say so once.
+    fn check_guard(&mut self) {
+        match self.guard.as_mut().map(Guard::state) {
+            None | Some(guard::State::Watching) => {}
+            Some(guard::State::Unavailable) => {
+                self.guard = None;
+                log::warn!("guest lock: this macOS has no call to lock the screen; the lock will end if Focal stops");
+            }
+            Some(guard::State::Gone) => {
+                log::warn!("guest lock: the helper that locks the Mac if Focal stops is gone; starting another");
+                self.guard = None;
+                self.start_guard();
+            }
+        }
+    }
+
+    fn lock_ended(&mut self, summary: focal_core::lock::Summary) {
+        // Back below the window in use. The pairs on other desktops blurred
+        // everything there: they go, and are made again on the next visit.
+        overlay::set_locked(&self.overlays, false);
+        let now = self.now();
+        for d in &mut self.overlays {
+            d.hide_others(now);
+        }
+        keyfilter::stop();
+        for t in [self.follow_timer.take(), self.watch_timer.take()].into_iter().flatten() {
+            t.invalidate();
+        }
+        // A normal end: the helper stands down.
+        if let Some(guard) = self.guard.take() {
+            guard.end();
+        }
+        self.intruder = None;
+        for (pid, _) in self.hidden_apps.drain(..) {
+            if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+                app.unhide();
+            }
+        }
+        self.engine.set_lock_leaving(Vec::new());
+        self.bringing_back = None;
+        // The owner unlocked on the way to another app: go there.
+        if let Some(app) = self.reached_for.take().and_then(NSRunningApplication::runningApplicationWithProcessIdentifier) {
+            app.activateWithOptions(NSApplicationActivationOptions::empty());
+        }
+        // The only thing a lock leaves behind, and only in the log.
+        if summary.failed_attempts > 0 {
+            log::info!("guest lock: {} failed attempts to unlock", summary.failed_attempts);
+        }
+        if let Some(text) = self.held_settings.take() {
+            self.apply_settings_text(&text);
+        }
+        panel::announce(self.mtm, "Unlocked.");
+    }
+
+    /// During a lock: catch clicks everywhere but the locked windows, or
+    /// stop. (Mission Control hides them by itself: see `barrier`.)
+    fn follow_lock(&mut self) {
+        let covers = self.engine.lock_cover();
+        self.barrier.cover(self.mtm, &self.screens, &covers, &self.engine.lock_dock_strips());
+        // Said once, wherever the clock noticed (a command or `TICK`).
+        if self.engine.lock().expired() && !self.expiry_announced {
+            self.expiry_announced = true;
+            log::info!("guest lock: the time limit ran out; everything is blurred until the owner unlocks");
+            panel::announce(self.mtm, "Time is up. Everything is blurred until you unlock.");
+        }
+    }
+
     fn render(&mut self) {
         let plan = self.engine.plan();
+        self.follow_lock();
         let now = self.now();
         let duration = f64::from(plan.effect.fade_ms) / 1000.0;
         if let Some(left) = self.no_window.wait(plan.bypass == Some(Bypass::NoFocusedWindow), now) {
@@ -707,7 +1376,9 @@ impl Controller {
             self.reveal_from = Some(((p.x, p.y), reach));
         }
         let accent = accent();
-        let active = self.engine.active();
+        // During a lock the blur shows whether it was on or not, on the
+        // other desktops too.
+        let active = if self.engine.lock().locked() { plan.overlays.iter().any(|o| o.visible) } else { self.engine.active() };
         for d in &mut self.overlays {
             if !active {
                 d.hide_others(now);
@@ -732,7 +1403,10 @@ impl Controller {
         for d in &self.overlays {
             let mask = self.masks.iter().find(|(id, _)| *id == d.display).map_or(&[][..], |(_, m)| m.as_slice());
             let reveal = self.reveal_from.filter(|_| sweeps(self.engine.settings()));
-            moved |= d.current().draw(now, &effect, accent, mask, reveal, &self.stack, &ours, reorder);
+            // In a lock the blur stays in front of this display's front window.
+            let snapshot = self.engine.snapshot();
+            let front = snapshot.windows.iter().find(|w| snapshot.display_of(w) == Some(d.display)).map(|w| w.id);
+            moved |= d.current().draw(now, &effect, accent, mask, reveal, &self.stack, &ours, reorder, front);
         }
         if let Some(below) = self.strip_below {
             // An overlay that moved went directly below the window, above
@@ -763,7 +1437,9 @@ impl Controller {
     /// Show the apps behind the blur on the display in use, or hide the
     /// strip: it is off, there is no blur, or nothing is behind it.
     fn update_strip(&mut self, plan: &focal_core::Plan) {
-        let wanted = self.engine.settings().general.app_strip;
+        // Not during a guest lock: it would sit under the barrier, and
+        // switching apps is what the lock is there to stop (ADR-038).
+        let wanted = self.engine.settings().general.app_strip && !self.engine.lock().locked();
         let model = wanted.then(|| focal_core::strip::behind(self.engine.snapshot(), plan)).flatten();
         if model.is_none() || model != self.strip_shown || self.strip.look_changed() || self.strip.stale() {
             self.strip_below = model.as_ref().and_then(|m| self.lay_out_strip(m));
@@ -867,6 +1543,7 @@ impl Controller {
             blur_unavailable: status.blur_unavailable,
             settings: s.clone(),
             phone: self.phone_panel(),
+            lock: self.lock_panel(),
         }
     }
 
@@ -879,8 +1556,17 @@ impl Controller {
 
     /// A request from a URL or the command line (ADR-016).
     fn remote(&mut self, request: Request, source: Source) -> Result<serde_json::Value, String> {
+        // `focal://quit` typed in a locked browser must do nothing (ADR-038).
+        self.engine.lock().check_request(&request)?;
         match request {
             Request::Status => {}
+            Request::Command(Command::Lock) => {
+                self.handle(Command::Lock, source);
+                if !self.engine.lock().locked() {
+                    let why = if owner::can_verify() { "there is no window in front" } else { "this Mac has no login password to unlock it with" };
+                    return Err(format!("could not lock: {why}"));
+                }
+            }
             // Reply first: quitting ends the process.
             Request::Command(Command::Quit) => DispatchQueue::main().exec_async(move || send(Command::Quit, source)),
             Request::Command(command) => self.handle(command, source),
@@ -944,6 +1630,60 @@ impl Controller {
             // Shown outside the app's state: see `panel_action`.
             PanelAction::PinPicker => return,
             PanelAction::UnpinAll => self.handle(Command::UnpinAll, Source::Menu),
+            PanelAction::ShowLock => {
+                let state = self.panel_state();
+                self.panel.show_section(&state, panel::Section::Lock);
+                return;
+            }
+            // Shown outside the app's state: see `panel_action`.
+            PanelAction::LockPicker => return,
+            PanelAction::PickLockWindow(i) => {
+                let Some(w) = self.lock_picker.get(i).cloned() else { return };
+                if !self.lock_choice.iter().any(|(id, _)| *id == w.id) {
+                    self.lock_choice.push((w.id, w.pid));
+                }
+            }
+            PanelAction::RemoveLockWindow(i) => {
+                if i < self.lock_choice.len() {
+                    self.lock_choice.remove(i);
+                }
+            }
+            PanelAction::LockStrict(strict) => {
+                // Asked where it is turned on (ADR-009): the system's own
+                // prompt, which opens System Settings.
+                if strict && !keyfilter::trusted() {
+                    keyfilter::ask();
+                }
+                let mut view = self.editable();
+                view.guest_lock.strict = strict;
+                self.change_settings(view);
+            }
+            PanelAction::LockTimeLimit(minutes) => {
+                let mut view = self.editable();
+                view.guest_lock.time_limit = minutes.clamp(0, settings::MAX_TIME_LIMIT);
+                self.change_settings(view);
+            }
+            PanelAction::OpenAccessibility => {
+                open_link("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
+                return;
+            }
+            PanelAction::OpenGuestWindow(pid) => self.open_guest_window(pid),
+            PanelAction::LockNow => {
+                if self.lock_choice.is_empty() {
+                    return;
+                }
+                self.handle(Command::LockWindows(self.lock_choice.clone()), Source::Menu);
+                if !self.engine.lock().locked() {
+                    let why = if !owner::can_verify() {
+                        "This Mac has no login password, so nothing could unlock it."
+                    } else {
+                        "None of the chosen windows is on this screen now."
+                    };
+                    panel::announce(self.mtm, why);
+                    log::info!("guest lock: not started: {why}");
+                }
+                return;
+            }
             PanelAction::More => {
                 let state = self.panel_state();
                 self.panel.show_more(&state);
@@ -1161,24 +1901,70 @@ impl Controller {
         let front = frontmost_app();
         let pid = self.own_pid;
         let pins: Vec<u64> = self.engine.pinned().iter().map(|(id, _)| *id).collect();
+        let locked: Vec<u64> = self.engine.lock().windows().iter().map(|(id, _)| *id).collect();
+        let chosen: Vec<u64> = self.lock_choice.iter().map(|(id, _)| *id).collect();
+        // In a lock, not on every look: there are ten a second, sixty while
+        // a locked window is dragged.
+        let now = self.now();
+        let check_closed = !self.engine.lock().locked() || now - self.closed_checked >= CLOSED_EVERY;
+        if check_closed {
+            self.closed_checked = now;
+        }
         self.queue.exec_async(move || {
             let obs = windowlist::observe(pid);
-            // Pinned windows that have closed: forget them.
-            let closed: Vec<u64> = pins.into_iter().filter(|id| !windowlist::window_exists(*id)).collect();
+            // Windows that have closed: pinned ones are forgotten, locked
+            // ones leave a covered place, chosen ones leave the card. One
+            // on screen exists; only the others need asking about (each
+            // asking is a round trip to the window server, S2).
+            let gone = |ids: Vec<u64>| -> Vec<u64> {
+                if !check_closed {
+                    return Vec::new();
+                }
+                ids.into_iter().filter(|id| !obs.stack.contains(id) && !windowlist::window_exists(*id)).collect()
+            };
+            let closed = gone(pins);
+            let closed_locked = gone(locked);
+            let closed_chosen = gone(chosen);
             DispatchQueue::main().exec_async(move || {
                 let again = with(|c| {
                     c.query_in_flight = false;
                     c.follow_mission_control(obs.mission_control);
+                    let was_sliding = c.sliding;
                     if c.wait_for_slide(&obs.desktop) {
+                        // During a lock, close the holes while a desktop
+                        // slides: on a display where the blur stays put they
+                        // would show the incoming desktop unblurred.
+                        if c.engine.lock().locked() && !c.engine.snapshot().windows.is_empty() {
+                            let mut closed = c.engine.snapshot().clone();
+                            closed.windows.clear();
+                            c.engine.observe(closed);
+                            c.render();
+                        }
                         return false;
                     }
+                    // During a lock, while Mission Control is open and just
+                    // after, windows are listed at their thumbnail sizes:
+                    // the holes keep the last real frames (Mission Control
+                    // doesn't move windows), and the blur stays hidden by
+                    // the system meanwhile.
+                    if c.engine.lock().locked() && (c.mission_control || c.now() < c.mission_control_closed + MC_SETTLE) {
+                        return false;
+                    }
+                    let locked = c.engine.lock().locked();
                     if std::mem::take(&mut c.space_changed) {
                         let now = c.now();
                         for d in &mut c.overlays {
                             if let Some(note) = d.follow_space(c.mtm, now, &obs.stack) {
                                 log::debug!("display {}: new Space, overlay {note}", d.display);
                             }
+                            if locked {
+                                d.blur_others();
+                            }
                         }
+                    }
+                    if locked && was_sliding {
+                        // Windows are still landing: look again shortly.
+                        c.observe_soon();
                     }
                     c.stack = obs.stack;
                     for id in closed {
@@ -1198,7 +1984,26 @@ impl Controller {
                         c.desktop_focus = None;
                     }
                     snapshot.desktop_focus = c.desktop_focus.clone();
+                    for id in closed_locked {
+                        log::debug!("a locked window closed; its place is covered");
+                        c.engine.locked_window_closed(id);
+                    }
+                    let chosen_before = c.lock_choice.len();
+                    c.lock_choice.retain(|(id, _)| !closed_chosen.contains(id));
                     c.engine.observe(snapshot);
+                    if locked {
+                        c.engine.set_lock_obstacles(dock_strips(c.mtm, &c.screens));
+                        // Apps the watchdog just told to hide are on their
+                        // way out: nothing of them is painted meanwhile.
+                        let now = c.now();
+                        c.engine.set_lock_leaving(c.hidden_apps.iter().filter(|(_, at)| now - at < HIDE_SETTLE).map(|(pid, _)| *pid).collect());
+                        c.watch_desktop();
+                    }
+                    let guest_shown = c.adopt_guest_window();
+                    if (c.lock_choice.len() != chosen_before || guest_shown) && c.panel.is_open() {
+                        let state = c.panel_state();
+                        c.panel.update(&state);
+                    }
                     c.render();
                     std::mem::take(&mut c.query_again)
                 });
@@ -1210,18 +2015,25 @@ impl Controller {
     }
 
     /// Build the menu of windows to pin, remembering what each item is.
-    fn window_menu(&mut self) -> Option<(Retained<objc2_app_kit::NSMenu>, Retained<objc2_app_kit::NSView>)> {
-        self.picker = self.window_choices();
-        let items: Vec<(String, Option<String>)> =
-            self.picker.iter().map(|w| (w.label.clone(), w.app.clone())).collect();
-        self.panel.window_menu(&items)
+    /// `for_lock`: the Guest Lock card's "Add a window…", else "Pin a window…".
+    fn window_menu(&mut self, for_lock: bool) -> Option<(Retained<objc2_app_kit::NSMenu>, Retained<objc2_app_kit::NSView>)> {
+        let items = if for_lock {
+            let chosen: Vec<u64> = self.lock_choice.iter().map(|(id, _)| *id).collect();
+            self.lock_picker = self.window_choices(&chosen);
+            &self.lock_picker
+        } else {
+            let pinned: Vec<u64> = self.engine.pinned().iter().map(|(id, _)| *id).collect();
+            self.picker = self.window_choices(&pinned);
+            &self.picker
+        };
+        let items: Vec<(String, Option<String>)> = items.iter().map(|w| (w.label.clone(), w.app.clone())).collect();
+        self.panel.window_menu(&items, for_lock)
     }
 
     /// Windows that can be pinned, not pinned yet: the windows on screen,
     /// by app and size. (Titles and minimised windows would need
     /// Accessibility or Screen Recording access; Focal asks for neither.)
-    fn window_choices(&self) -> Vec<WindowChoice> {
-        let pinned: Vec<u64> = self.engine.pinned().iter().map(|(id, _)| *id).collect();
+    fn window_choices(&self, exclude: &[u64]) -> Vec<WindowChoice> {
         let apps: Vec<(i32, String, Option<String>)> = NSWorkspace::sharedWorkspace()
             .runningApplications()
             .iter()
@@ -1236,7 +2048,7 @@ impl Controller {
         for w in &self.engine.snapshot().windows {
             // Slivers are parts of a window, not windows: a full-screen
             // browser lists its toolbar as separate 41 and 81 pt high strips.
-            if pinned.contains(&w.id) || w.frame.w < PICK_MIN || w.frame.h < PICK_MIN {
+            if exclude.contains(&w.id) || w.frame.w < PICK_MIN || w.frame.h < PICK_MIN {
                 continue;
             }
             let Some((pid, name, bundle)) = apps.iter().find(|(pid, _, _)| *pid == w.pid) else { continue };
@@ -1247,11 +2059,100 @@ impl Controller {
         out
     }
 
+    /// Windows that can be pinned: on screen, not pinned yet.
+    fn pin_choices(&self) -> Vec<WindowChoice> {
+        let pinned: Vec<u64> = self.engine.pinned().iter().map(|(id, _)| *id).collect();
+        self.window_choices(&pinned)
+    }
+
+    /// The Guest Lock card: the windows chosen, how it will lock, and a
+    /// word on any browser among them (ADR-038).
+    fn lock_panel(&self) -> panel::LockPanel {
+        let windows = self.describe_windows(&self.lock_choice);
+        let mut browsers = Vec::new();
+        for &(_, pid) in &self.lock_choice {
+            if browsers.iter().any(|b: &panel::BrowserNote| b.pid == pid) {
+                continue;
+            }
+            let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else { continue };
+            let Some(browser) = app.bundleIdentifier().and_then(|id| focal_core::lock::browser(&id.to_string())) else { continue };
+            browsers.push(panel::BrowserNote { pid, name: browser.name.to_string(), guest: browser.guest });
+        }
+        let lock = &self.engine.settings().guest_lock;
+        panel::LockPanel {
+            windows,
+            browsers,
+            strict: lock.strict,
+            // Asked only when it matters: a cheap check, but every redraw.
+            strict_allowed: !lock.strict || keyfilter::trusted(),
+            accessibility_holder: accessibility_holder(),
+            time_limit: lock.time_limit,
+            hotkey: lock_hint(),
+            waiting_for_guest: self.pending_guest.is_some(),
+        }
+    }
+
+    /// Open a Guest window of the browser `pid` belongs to (Chrome, Edge,
+    /// Brave): a blank profile, deleted when closed, so a guest can't
+    /// reach the owner's accounts through it. When it shows, it takes
+    /// that browser's place in the Guest Lock card.
+    fn open_guest_window(&mut self, pid: i32) {
+        let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else { return };
+        let Some(bundle) = app.bundleIdentifier().map(|b| b.to_string()) else { return };
+        if !focal_core::lock::browser(&bundle).is_some_and(|b| b.guest) {
+            return;
+        }
+        let known = self.engine.snapshot().windows.iter().filter(|w| w.pid == pid).map(|w| w.id).collect();
+        // A new instance hands `--guest` to the running browser and quits
+        // (as `open -n`); the window belongs to the running one.
+        match Process::new("/usr/bin/open").args(["-n", "-b", &bundle, "--args", "--guest"]).spawn() {
+            Ok(_) => {
+                log::info!("guest lock: asked {bundle} for a Guest window");
+                self.pending_guest = Some(PendingGuest { pid, known, until: self.now() + GUEST_WAIT });
+            }
+            Err(e) => log::error!("guest lock: could not ask {bundle} for a Guest window: {e}"),
+        }
+    }
+
+    /// After an observation: if the Guest window asked for has shown, it
+    /// takes the place of its browser's chosen windows. `true`: the
+    /// choice changed.
+    fn adopt_guest_window(&mut self) -> bool {
+        let Some(pending) = &self.pending_guest else { return false };
+        if self.now() > pending.until {
+            log::info!("guest lock: no Guest window showed within {GUEST_WAIT} s");
+            self.pending_guest = None;
+            return true;
+        }
+        let (pid, known) = (pending.pid, pending.known.clone());
+        let Some(new) = self
+            .engine
+            .snapshot()
+            .windows
+            .iter()
+            .find(|w| w.pid == pid && !known.contains(&w.id) && w.frame.w >= PICK_MIN && w.frame.h >= PICK_MIN)
+            .map(|w| w.id)
+        else {
+            return false;
+        };
+        self.pending_guest = None;
+        let at = self.lock_choice.iter().position(|(_, p)| *p == pid).unwrap_or(self.lock_choice.len());
+        self.lock_choice.retain(|(_, p)| *p != pid);
+        self.lock_choice.insert(at.min(self.lock_choice.len()), (new, pid));
+        log::info!("guest lock: the Guest window took its browser's place in the card");
+        panel::announce(self.mtm, "Guest window added to Guest Lock in place of the browser's other windows.");
+        true
+    }
+
     /// The pinned windows, with their apps' names and bundle IDs.
     fn pinned(&self) -> Vec<panel::Pinned> {
-        let mut list: Vec<panel::Pinned> = self
-            .engine
-            .pinned()
+        self.describe_windows(self.engine.pinned())
+    }
+
+    /// Windows as the panel lists them: their apps' names (numbered where
+    /// they read the same) and bundle IDs.
+    fn describe_windows(&self, windows: &[(u64, i32)]) -> Vec<panel::Pinned> {
+        let mut list: Vec<panel::Pinned> = windows
             .iter()
             .map(|&(id, pid)| {
                 let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid);
@@ -1371,6 +2272,9 @@ impl Controller {
         if std::mem::replace(&mut self.mission_control, open) == open {
             return;
         }
+        if !open {
+            self.mission_control_closed = self.now();
+        }
         log::debug!("Mission Control {}", if open { "opened: pausing the blur" } else { "closed" });
         let command = if open { Command::Suspend(Suspension::MissionControl) } else { Command::Resume(Suspension::MissionControl) };
         self.handle(command, Source::System);
@@ -1403,6 +2307,12 @@ impl Controller {
     }
 
     fn apply_settings_text(&mut self, text: &str) {
+        // A guest may reach the settings file through the locked window;
+        // what it says waits for the owner (ADR-038).
+        if self.engine.lock().defers_settings() {
+            self.held_settings = Some(text.to_string());
+            return;
+        }
         if let Some((s, r)) = controller::reload(&self.engine, text) {
             self.gestures.configure(&s.gestures);
             self.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile);
@@ -1473,6 +2383,9 @@ impl Controller {
         for d in &self.overlays {
             d.ensure_effect();
         }
+        if self.engine.lock().locked() {
+            self.lock_tick();
+        }
         self.request_observation();
     }
 
@@ -1480,6 +2393,12 @@ impl Controller {
     fn schedule_rebuild(&mut self, why: &str) {
         log::info!("{why}: rebuilding overlays");
         self.handle(Command::Suspend(Suspension::DisplayRebuild), Source::System);
+        // The barrier can't wait for the displays to settle: a display
+        // plugged in during a lock would be open until then.
+        if self.engine.lock().locked() {
+            self.screens = displays::screens(self.mtm);
+            self.request_observation();
+        }
         if let Some(t) = self.rebuild_timer.take() {
             t.invalidate();
         }
@@ -1541,6 +2460,7 @@ pub fn run() {
         overlays,
         space_changed: false,
         mission_control: false,
+        mission_control_closed: f64::NEG_INFINITY,
         sliding: false,
         drawn: None,
         frame_timer: None,
@@ -1581,7 +2501,27 @@ pub fn run() {
         phone_wanted: false,
         phone_timer: None,
         phone_names: std::collections::HashMap::new(),
+        barrier: Barrier::new(),
+        follow_timer: None,
+        held_settings: None,
+        lock_choice: Vec::new(),
+        lock_picker: Vec::new(),
+        pending_guest: None,
+        hidden_apps: Vec::new(),
+        reached_for: None,
+        watch_timer: None,
+        lock_started_at: f64::NEG_INFINITY,
+        bringing_back: None,
+        intruder: None,
+        guard: None,
+        screen_was_locked: false,
+        expiry_announced: false,
+        lock_away: false,
+        returned_at: f64::NEG_INFINITY,
+        closed_checked: f64::NEG_INFINITY,
     };
+    // The Mac adapter has a barrier and the system's unlock prompt.
+    controller.engine.allow_guest_lock();
     controller.update_sampler();
     controller.follow_phone();
     controller.engine.set_environment(display_environment());
@@ -1594,7 +2534,11 @@ pub fn run() {
     let ws = NSWorkspace::sharedWorkspace().notificationCenter();
     let default = NSNotificationCenter::defaultCenter();
     let refresh = || {
-        with(Controller::request_observation);
+        with(|c| {
+            // First, and at once: a guest lock's watchdog (ADR-038).
+            c.watch_front();
+            c.request_observation();
+        });
     };
     let _observers = unsafe {
         [
@@ -1633,6 +2577,17 @@ pub fn run() {
             }),
             // Light or dark mode changed (by hand or on a schedule). The
             // app's appearance follows on the next turn, so read it then.
+            // The system's lock screen coming up and being passed: the
+            // fallback way to end a guest lock (ADR-038). Any process can
+            // post these names, so they only prompt a look at the window
+            // server's own record (`check_screen_lock`), which a guest
+            // can't write; `TICK` looks too.
+            observe(&NSDistributedNotificationCenter::defaultCenter(), ns_string!("com.apple.screenIsLocked"), || {
+                with(Controller::check_screen_lock);
+            }),
+            observe(&NSDistributedNotificationCenter::defaultCenter(), ns_string!("com.apple.screenIsUnlocked"), || {
+                with(Controller::check_screen_lock);
+            }),
             observe(&NSDistributedNotificationCenter::defaultCenter(), ns_string!("AppleInterfaceThemeChangedNotification"), || {
                 DispatchQueue::main().exec_async(|| {
                     with(Controller::environment_changed);
@@ -1647,6 +2602,18 @@ pub fn run() {
         NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown, &left_clicks),
         NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::RightMouseDown, &right_clicks),
     ];
+    // Clicks on Focal's own windows: during a guest lock, a click catcher
+    // asks for the owner. Passed on unchanged.
+    let own_clicks = RcBlock::new(|e: NonNull<NSEvent>| -> *mut NSEvent {
+        lock_click(unsafe { e.as_ref() }.windowNumber());
+        e.as_ptr()
+    });
+    let _own_click_monitor = unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(
+            NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown,
+            &own_clicks,
+        )
+    };
     remote::listen(focal_core::remote::socket_path(), run_remote);
     let tick = RcBlock::new(|_t: NonNull<NSTimer>| {
         with(Controller::tick);
