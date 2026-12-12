@@ -6,6 +6,11 @@
 //! The protocol is the macOS socket's: one JSON line each way. The request
 //! is `{"command":"blur/40"}`; the reply is `{"ok":true,"status":{…}}` or
 //! `{"ok":false,"error":"…"}`.
+//!
+//! The settings window, a process of its own, asks over the same pipe for
+//! what its Phone page shows (ADR-037): `{"phone":"panel"}`, or `pair`,
+//! `allow`, `deny`, `cancel` or `remove` (with `"index"`), each answered
+//! with `{"ok":true,"phone":{…}}`.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
@@ -38,9 +43,17 @@ pub const WM_REMOTE_QUIT: u32 = WM_APP + 3;
 /// How long the controller may take to answer.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// What a client asks.
+pub enum Ask {
+    /// A command, from the command line or a URL.
+    Request(Request),
+    /// The settings window's Phone page: what to show, or a click there.
+    Phone { op: String, index: Option<usize> },
+}
+
 /// One request on its way to the controller, and where its answer goes.
 pub struct Job {
-    pub request: Request,
+    pub ask: Ask,
     pub source: Source,
     pub reply: Sender<Result<Value, String>>,
 }
@@ -141,10 +154,18 @@ fn serve(pipe: HANDLE, main: isize) {
 }
 
 fn answer(line: &str, main: isize) -> Value {
-    let command = match serde_json::from_str::<Value>(line) {
-        Ok(v) => v.get("command").and_then(Value::as_str).map(str::to_string),
-        Err(_) => None,
-    };
+    let parsed = serde_json::from_str::<Value>(line).unwrap_or(Value::Null);
+    if let Some(op) = parsed.get("phone").and_then(Value::as_str) {
+        let index = parsed.get("index").and_then(Value::as_u64).map(|i| i as usize);
+        let (tx, rx) = mpsc::channel();
+        post(main, Box::new(Job { ask: Ask::Phone { op: op.to_string(), index }, source: Source::Menu, reply: tx }));
+        return match rx.recv_timeout(ANSWER_TIMEOUT) {
+            Ok(Ok(phone)) => json!({ "ok": true, "phone": phone }),
+            Ok(Err(e)) => json!({ "ok": false, "error": e }),
+            Err(_) => json!({ "ok": false, "error": "Focal is busy; try again" }),
+        };
+    }
+    let command = parsed.get("command").and_then(Value::as_str).map(str::to_string);
     let Some(command) = command else {
         return json!({ "ok": false, "error": "expected {\"command\": \"…\"}" });
     };
@@ -158,7 +179,7 @@ fn answer(line: &str, main: isize) -> Value {
         log::info!("{}: {command}", if source == Source::Url { "url" } else { "command line" });
     }
     let (tx, rx) = mpsc::channel();
-    post(main, Box::new(Job { request, source, reply: tx }));
+    post(main, Box::new(Job { ask: Ask::Request(request), source, reply: tx }));
     match rx.recv_timeout(ANSWER_TIMEOUT) {
         Ok(Ok(status)) => json!({ "ok": true, "status": status }),
         Ok(Err(e)) => json!({ "ok": false, "error": e }),

@@ -52,11 +52,10 @@ pub struct Server {
 
 impl Server {
     /// Listen on `port`, on every address. The IPv6 socket takes IPv4 too
-    /// on macOS and Linux; on Windows it takes IPv6 only, so Windows will
-    /// need a second socket (or `IPV6_V6ONLY` off) when it gets the remote.
+    /// on macOS and Linux; on Windows it takes IPv6 only unless told
+    /// otherwise (`dual_stack`).
     pub fn start(port: u16, handler: Handler, networks: Networks) -> std::io::Result<Server> {
-        let listener = TcpListener::bind(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)))
-            .or_else(|_| TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))))?;
+        let listener = bind(port)?;
         let local = listener.local_addr()?;
         let port = local.port();
         let loopback = if local.is_ipv6() {
@@ -107,6 +106,38 @@ impl Server {
             let _ = t.join();
         }
         log::info!("phone: stopped listening");
+    }
+}
+
+fn bind(port: u16) -> std::io::Result<TcpListener> {
+    #[cfg(windows)]
+    if let Ok(listener) = dual_stack(port) {
+        return Ok(listener);
+    }
+    TcpListener::bind(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)))
+        .or_else(|_| TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))))
+}
+
+/// One IPv6 socket that takes IPv4 too (`IPV6_V6ONLY` off), as macOS's
+/// does by default. IPv4 peers then arrive as `::ffff:a.b.c.d`.
+#[cfg(windows)]
+fn dual_stack(port: u16) -> std::io::Result<TcpListener> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let socket = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
+    socket.set_only_v6(false)?;
+    socket.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)).into())?;
+    socket.listen(16)?;
+    Ok(socket.into())
+}
+
+/// The page, telling it which system it runs on: the words differ
+/// ("your PC", Ctrl and Alt), and it has to know before pairing, when it
+/// has no state yet. On the Mac it goes out as it is.
+fn page() -> std::borrow::Cow<'static, str> {
+    if cfg!(windows) {
+        std::borrow::Cow::Owned(PAGE.replacen("<html lang=\"en\">", "<html lang=\"en\" data-platform=\"windows\">", 1))
+    } else {
+        std::borrow::Cow::Borrowed(PAGE)
     }
 }
 
@@ -271,7 +302,7 @@ fn route(request: &Request, handler: &Handler, peer: IpAddr) -> (u16, &'static s
         );
     }
     match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/" | "/index.html") => (200, "text/html; charset=utf-8", PAGE.as_bytes().to_vec()),
+        ("GET", "/" | "/index.html") => (200, "text/html; charset=utf-8", page().as_bytes().to_vec()),
         (
             "GET",
             "/icon.png"
@@ -359,6 +390,12 @@ mod tests {
 
     fn read(text: &str) -> Result<Request, (u16, &'static str)> {
         read_request(&mut BufReader::new(text.as_bytes()))
+    }
+
+    #[test]
+    fn page_says_its_platform() {
+        assert!(PAGE.contains("<html lang=\"en\">"), "page() looks for this tag");
+        assert_eq!(page().contains("data-platform=\"windows\""), cfg!(windows));
     }
 
     #[test]
@@ -547,5 +584,22 @@ mod tests {
         assert!(api.ends_with("{\"ok\":true}"), "{api}");
         server.stop();
         assert!(TcpStream::connect(at).is_err());
+    }
+
+    /// One socket answers IPv4 and IPv6, on Windows as on the Mac: a
+    /// phone may come over either.
+    #[test]
+    fn takes_ipv4_and_ipv6() {
+        let handler: Handler = Arc::new(|_, _, _| (200, "{}".into()));
+        let server = Server::start(0, handler, Arc::new(Vec::new)).unwrap();
+        let port = server.port();
+        for at in [SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SocketAddr::from((Ipv6Addr::LOCALHOST, port))] {
+            let mut s = TcpStream::connect(at).unwrap_or_else(|e| panic!("{at}: {e}"));
+            s.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).unwrap();
+            assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{at}: {out}");
+        }
+        server.stop();
     }
 }

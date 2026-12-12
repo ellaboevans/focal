@@ -15,12 +15,15 @@ Please treat these as security reports, not ordinary bugs:
   Accessibility, Automation, …) without the user opting in and being told why.
 - Any network connection made by the app or one of its dependencies, other than
   the update check and the phone remote.
-- The phone remote (More settings › Phone): any way to send it a command or read
+- The phone remote (More settings › Phone on macOS, Settings › Phone on
+  Windows): any way to send it a command or read
   its replies without a phone the user allowed, to reach it from outside the
   local network while it's on, to make it listen while it's off, or to make it
   do more than the panel can (quit Focal, run something, read a file).
   That includes getting linked as a paired phone (ADR-037) without sharing
-  its network address while it is in use.
+  its network address while it is in use. On Windows, a way to make Focal's
+  firewall rule allow more than `focal.exe` on its port, from the local
+  subnet, on Private networks.
 - Guest Lock (ADR-038), within what it promises: any way for someone at the
   keyboard to end or change a lock through Focal itself (the `focal://` URL
   scheme, the CLI, a paired phone, the settings file, the menu, the panel, a

@@ -29,6 +29,8 @@ use windows::core::{HSTRING, w};
 use crate::env::Preferences;
 use crate::windowlist;
 
+mod phone;
+
 slint::slint! {
     #[edition = "1.19"]
     import { Slider, Switch, ComboBox, Button, LineEdit, ScrollView, Palette } from "std-widgets.slint";
@@ -42,6 +44,13 @@ slint::slint! {
         open: bool,
         // "Add an app…", then the running apps not in it.
         choices: [string],
+    }
+
+    // A paired phone as the Phone page lists it.
+    export struct PhoneDevice {
+        name: string,
+        // When it was last used, as words.
+        used: string,
     }
 
     // One setting: its name (and a line about it) on the left, its
@@ -276,6 +285,22 @@ slint::slint! {
         in-out property <bool> launch-at-login;
         in-out property <bool> check-for-updates;
         in-out property <int> tray-click;
+        // The Phone page (ADR-037), from the running Focal.
+        in-out property <bool> phone-remote;
+        in property <bool> phone-listening;
+        // What stands in the way, and the button that helps: "rule" (add
+        // the firewall rule), "network" (network settings) or "".
+        in property <string> phone-problem;
+        in property <string> phone-fix;
+        // 0: nothing on show, 1: the QR code, 2: a phone asks.
+        in property <int> phone-pairing;
+        in property <image> phone-qr;
+        in property <string> phone-qr-text;
+        in property <string> phone-asking;
+        in property <string> phone-code;
+        in property <[PhoneDevice]> phone-devices;
+        in property <bool> phone-rule-left;
+        in property <bool> phone-busy;
         // SHORTCUTS: the four in order, and which one is listening (-1: none).
         in property <[string]> shortcuts;
         in-out property <int> recording: -1;
@@ -306,8 +331,12 @@ slint::slint! {
         callback edit-file();
         callback show-log();
         callback check-updates();
+        callback phone-shown();
+        callback phone(string, int);
+        callback phone-firewall(string);
+        callback open-network-settings();
 
-        property <[string]> pages: ["Look", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Apps", "General", "About"];
+        property <[string]> pages: ["Look", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Apps", "General", "Phone", "About"];
 
         keys := FocusScope {
             key-pressed(event) => {
@@ -337,6 +366,7 @@ slint::slint! {
                             root.page = i;
                             root.recording = -1;
                             if i == 5 { root.refresh-running(); }
+                            if i == 7 { root.phone-shown(); }
                         }
                     }
                     Rectangle {}
@@ -622,6 +652,130 @@ slint::slint! {
                     }
 
                     if root.page == 7: Page {
+                        heading: "Phone";
+                        Card {
+                            title: "CONTROL FROM YOUR PHONE";
+                            SwitchRow {
+                                title: "Control from your phone";
+                                detail: "Over this network only, never the internet";
+                                checked <=> root.phone-remote;
+                                edited => { root.edited(); root.phone-shown(); }
+                            }
+                            if root.phone-remote && root.phone-problem != "": VerticalLayout {
+                                spacing: 8px;
+                                padding-top: 4px;
+                                padding-bottom: 6px;
+                                Text {
+                                    text: root.phone-problem;
+                                    font-size: 13px;
+                                    color: Palette.color-scheme == ColorScheme.dark ? #ffa36b : #b34700;
+                                    wrap: word-wrap;
+                                }
+                                if root.phone-fix == "rule": HorizontalLayout {
+                                    alignment: start;
+                                    Button {
+                                        text: "Allow through firewall…";
+                                        primary: true;
+                                        enabled: !root.phone-busy;
+                                        accessible-description: "Windows asks for an administrator's permission";
+                                        clicked => { root.phone-firewall("add"); }
+                                    }
+                                }
+                                if root.phone-fix == "network": HorizontalLayout {
+                                    alignment: start;
+                                    Button { text: "Open network settings"; clicked => { root.open-network-settings(); } }
+                                }
+                            }
+                            if root.phone-remote && root.phone-listening && root.phone-pairing == 0: Row {
+                                title: "Pair a phone";
+                                detail: "Then use the page it opens to turn the blur on and off and change the look. The phone needs to be on the same Wi-Fi as this PC.";
+                                Button {
+                                    text: "Pair a phone…";
+                                    accessible-description: "Shows a code to scan with your phone";
+                                    clicked => { root.phone("pair", 0); }
+                                }
+                            }
+                            if root.phone-remote && root.phone-listening && root.phone-pairing == 1: VerticalLayout {
+                                spacing: 10px;
+                                padding-top: 8px;
+                                padding-bottom: 6px;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 232px;
+                                        height: 232px;
+                                        border-radius: 12px;
+                                        clip: true;
+                                        background: white;
+                                        Image {
+                                            source: root.phone-qr;
+                                            width: 232px;
+                                            height: 232px;
+                                            image-fit: contain;
+                                            accessible-role: image;
+                                            accessible-label: "Pairing code. Scan it with your phone's camera";
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: root.phone-qr-text;
+                                    font-size: 12px;
+                                    opacity: 0.7;
+                                    wrap: word-wrap;
+                                    horizontal-alignment: center;
+                                }
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Button { text: "Cancel"; clicked => { root.phone("cancel", 0); } }
+                                }
+                            }
+                            if root.phone-remote && root.phone-listening && root.phone-pairing == 2: VerticalLayout {
+                                spacing: 6px;
+                                padding-top: 8px;
+                                padding-bottom: 6px;
+                                Text { text: root.phone-asking; font-size: 14px; font-weight: 600; wrap: word-wrap; horizontal-alignment: center; }
+                                Text {
+                                    text: root.phone-code;
+                                    font-size: 34px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    accessible-label: "Code " + root.phone-code;
+                                }
+                                Text { text: "Allow it only if your phone shows the same code."; font-size: 12px; opacity: 0.7; horizontal-alignment: center; }
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 8px;
+                                    padding-top: 4px;
+                                    Button { text: "Deny"; clicked => { root.phone("deny", 0); } }
+                                    Button { text: "Allow"; primary: true; clicked => { root.phone("allow", 0); } }
+                                }
+                            }
+                            if !root.phone-remote && root.phone-rule-left: Row {
+                                title: "Firewall rule";
+                                detail: "Focal's rule in Windows Firewall is still there, ready for when you turn this on again";
+                                Button {
+                                    text: "Remove the rule…";
+                                    enabled: !root.phone-busy;
+                                    accessible-description: "Windows asks for an administrator's permission";
+                                    clicked => { root.phone-firewall("remove"); }
+                                }
+                            }
+                        }
+                        if root.phone-remote && root.phone-devices.length > 0: Card {
+                            title: "PAIRED PHONES";
+                            for device[i] in root.phone-devices: Row {
+                                title: device.name;
+                                detail: device.used;
+                                Button {
+                                    text: "Remove";
+                                    accessible-label: "Remove " + device.name;
+                                    clicked => { root.phone("remove", i); }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.page == 8: Page {
                         heading: "About";
                         Card {
                             title: "FOCAL";
@@ -894,6 +1048,7 @@ fn connect(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         open_in_notepad(&local.join("Focal").join("focal.log"));
     });
     ui.on_check_updates(check_updates);
+    phone::connect(ui);
 }
 
 /// Take `next` as the settings: validate, show, and write it shortly.
@@ -993,6 +1148,7 @@ fn push(ui: &SettingsWindow, s: &State) {
     ui.set_launch_at_login(view.general.launch_at_login);
     ui.set_check_for_updates(view.general.check_for_updates);
     ui.set_tray_click((view.general.menu_bar_click == ClickAction::Menu) as i32);
+    ui.set_phone_remote(view.general.phone_remote);
     let h = &view.hotkeys;
     let shortcuts: Vec<SharedString> = [&h.toggle, &h.ignore_app, &h.settings, &h.pin].iter().map(|t| shortcut_text(t).into()).collect();
     ui.set_shortcuts(ModelRc::new(VecModel::from(shortcuts)));
@@ -1044,6 +1200,7 @@ fn read(ui: &SettingsWindow, view: &mut Settings) {
     view.general.launch_at_login = ui.get_launch_at_login();
     view.general.check_for_updates = ui.get_check_for_updates();
     view.general.menu_bar_click = if ui.get_tray_click() == 1 { ClickAction::Menu } else { ClickAction::Toggle };
+    view.general.phone_remote = ui.get_phone_remote();
 }
 
 const EDGES: [Edge; 5] = [Edge::None, Edge::Top, Edge::Bottom, Edge::Left, Edge::Right];

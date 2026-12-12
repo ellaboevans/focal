@@ -69,7 +69,7 @@ pub struct General {
     /// package manager updates Focal.
     pub check_for_updates: bool,
     /// Take commands from a paired phone on the same network (ADR-037).
-    /// Off by default; macOS only for now.
+    /// Off by default; macOS and Windows.
     pub phone_remote: bool,
 }
 
@@ -571,6 +571,7 @@ pub const DEFAULT_FILE: &str = default_file!(
     r##"menu_bar_click = "toggle"   # left click on the tray icon: "toggle" or "menu"
 app_strip = true            # list the apps behind the blur in a strip on it; click one to bring it forward
 check_for_updates = true    # look for a new version once a day; nothing installs until you click
+phone_remote = false        # true: a phone you paired can control Focal over this network (Settings › Phone)
 "##,
     r##"# Apps that switch the blur off while they are in front (program file names).
 ignored_apps = ["explorer.exe"]
@@ -785,8 +786,8 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     if cfg!(any(target_os = "macos", windows)) {
         set("general", "check_for_updates", s.general.check_for_updates.into())?;
     }
-    // Only the Mac has the phone remote so far.
-    if cfg!(target_os = "macos") {
+    // Linux has no phone remote yet.
+    if cfg!(any(target_os = "macos", windows)) {
         set("general", "phone_remote", s.general.phone_remote.into())?;
     }
     let looks: &[(&str, &Effect)] = if dark_table { &[("effect", &s.effect), ("dark", &s.dark)] } else { &[("effect", &s.effect)] };

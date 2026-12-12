@@ -100,6 +100,8 @@ Pair once. After that, opening Focal anywhere else on the phone (Safari from the
 
 It follows your phone's light or dark mode and text size, and works with VoiceOver. It's off until you turn it on. Phone and Mac talk directly over your network, encrypted; nothing goes through the internet, and the phone needs to be on the same Wi-Fi. While it's on, Focal listens on port 7419 and answers only phones you allowed. A phone can't quit Focal or turn the remote off. Remove a phone in the same card on the Mac, or with **Forget this Mac** on the phone. How it works and why: [ADR-037](docs/adr/ADR-037-phone-remote-on-the-local-network.md).
 
+**On Windows**, it's in Settings › Phone. The first time, click **Allow through firewall…** and approve Windows' administrator prompt: it adds one rule that lets phones reach Focal on its port, on private networks only. If Windows calls your home Wi-Fi a public network, the page links to network settings so you can make it private.
+
 ## Windows
 
 Focal for Windows 11 (version 22H2 or later) is a beta. It has the same blur strength, tint, monochrome, gradient, textures and dark-mode look as the Mac version. It also has the same gestures (shake, Shift-shake, Corner Peek, the sweep from the pointer, clicking the desktop) and hides the blur while you drag. App-wide focus, app groups, pinned windows, ignored apps, the `focal` command and `focal://` links all work too.

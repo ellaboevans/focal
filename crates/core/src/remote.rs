@@ -356,7 +356,9 @@ pub const HELP: &str = help!(
     "  ignore <program.exe>       ignore an app by its program file name
                              (unignore too)
 ",
-    ""
+    "  phone on|off|toggle        let a paired phone control Focal over this
+                             network (pair it in Settings › Phone)
+"
 );
 
 /// The command line's help.
