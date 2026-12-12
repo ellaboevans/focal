@@ -87,7 +87,7 @@ The same commands work as URLs, with `/` between words: `open focal://blur/40`, 
 
 ### From your phone (beta)
 
-Turn on **Control from your phone** in More settings › Phone (or `focal phone on`), choose **Pair a phone…**, and scan the code with your phone's camera. Check that both screens show the same four digits, then click **Allow**.
+Turn on **Control from your phone** in More settings › Phone (or `focal phone on`), choose **Pair a phone…**, and scan the code with your phone's camera. Check that both screens show the same four digits, then click **Allow**. If the page doesn't open (some browsers, such as Chrome on Android, can't find `.local` names), choose **Use Address** for a code that opens the computer's IP address instead.
 
 The page that opens is a small app with everything the panel has, in four tabs:
 

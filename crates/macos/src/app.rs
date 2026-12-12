@@ -156,6 +156,8 @@ struct Controller {
     phone: focal_core::phone::Phone,
     phone_server: Option<focal_core::phone::http::Server>,
     phone_error: Option<String>,
+    /// The pairing code opens this Mac's IP address, not its `.local` name.
+    phone_by_address: bool,
     phone_wanted: bool,
     /// Redraws the panel when a pairing code runs out.
     phone_timer: Option<Retained<NSTimer>>,
@@ -852,6 +854,7 @@ impl Controller {
             error: self.phone_error.clone(),
             host: if listening { phone::host_name() } else { None },
             address: if listening { phone::address() } else { None },
+            by_address: self.phone_by_address,
             view: self.phone.view(std::time::Instant::now(), unix_now()),
         }
     }
@@ -1721,6 +1724,8 @@ impl Controller {
                 return;
             }
             PanelAction::PhonePair => {
+                // Each code starts with the name, which survives a new address.
+                self.phone_by_address = false;
                 if let Err(e) = self.phone.start_pairing(std::time::Instant::now()) {
                     log::error!("phone: {e}");
                 }
@@ -1733,6 +1738,7 @@ impl Controller {
             }
             PanelAction::PhoneDeny => self.phone.deny(),
             PanelAction::PhoneCancel => self.phone.cancel_pairing(),
+            PanelAction::PhoneUseAddress(on) => self.phone_by_address = on,
             PanelAction::PhoneRemove(i) => self.phone.remove(i),
             PanelAction::FollowCreator => {
                 self.panel.close();
@@ -2498,6 +2504,7 @@ pub fn run() {
         phone: focal_core::phone::Phone::load(focal_core::phone::devices_path()),
         phone_server: None,
         phone_error: None,
+        phone_by_address: false,
         phone_wanted: false,
         phone_timer: None,
         phone_names: std::collections::HashMap::new(),

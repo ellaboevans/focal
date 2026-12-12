@@ -5,7 +5,7 @@
 //! removed by `focal.exe --firewall add|remove`, run with Windows'
 //! administrator prompt.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +32,8 @@ thread_local! {
     static TIMER: slint::Timer = slint::Timer::default();
     /// The QR code on show, and the address it is for.
     static QR: RefCell<Option<(String, Image)>> = const { RefCell::new(None) };
+    /// The code on show opens the PC's address, not its `.local` name.
+    static BY_ADDRESS: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(super) fn connect(ui: &SettingsWindow) {
@@ -62,6 +64,13 @@ pub(super) fn connect(ui: &SettingsWindow) {
                 ask(&weak2, &busy, "panel", 0);
             });
         });
+    });
+
+    let weak = ui.as_weak();
+    let busy = asking.clone();
+    ui.on_phone_switch(move || {
+        BY_ADDRESS.with(|b| b.set(!b.get()));
+        ask(&weak, &busy, "panel", 0);
     });
 
     ui.on_open_network_settings(|| shell_open("ms-settings:network-status"));
@@ -138,11 +147,22 @@ fn show(ui: &SettingsWindow, answer: Result<Value, String>) {
     ui.set_phone_fix(fix.into());
 
     let pairing = &p["pairing"];
-    if let Some(url) = pairing["url"].as_str() {
+    if let Some(name_url) = pairing["url"].as_str() {
+        // Some browsers can't look up `.local` names: the page can show
+        // a code for the address instead.
+        let address_url = pairing["address_url"].as_str();
+        let by_address = address_url.is_some() && BY_ADDRESS.with(Cell::get);
+        let url = if by_address { address_url.unwrap_or(name_url) } else { name_url };
         ui.set_phone_pairing(1);
         ui.set_phone_qr(qr(url));
         let place = url.trim_start_matches("http://").split('/').next().unwrap_or_default();
-        ui.set_phone_qr_text(format!("Scan this with your phone's camera. It works once, for 5 minutes, and opens {place}.").into());
+        let (more, other) = match (address_url.is_some(), by_address) {
+            (true, false) => (" If the page doesn't open, choose Use Address.", "Use Address"),
+            (true, true) => (" If this PC's address changes, the phone has to pair again.", "Use Name"),
+            _ => ("", ""),
+        };
+        ui.set_phone_qr_text(format!("Scan this with your phone's camera. It works once, for 5 minutes, and opens {place}.{more}").into());
+        ui.set_phone_other(other.into());
     } else if pairing["code"].is_string() {
         ui.set_phone_pairing(2);
         ui.set_phone_asking(format!("“{}” wants to control Focal", text(&pairing["name"])).into());
@@ -150,6 +170,10 @@ fn show(ui: &SettingsWindow, answer: Result<Value, String>) {
         ui.set_phone_code(code.chars().map(String::from).collect::<Vec<_>>().join(" ").into());
     } else {
         ui.set_phone_pairing(0);
+    }
+    // Each new code starts with the name.
+    if pairing["url"].is_null() {
+        BY_ADDRESS.with(|b| b.set(false));
     }
 
     let devices: Vec<PhoneDevice> = p["devices"]

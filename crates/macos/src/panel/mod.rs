@@ -103,6 +103,9 @@ pub enum PanelAction {
     PhoneDeny,
     /// Stop showing the pairing code.
     PhoneCancel,
+    /// Show the pairing code for this Mac's IP address (true) or its
+    /// `.local` name (false): some browsers can't look up `.local` names.
+    PhoneUseAddress(bool),
     /// Forget the paired phone at this place in the list.
     PhoneRemove(usize),
     /// The quick page's Guest Lock tile: open More settings at its card.
@@ -194,6 +197,8 @@ pub struct PhonePanel {
     /// Where a phone finds this Mac: its `.local` name and its address.
     pub host: Option<String>,
     pub address: Option<String>,
+    /// The code shown opens the address, not the name.
+    pub by_address: bool,
     pub view: focal_core::phone::View,
 }
 
@@ -452,6 +457,11 @@ define_class!(
         #[unsafe(method(phoneCancel:))]
         fn phone_cancel(&self, _s: Option<&AnyObject>) {
             app::panel_action(PanelAction::PhoneCancel);
+        }
+        /// Tagged 1 for the address, 0 for the name.
+        #[unsafe(method(phoneUseAddress:))]
+        fn phone_use_address(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::PhoneUseAddress(sender.is_some_and(|b| b.tag() == 1)));
         }
         #[unsafe(method(phoneRemove:))]
         fn phone_remove(&self, sender: Option<&NSButton>) {

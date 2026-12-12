@@ -1010,9 +1010,15 @@ impl Controller {
         let address = if listening { phone::address() } else { None };
         let view = self.phone.view(Instant::now(), unix_now());
         let pairing = match &view.pairing {
-            Some(PairingView::Code(secret)) => match host.as_ref().or(address.as_ref()) {
-                Some(h) => json!({ "url": focal_core::phone::pairing_url(h, secret) }),
-                None => serde_json::Value::Null,
+            // The `.local` name first: it survives a new address. Some
+            // browsers can't look it up, so the page can offer the address.
+            Some(PairingView::Code(secret)) => match (&host, &address) {
+                (Some(h), a) => json!({
+                    "url": focal_core::phone::pairing_url(h, secret),
+                    "address_url": a.as_ref().map(|a| focal_core::phone::pairing_url(a, secret)),
+                }),
+                (None, Some(a)) => json!({ "url": focal_core::phone::pairing_url(a, secret) }),
+                (None, None) => serde_json::Value::Null,
             },
             Some(PairingView::Asking { name, code }) => json!({ "name": name, "code": code }),
             None => serde_json::Value::Null,
