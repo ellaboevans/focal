@@ -27,7 +27,26 @@ pub struct Settings {
     pub gestures: Gestures,
     pub rules: Rules,
     pub hotkeys: Hotkeys,
+    /// Guest Lock (ADR-038). macOS only for now.
+    pub guest_lock: LockSettings,
 }
+
+/// How a guest lock locks (ADR-038). Which windows is chosen each time,
+/// never saved: window IDs don't outlive a session.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LockSettings {
+    /// Also drop the keyboard shortcuts that switch apps or open
+    /// something new. Needs Accessibility; without it the lock is Basic.
+    pub strict: bool,
+    /// Minutes until the locked windows are covered too, until the owner
+    /// unlocks. 0: no limit.
+    pub time_limit: i64,
+}
+
+/// The longest time limit, in minutes: a day.
+pub const MAX_TIME_LIMIT: i64 = 24 * 60;
+
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -42,7 +61,8 @@ pub struct General {
     /// How the blur comes and goes when it turns on or off (F11).
     pub reveal: Reveal,
     /// Show the apps behind the blur in a strip on it; a click brings one
-    /// forward (ADR-035). macOS and Windows.
+    /// forward (ADR-035). macOS and Windows; on by default there since
+    /// 2026-12-12. Linux has no strip, so it is off there.
     pub app_strip: bool,
     /// Look for a new version once a day and say when one is out (ADR-036).
     /// Nothing installs without a click. macOS and Windows; on Linux the
@@ -229,6 +249,7 @@ impl Default for Settings {
             gestures: Gestures::default(),
             rules: Rules::default(),
             hotkeys: Hotkeys::default(),
+            guest_lock: LockSettings::default(),
         }
     }
 }
@@ -259,7 +280,7 @@ impl Effect {
 
 impl Default for General {
     fn default() -> Self {
-        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle, dark_look: false, reveal: Reveal::Fade, app_strip: false, check_for_updates: true, phone_remote: false }
+        Self { start_enabled: true, launch_at_login: false, menu_bar_click: ClickAction::Toggle, dark_look: false, reveal: Reveal::Fade, app_strip: cfg!(any(target_os = "macos", windows)), check_for_updates: true, phone_remote: false }
     }
 }
 
@@ -338,6 +359,7 @@ impl Settings {
             ("gradient.reach", &mut self.gradient.reach, 0, 100),
             ("gradient.softness", &mut self.gradient.softness, 0, 100),
             ("gestures.sensitivity", &mut self.gestures.sensitivity, 1, 10),
+            ("guest_lock.time_limit", &mut self.guest_lock.time_limit, 0, MAX_TIME_LIMIT),
         ] {
             let clamped = (*value).clamp(lo, hi);
             if clamped != *value {
@@ -466,7 +488,7 @@ pub fn parse(text: &str) -> Result<(Settings, Resolved, Vec<String>), String> {
 /// The settings file's text, with the lines that differ per platform
 /// filled in (a macro, so the result stays a `&'static str`).
 macro_rules! default_file {
-    ($menu:literal, $ignored:literal, $groups:literal, $hotkeys:literal) => {
+    ($menu:literal, $ignored:literal, $groups:literal, $hotkeys:literal, $lock:literal) => {
         concat!(r##"# Focal settings. Saved changes apply immediately.
 version = 1
 
@@ -510,7 +532,7 @@ corner_peek = "off"         # push the pointer into this corner to peek: "off", 
 "##, $groups, r##"groups = []
 
 [hotkeys]
-"##, $hotkeys, r##""##)
+"##, $hotkeys, $lock)
     };
 }
 
@@ -518,7 +540,7 @@ corner_peek = "off"         # push the pointer into this corner to peek: "off", 
 #[cfg(target_os = "macos")]
 pub const DEFAULT_FILE: &str = default_file!(
     r##"menu_bar_click = "toggle"   # left click on the menu-bar icon: "toggle" or "menu"
-app_strip = false           # true: list the apps behind the blur in a strip on it; click one to bring it forward
+app_strip = true            # list the apps behind the blur in a strip on it; click one to bring it forward
 check_for_updates = true    # look for a new version once a day; nothing installs until you click
 phone_remote = false        # true: a phone you paired can control Focal over this network (More settings › Phone)
 "##,
@@ -532,6 +554,14 @@ toggle = "ctrl+alt+cmd+f"
 ignore_app = "ctrl+alt+cmd+e"
 settings = "ctrl+alt+cmd+comma"
 pin = "ctrl+alt+cmd+p"          # pin the window in front so it stays sharp, or unpin it
+"##,
+    r##"
+[guest_lock]
+# Lock the Mac to chosen windows until you unlock with Touch ID or your password:
+# More settings › Guest Lock, or ctrl+alt+cmd+l for the window in front. A privacy
+# lock for guests you trust, not a security boundary.
+strict = false              # true: also block app switching, Spotlight and the app's shortcuts (needs Accessibility)
+time_limit = 0              # minutes until the locked windows are covered too; 0: no limit
 "##
 );
 
@@ -539,7 +569,7 @@ pin = "ctrl+alt+cmd+p"          # pin the window in front so it stays sharp, or 
 #[cfg(windows)]
 pub const DEFAULT_FILE: &str = default_file!(
     r##"menu_bar_click = "toggle"   # left click on the tray icon: "toggle" or "menu"
-app_strip = false           # true: list the apps behind the blur in a strip on it; click one to bring it forward
+app_strip = true            # list the apps behind the blur in a strip on it; click one to bring it forward
 check_for_updates = true    # look for a new version once a day; nothing installs until you click
 phone_remote = false        # true: a phone you paired can control Focal over this network (Settings › Phone)
 "##,
@@ -553,7 +583,8 @@ toggle = "ctrl+alt+shift+f"
 ignore_app = "ctrl+alt+shift+e"
 settings = "ctrl+alt+shift+comma"
 pin = "ctrl+alt+shift+p"        # pin the window in front so it stays sharp, or unpin it
-"##
+"##,
+    ""
 );
 
 /// The file written on first run: every setting at its default, explained.
@@ -572,7 +603,8 @@ toggle = "ctrl+alt+shift+f"
 ignore_app = "ctrl+alt+shift+e"
 settings = "ctrl+alt+shift+comma"
 pin = "ctrl+alt+shift+p"        # pin the window in front so it stays sharp, or unpin it
-"##
+"##,
+    ""
 );
 
 /// Where the settings file lives: `~/Library/Application Support/Focal`
@@ -803,6 +835,11 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("hotkeys", "ignore_app", s.hotkeys.ignore_app.as_str().into())?;
     set("hotkeys", "settings", s.hotkeys.settings.as_str().into())?;
     set("hotkeys", "pin", s.hotkeys.pin.as_str().into())?;
+    // Only the Mac has Guest Lock so far.
+    if cfg!(target_os = "macos") {
+        set("guest_lock", "strict", s.guest_lock.strict.into())?;
+        set("guest_lock", "time_limit", s.guest_lock.time_limit.into())?;
+    }
     Ok(out)
 }
 
@@ -996,6 +1033,48 @@ mod tests {
         assert_eq!(s.rules.groups[0].apps, vec!["a.b", "c.d"]);
         let out = set_all(&text, &s).unwrap();
         assert_eq!(parse(&out).unwrap().0, s);
+    }
+
+    #[test]
+    fn guest_lock_settings_are_read_clamped_and_written() {
+        let (s, _, w) = parse(DEFAULT_FILE).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(s.guest_lock, LockSettings::default());
+        // A file from before Guest Lock: the defaults, and no warning.
+        let (s, _, w) = parse("[general]\nstart_enabled = true\n").unwrap();
+        assert!(w.is_empty() && s.guest_lock == LockSettings::default());
+        let (s, _, w) = parse("[guest_lock]\nstrict = true\ntime_limit = 99999\n").unwrap();
+        assert!(s.guest_lock.strict);
+        assert_eq!(s.guest_lock.time_limit, MAX_TIME_LIMIT);
+        assert!(w.iter().any(|w| w.contains("guest_lock.time_limit")), "{w:?}");
+        let (s, _, _) = parse("[guest_lock]\ntime_limit = -5\n").unwrap();
+        assert_eq!(s.guest_lock.time_limit, 0);
+        // Written back, on the platforms that have it.
+        let changed = Settings { guest_lock: LockSettings { strict: true, time_limit: 120 }, ..Default::default() };
+        let out = set_all(DEFAULT_FILE, &changed).unwrap();
+        let read = parse(&out).unwrap().0.guest_lock;
+        if cfg!(target_os = "macos") {
+            assert_eq!(read, changed.guest_lock);
+            assert!(out.contains("# minutes until"), "comments kept");
+        } else {
+            assert_eq!(read, LockSettings::default(), "no [guest_lock] where there is no Guest Lock");
+            assert!(!out.contains("[guest_lock]"));
+        }
+        // An old file gains the table when something is saved.
+        let old = "[general]\nstart_enabled = true\n";
+        let out = set_all(old, &changed).unwrap();
+        assert_eq!(parse(&out).unwrap().0.guest_lock.strict, cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn the_app_strip_is_on_by_default_where_there_is_one() {
+        let has_strip = cfg!(any(target_os = "macos", windows));
+        assert_eq!(Settings::default().general.app_strip, has_strip);
+        assert_eq!(parse(DEFAULT_FILE).unwrap().0.general.app_strip, has_strip, "the file written on first run agrees");
+        // A file that says off keeps it off: the default only fills in a
+        // missing key.
+        assert!(!parse("[general]\napp_strip = false\n").unwrap().0.general.app_strip);
+        assert_eq!(parse("[general]\nstart_enabled = true\n").unwrap().0.general.app_strip, has_strip);
     }
 
     #[test]

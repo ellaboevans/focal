@@ -46,6 +46,13 @@ pub const DEFAULT_HOTKEYS: [&str; 4] = ["ctrl+alt+cmd+f", "ctrl+alt+cmd+e", "ctr
 #[cfg(not(target_os = "macos"))]
 pub const DEFAULT_HOTKEYS: [&str; 4] = ["ctrl+alt+shift+f", "ctrl+alt+shift+e", "ctrl+alt+shift+comma", "ctrl+alt+shift+p"];
 
+/// The hotkey that locks to the window in front, and asks to unlock
+/// (Guest Lock, ADR-038). Fixed for now; not in the settings file.
+#[cfg(target_os = "macos")]
+pub const LOCK_HOTKEY: &str = "ctrl+alt+cmd+l";
+#[cfg(not(target_os = "macos"))]
+pub const LOCK_HOTKEY: &str = "ctrl+alt+shift+l";
+
 /// How the settings file writes the Command / Windows / Super key.
 #[cfg(target_os = "macos")]
 pub const CMD_MODIFIER: &str = "cmd";

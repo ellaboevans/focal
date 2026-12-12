@@ -43,9 +43,10 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 | 032 | Respect accessibility and appearance settings | Accessibility | S9 | Proposed |
 | 033 | The overlay process never activates (Prohibited activation policy) | macOS | S2 (done), S9 (done: separate Settings process) | Accepted (Settings part superseded by 034) |
 | 034 | Settings live in a native glass panel in the overlay process | macOS UI | — | Accepted |
-| 035 | An opt-in strip of the apps behind the blur, not window thumbnails | macOS UI | — | Accepted |
+| 035 | An opt-in strip of the apps behind the blur, not window thumbnails | macOS UI | — | Accepted (amended: on by default) |
 | 036 | Updates through Sparkle, with gentle reminders | Delivery | Local feed test | Accepted (Mac; supersedes 026's "no update checks") |
 | 037 | Control from a phone on the same network, paired by QR code | Inputs | Real phones | Proposed (Mac built; partly supersedes 016) |
+| 038 | Guest Lock: a privacy lock for trusted guests, not a security boundary | Inputs / rendering | S11 (guest-lock) | Proposed (Mac Basic lock built; amends 003, 005, 009, 016, 037) |
 
 ## Decision map (how the ADRs relate)
 - **Foundation**: 001 → 002 → 019.
@@ -53,6 +54,7 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 - **Windows rendering path**: 006 + 007 + 008.
 - **Shared behaviour**: 012, 013, 014, 015, 022, 023 feed the render planner described in `../08-architecture.md`.
 - **Inputs**: 010, 011, 016, 018, 037 feed the command bus.
+- **Guest Lock**: 038, on 003 (overlays), 009 (permissions), 016 and 037 (commands refused during a lock), 033.
 - **Cross-cutting**: 009, 020, 021, 024, 026, 027, 030, 031, 032.
 - **macOS UI**: 034, 035 (the strip follows 009 and 033).
 - **Delivery and legal**: 025, 029, 036 (updates; replaces part of 026).

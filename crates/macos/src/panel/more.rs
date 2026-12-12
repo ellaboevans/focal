@@ -18,7 +18,7 @@ use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
 use focal_core::settings::{ClickAction, DisplayMode, Edge, Group, Reveal, ScreenCorner, Settings, Texture};
 
-use super::{Content, Palette, PhonePanel, Pinned, Section, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
+use super::{BrowserNote, Content, LockPanel, Palette, PhonePanel, Pinned, Section, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
 
 /// A setting with a switch, slider or segmented control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -368,6 +368,28 @@ pub fn app_icon(id: &str) -> Option<Retained<objc2_app_kit::NSImage>> {
     Some(ws.iconForFile(&path))
 }
 
+/// What the Guest Lock card says about a browser among the windows to
+/// lock, and whether it offers a Guest window.
+fn browser_note(b: &BrowserNote, waiting: bool) -> (String, bool) {
+    let risk = format!("In your own {} window, a guest can open a new tab and reach every site you're signed in to.", b.name);
+    match (b.guest, waiting) {
+        (true, true) => (format!("{risk} Waiting for the Guest window to open…"), false),
+        (true, false) => (format!("{risk} A Guest window has none of your accounts and is deleted when closed."), true),
+        (false, _) if b.name == "Safari" => (format!("{risk} Lock a window of a Safari profile with no saved logins instead."), false),
+        (false, _) => (format!("{risk} Lock a window of a profile with no saved logins instead."), false),
+    }
+}
+
+/// The time-limit choice for `minutes`, if it is one of them.
+fn time_limit_choice(minutes: i64) -> Option<usize> {
+    TIME_LIMITS.iter().position(|m| *m == minutes)
+}
+
+/// The choice nearest `minutes`, for a limit set by hand.
+fn nearest_time_limit(minutes: i64) -> usize {
+    (0..TIME_LIMITS.len()).min_by_key(|&i| (TIME_LIMITS[i] - minutes).abs()).unwrap_or(0)
+}
+
 const W: CGFloat = super::WIDTH;
 const PAD: CGFloat = super::PAD;
 /// Inside a card.
@@ -375,6 +397,10 @@ const CARD_PAD: CGFloat = 14.0;
 const CARD_W: CGFloat = W - 2.0 * PAD;
 const ROW_W: CGFloat = CARD_W - 2.0 * CARD_PAD;
 pub const HEADER: CGFloat = 54.0;
+
+/// The Guest Lock card's time limits, in minutes (0: none).
+pub const TIME_LIMITS: [i64; 4] = [0, 30, 60, 120];
+const TIME_LIMIT_NAMES: [&str; 4] = ["Off", "30 min", "1 hour", "2 hours"];
 
 enum Control {
     Switch(Retained<NSSwitch>),
@@ -398,6 +424,21 @@ const INSET: CGFloat = 3.0;
 impl Segments {
     /// For row `row`, `width` by `height`; choices act through `segment:`.
     fn new(mtm: MainThreadMarker, title: &str, choices: &[&str], row: usize, target: &Target, width: CGFloat, height: CGFloat) -> Self {
+        Self::with_action(mtm, title, choices, target, width, height, sel!(segment:), row * 100)
+    }
+
+    /// The same, acting through `action`, each choice tagged `base` + its place.
+    #[allow(clippy::too_many_arguments)] // one constructor, two callers; a struct would only rename these
+    fn with_action(
+        mtm: MainThreadMarker,
+        title: &str,
+        choices: &[&str],
+        target: &Target,
+        width: CGFloat,
+        height: CGFloat,
+        action: objc2::runtime::Sel,
+        base: usize,
+    ) -> Self {
         let track = NSView::initWithFrame(mtm.alloc(), rect(0.0, 0.0, width, height));
         track.setWantsLayer(true);
         if let Some(layer) = track.layer() {
@@ -426,8 +467,8 @@ impl Segments {
         // Clear buttons over the labels take the clicks (and speak the
         // choice to VoiceOver).
         for (j, text) in choices.iter().enumerate() {
-            let b = tile(mtm, rect(INSET + j as CGFloat * w, 0.0, w, height), target, sel!(segment:), text);
-            b.setTag((row * 100 + j) as isize);
+            let b = tile(mtm, rect(INSET + j as CGFloat * w, 0.0, w, height), target, action, text);
+            b.setTag((base + j) as isize);
             ax::radio(&b, spoken_choice(text));
             if let Some(layer) = b.layer() {
                 layer.setBorderWidth(0.0);
@@ -440,7 +481,7 @@ impl Segments {
         Self { track, thumb, labels, chosen: Cell::new(None), glide: RefCell::new(None) }
     }
 
-    /// The clear buttons over the choices, tagged row * 100 + choice.
+    /// The clear buttons over the choices, tagged with their choice.
     fn buttons(&self) -> Vec<Retained<NSView>> {
         self.track.subviews().iter().filter(|v| v.downcast_ref::<Tile>().is_some()).collect()
     }
@@ -565,6 +606,15 @@ pub struct More {
     pins_card: Card,
     pins_shown: Option<(Vec<Pinned>, String)>,
     pin_rows: Vec<Retained<NSView>>,
+    /// The Guest Lock card (ADR-038) is rebuilt when its state changes;
+    /// its two choices are kept, so their thumbs can glide.
+    lock_card: Card,
+    lock_shown: Option<LockPanel>,
+    lock_rows: Vec<Retained<NSView>>,
+    lock_strength: Segments,
+    lock_time: Segments,
+    /// "Add a window…": the window menu drops from it.
+    pub lock_picker: Option<Retained<Tile>>,
     /// The phone card (ADR-037) is rebuilt when the phone remote changes.
     phone_card: Card,
     phone_shown: Option<PhonePanel>,
@@ -913,6 +963,13 @@ impl More {
         // Pinned windows: rows built in `show_pins`.
         let pins_card = new_card("PINNED WINDOWS");
         subs.push(pins_card.title.clone());
+        // Guest Lock: rows built in `show_lock`, around two kept choices.
+        let lock_card = new_card("GUEST LOCK");
+        subs.push(lock_card.title.clone());
+        let lock_strength = Segments::with_action(mtm, "Keyboard", &["Basic", "Strict"], target, ROW_W, 30.0, sel!(lockStrict:), 0);
+        let lock_time = Segments::with_action(mtm, "Time limit", &TIME_LIMIT_NAMES, target, ROW_W, 30.0, sel!(lockTime:), 0);
+        lock_card.view.addSubview(&lock_strength.track);
+        lock_card.view.addSubview(&lock_time.track);
         // The phone remote: rows built in `show_phone`.
         let phone_card = new_card("PHONE");
         subs.push(phone_card.title.clone());
@@ -927,6 +984,8 @@ impl More {
                 doc.addSubview(&groups_card.view);
                 doc.addSubview(&pins_card.title);
                 doc.addSubview(&pins_card.view);
+                doc.addSubview(&lock_card.title);
+                doc.addSubview(&lock_card.view);
                 doc.addSubview(&phone_card.title);
                 doc.addSubview(&phone_card.view);
             }
@@ -982,6 +1041,12 @@ impl More {
             pins_card,
             pins_shown: None,
             pin_rows: Vec::new(),
+            lock_card,
+            lock_shown: None,
+            lock_rows: Vec::new(),
+            lock_strength,
+            lock_time,
+            lock_picker: None,
             phone_card,
             phone_shown: None,
             phone_rows: Vec::new(),
@@ -997,13 +1062,13 @@ impl More {
     }
 
     /// Stack the cards top to bottom: the settings cards, then ignored
-    /// apps, app groups, pinned windows and the phone, then shortcuts and
-    /// about.
+    /// apps, app groups, pinned windows, Guest Lock and the phone, then
+    /// shortcuts and about.
     fn layout(&self) {
         // Room above the first heading for its Reset chip, which stands a
         // little taller than the heading.
         let mut y = 10.0;
-        let lists = [&self.ignored_card, &self.groups_card, &self.pins_card, &self.phone_card];
+        let lists = [&self.ignored_card, &self.groups_card, &self.pins_card, &self.lock_card, &self.phone_card];
         for c in self.cards.iter().take(6).chain(lists).chain(self.cards.iter().skip(6)) {
             c.title.setFrame(rect(PAD + 14.0, y, CARD_W - 28.0, 15.0));
             if let Some((t, _)) = self.cards.iter().position(|k| std::ptr::eq(k, c)).and_then(|i| self.resets.get(i)) {
@@ -1065,6 +1130,7 @@ impl More {
         let card = match section {
             Section::Groups => &self.groups_card,
             Section::Pins => &self.pins_card,
+            Section::Lock => &self.lock_card,
         };
         let y = (card.title.frame().origin.y - 10.0).max(0.0);
         self.doc.scrollPoint(objc2_foundation::NSPoint::new(0.0, y));
@@ -1308,6 +1374,178 @@ impl More {
         self.layout();
     }
 
+    /// Rebuild the Guest Lock card (ADR-038): what it is, the windows
+    /// chosen (each with Remove), "Add a window…" and "Lock Now", a word
+    /// on any browser among them, then Basic or Strict and the time limit.
+    fn show_lock(&mut self, lock: &LockPanel, p: &Palette) {
+        for v in self.lock_rows.drain(..) {
+            v.removeFromSuperview();
+        }
+        let mtm = self.mtm;
+        let target = self.target.clone();
+        let card = self.lock_card.view.clone();
+        const ROW: CGFloat = 36.0;
+        // Laid out from the top: (view, x, top, width, height), placed
+        // once the card's height is known.
+        let mut placed: Vec<(Retained<NSView>, CGFloat, CGFloat, CGFloat, CGFloat)> = Vec::new();
+        let mut top = CARD_PAD;
+        let wrapped = |text: &str, lines: isize| {
+            let l = label(mtm, text, 12.0, unsafe { NSFontWeightRegular });
+            l.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByWordWrapping);
+            l.setMaximumNumberOfLines(lines);
+            l.setTextColor(Some(&p.sub));
+            l
+        };
+        let button = |text: &str, action: objc2::runtime::Sel, w: CGFloat| {
+            let (t, tl) = small_button(mtm, rect(0.0, 0.0, w, 26.0), text, &target, action);
+            super::paint(&t, &p.tile, &p.tile_edge);
+            tl.setTextColor(Some(&p.ink));
+            t
+        };
+
+        let intro = wrapped(
+            "Everything but the windows below is blurred and can't be clicked, until you unlock with Touch ID or your password. The menu bar, Dock and Control Center still work; apps opened from them are sent away. A privacy lock for guests you trust, not a security boundary.",
+            5,
+        );
+        placed.push((as_view(&intro), CARD_PAD, top, ROW_W, 78.0));
+        top += 86.0;
+
+        if lock.windows.is_empty() {
+            let text = format!("Add the windows a guest may use. {} locks to the window in front and your pinned windows.", lock.hotkey);
+            let l = wrapped(&text, 2);
+            placed.push((as_view(&l), CARD_PAD, top, ROW_W, 32.0));
+            top += 40.0;
+        }
+        for (i, w) in lock.windows.iter().enumerate() {
+            let icon = NSImageView::initWithFrame(mtm.alloc(), rect(0.0, 0.0, 26.0, 26.0));
+            icon.setImage(w.app.as_deref().and_then(app_icon).as_deref());
+            ax::decorative(&icon);
+            let l = label(mtm, &w.name, 14.0, unsafe { NSFontWeightMedium });
+            l.setTextColor(Some(&p.ink));
+            l.setToolTip(Some(&NSString::from_str(&w.name)));
+            let t = button("Remove", sel!(removeLockWindow:), 80.0);
+            t.setTag(i as isize);
+            t.setAccessibilityLabel(Some(&NSString::from_str(&format!("Remove {} from Guest Lock", w.name))));
+            placed.push((as_view(&icon), CARD_PAD, top, 26.0, 26.0));
+            placed.push((as_view(&l), CARD_PAD + 36.0, top + 4.0, ROW_W - 36.0 - 90.0, 19.0));
+            placed.push((as_view(&t), CARD_PAD + ROW_W - 80.0, top, 80.0, 26.0));
+            top += ROW;
+        }
+        if !lock.windows.is_empty() {
+            top += 4.0;
+        }
+
+        let add = button("Add a window…", sel!(lockPicker:), 140.0);
+        add.setAccessibilityHelp(Some(ns_string!("Shows a menu of windows a guest may use")));
+        self.lock_picker = Some(add.clone());
+        placed.push((as_view(&add), CARD_PAD, top, 140.0, 26.0));
+        // The main action: the accent colour, and off until there is
+        // something to lock to.
+        let (now, now_label) = small_button(mtm, rect(0.0, 0.0, 110.0, 26.0), "Lock Now", &target, sel!(lockNow:));
+        let ready = !lock.windows.is_empty();
+        let fill = accent().CGColor();
+        super::paint(&now, &fill, &fill);
+        now_label.setTextColor(Some(&objc2_app_kit::NSColor::whiteColor()));
+        now.setEnabled(ready);
+        now.setAlphaValue(if ready { 1.0 } else { 0.45 });
+        let what = if ready { "Covers everything but these windows until you unlock with Touch ID or your password" } else { "Add a window first" };
+        now.setAccessibilityHelp(Some(&NSString::from_str(what)));
+        placed.push((as_view(&now), CARD_PAD + ROW_W - 110.0, top, 110.0, 26.0));
+        top += 26.0 + 16.0;
+
+        for b in &lock.browsers {
+            let (text, guest) = browser_note(b, lock.waiting_for_guest);
+            let l = wrapped(&text, 3);
+            l.setTextColor(Some(&p.ink));
+            placed.push((as_view(&l), CARD_PAD, top, ROW_W, 46.0));
+            top += 50.0;
+            if guest {
+                let t = button("Open a Guest Window", sel!(openGuestWindow:), 170.0);
+                t.setTag(b.pid as isize);
+                t.setAccessibilityHelp(Some(&NSString::from_str(&format!("Opens a {} Guest window, which takes the place of {}'s other windows here", b.name, b.name))));
+                placed.push((as_view(&t), CARD_PAD, top, 170.0, 26.0));
+                top += 26.0 + 10.0;
+            }
+            top += 4.0;
+        }
+
+        let heading = |text: &str| {
+            let l = label(mtm, text, 13.0, unsafe { NSFontWeightSemibold });
+            l.setTextColor(Some(&p.ink));
+            ax::decorative(&l);
+            l
+        };
+        let keyboard = heading("Keyboard");
+        placed.push((as_view(&keyboard), CARD_PAD, top, ROW_W, 18.0));
+        top += 24.0;
+        self.lock_strength.track.setFrameSize(objc2_foundation::NSSize::new(ROW_W, 30.0));
+        placed.push((self.lock_strength.track.clone(), CARD_PAD, top, ROW_W, 30.0));
+        top += 36.0;
+        let detail = if lock.strict {
+            "Strict also blocks app switching, Mission Control, Spotlight and the app's own shortcuts. A focused password field turns it off."
+        } else {
+            "Basic blurs the screen and takes every click. Keyboard shortcuts still work; apps they bring forward are sent away."
+        };
+        self.lock_strength.track.setAccessibilityHelp(Some(&NSString::from_str(detail)));
+        let d = wrapped(detail, 3);
+        placed.push((as_view(&d), CARD_PAD, top, ROW_W, 46.0));
+        top += 50.0;
+        if lock.strict && lock.strict_allowed {
+            let ready = wrapped(&format!("Strict is ready: {} has Accessibility.", lock.accessibility_holder), 1);
+            ready.setTextColor(Some(&p.ink));
+            placed.push((as_view(&ready), CARD_PAD, top, ROW_W, 16.0));
+            top += 22.0;
+        }
+        if !lock.strict_allowed {
+            let text = format!(
+                "Strict needs Accessibility, so locks are Basic for now. In System Settings › Privacy & Security › Accessibility, turn on {}, then lock again.",
+                lock.accessibility_holder
+            );
+            let warn = wrapped(&text, 3);
+            // In the ink colour, not a warning orange: orange text on the
+            // light glass falls below 4.5:1.
+            warn.setTextColor(Some(&p.ink));
+            placed.push((as_view(&warn), CARD_PAD, top, ROW_W, 46.0));
+            top += 50.0;
+            let t = button("Open Privacy Settings", sel!(openAccessibility:), 180.0);
+            t.setAccessibilityHelp(Some(ns_string!("Opens System Settings at Accessibility, to allow Focal")));
+            placed.push((as_view(&t), CARD_PAD, top, 180.0, 26.0));
+            top += 26.0 + 12.0;
+        }
+
+        let time = heading("Time limit");
+        placed.push((as_view(&time), CARD_PAD, top, ROW_W, 18.0));
+        top += 24.0;
+        self.lock_time.track.setFrameSize(objc2_foundation::NSSize::new(ROW_W, 30.0));
+        placed.push((self.lock_time.track.clone(), CARD_PAD, top, ROW_W, 30.0));
+        top += 36.0;
+        let choice = time_limit_choice(lock.time_limit);
+        let detail = match choice {
+            Some(_) if lock.time_limit == 0 => "The lock lasts until you unlock it.".to_string(),
+            Some(_) => "When the time is up the chosen windows are blurred too, until you unlock.".to_string(),
+            None => format!("{} minutes, from the settings file. When the time is up the chosen windows are blurred too.", lock.time_limit),
+        };
+        self.lock_time.track.setAccessibilityHelp(Some(&NSString::from_str(&detail)));
+        let d = wrapped(&detail, 2);
+        placed.push((as_view(&d), CARD_PAD, top, ROW_W, 32.0));
+        top += 32.0;
+
+        let h = top + CARD_PAD;
+        card.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
+        let kept = [as_view(&self.lock_strength.track), as_view(&self.lock_time.track)];
+        for (v, x, t, w, height) in placed {
+            v.setFrame(rect(x, h - t - height, w, height));
+            if !kept.iter().any(|k| Retained::as_ptr(k) == Retained::as_ptr(&v)) {
+                card.addSubview(&v);
+                self.lock_rows.push(v);
+            }
+        }
+        self.lock_strength.choose(usize::from(lock.strict), p);
+        // A time limit set by hand shows under the nearest choice.
+        self.lock_time.choose(choice.unwrap_or_else(|| nearest_time_limit(lock.time_limit)), p);
+        self.layout();
+    }
+
     /// Rebuild the ignored-apps card for `ids`.
     fn show_ignored(&mut self, ids: &[String], p: &Palette) {
         for v in self.ignored_rows.drain(..) {
@@ -1525,7 +1763,8 @@ impl More {
     }
 
     /// Show `s`. Controls being dragged are left alone by AppKit.
-    pub fn update(&mut self, s: &Settings, blur_unavailable: bool, pinned: &[Pinned], phone: &PhonePanel, look: (bool, bool), p: &Palette) {
+    #[allow(clippy::too_many_arguments)] // the page's state, piece by piece
+    pub fn update(&mut self, s: &Settings, blur_unavailable: bool, pinned: &[Pinned], phone: &PhonePanel, lock: &LockPanel, look: (bool, bool), p: &Palette) {
         let recolour = self.palette_look != Some(look);
         if recolour {
             for l in &self.inks {
@@ -1537,9 +1776,11 @@ impl More {
             for i in &self.icons {
                 i.setContentTintColor(Some(&p.ink));
             }
-            for c in self.cards.iter().chain([&self.ignored_card, &self.groups_card, &self.pins_card, &self.phone_card]) {
+            for c in self.cards.iter().chain([&self.ignored_card, &self.groups_card, &self.pins_card, &self.lock_card, &self.phone_card]) {
                 super::paint(&c.view, &p.tile, &p.tile_edge);
             }
+            self.lock_strength.paint(p);
+            self.lock_time.paint(p);
             for c in &self.chips {
                 super::paint(c, &p.tile, &p.tile_edge);
             }
@@ -1561,6 +1802,7 @@ impl More {
             self.ignored_shown = None;
             self.groups_shown = None;
             self.pins_shown = None;
+            self.lock_shown = None;
             self.phone_shown = None;
             self.palette_look = Some(look);
         }
@@ -1665,6 +1907,10 @@ impl More {
             self.show_pins(pinned, if shortcut == "None" { "a shortcut" } else { &shortcut }, p);
             self.pins_shown = Some(pins);
         }
+        if self.lock_shown.as_ref() != Some(lock) {
+            self.show_lock(lock, p);
+            self.lock_shown = Some(lock.clone());
+        }
         if self.phone_shown.as_ref() != Some(phone) {
             self.show_phone(phone, p);
             self.phone_shown = Some(phone.clone());
@@ -1701,6 +1947,22 @@ mod tests {
         assert_eq!(field(ROWS.len() as isize), None);
     }
 
+
+    #[test]
+    fn time_limits_and_browser_notes() {
+        assert_eq!(time_limit_choice(0), Some(0));
+        assert_eq!(time_limit_choice(120), Some(3));
+        assert_eq!(time_limit_choice(45), None);
+        assert_eq!(nearest_time_limit(45), 1);
+        assert_eq!(nearest_time_limit(500), 3);
+        assert_eq!(TIME_LIMITS.len(), TIME_LIMIT_NAMES.len());
+        assert!(TIME_LIMITS.iter().all(|m| (0..=focal_core::settings::MAX_TIME_LIMIT).contains(m)));
+        let chrome = BrowserNote { pid: 1, name: "Chrome".into(), guest: true };
+        assert!(browser_note(&chrome, false).1, "offers a Guest window");
+        assert!(!browser_note(&chrome, true).1, "not twice while one is on its way");
+        let safari = BrowserNote { pid: 2, name: "Safari".into(), guest: false };
+        assert!(browser_note(&safari, false).0.contains("Safari profile"));
+    }
 
     #[test]
     fn swatches_and_shortcuts() {

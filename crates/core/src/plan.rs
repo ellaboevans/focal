@@ -267,6 +267,32 @@ pub fn plan_with_pins(settings: &Settings, resolved: &Resolved, snapshot: &Snaps
     Plan { overlays, effect, bypass: None }
 }
 
+/// The plan during a guest lock (ADR-038): the blur on every display,
+/// in front of every other window (the adapter keeps it there), with
+/// holes at the `locked` windows that show. A window in front of a locked
+/// one is filled back in, so a sheet, a new window or another app's
+/// window over it is blurred too. With nothing locked (the time limit ran
+/// out) everything is blurred. `obstacles` are blurred even inside a hole
+/// (the Dock's strip, see `lock::obstacles_on`). `active`: the displays can
+/// be drawn on.
+pub fn plan_locked(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, locked: &[WindowId], obstacles: &[Rect], active: bool) -> Plan {
+    let effect = effect_params(settings, resolved);
+    let overlays = snapshot
+        .displays
+        .iter()
+        .map(|d| {
+            let mut mask = if active { hole_mask(snapshot, d, None, |w| locked.contains(&w.id)) } else { Vec::new() };
+            // Painted last, on top: filled back in over any hole.
+            if !mask.is_empty() {
+                let filled = crate::lock::obstacles_on(snapshot, d.frame, locked, obstacles);
+                mask.extend(filled.into_iter().map(|frame| MaskStep { frame, clear: false }));
+            }
+            OverlayPlan { display: d.id, visible: active, below: None, mask }
+        })
+        .collect();
+    Plan { overlays, effect, bypass: None }
+}
+
 /// Holes in display `d`'s overlay (which sits below window `below`) for
 /// the windows under it that `keep` says stay sharp. From the lowest such
 /// window up to the overlay, each window on the display is a step: cut out

@@ -14,6 +14,12 @@ fn main() {
         println!("focal {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    // The helper that locks the Mac if Focal stops during a guest lock
+    // (ADR-038). Focal starts it; it is not a command.
+    #[cfg(target_os = "macos")]
+    if args.len() == 1 && args[0] == focal_macos::LOCK_GUARD_ARG {
+        focal_macos::lock_guard();
+    }
     #[cfg(windows)]
     if args.len() == 1 && args[0] == "--settings" {
         logger::init();

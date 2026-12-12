@@ -23,8 +23,9 @@ Blur everything but the window in use, on your Mac or Windows PC. ("Focal" is a 
 - **Shake to toggle:** shake the pointer to turn the blur on or off. Hold Shift and shake to peek behind it for two seconds, or for as long as you hold Shift.
 - **App-wide focus (optional):** keep every window of the app you're using sharp, not just its front one. Other apps' windows on top of them stay blurred.
 - **Click the desktop to see it:** a click on bare desktop clears the blur until you pick a window again. (Finder is ignored by default, which already leaves the desktop clear; remove it in More settings to keep Finder's windows focused too.)
+- **Guest Lock:** hand your Mac to someone for a film or a game and lock it to the windows you choose. Everything else stays under Focal's blur and can't be clicked, until you unlock with Touch ID or your password. A privacy lock for guests you trust, not a security boundary.
 - **Hides while you drag a file:** the blur fades out as soon as a drag with files starts (from Finder, Mail, Photos…), so you can see where to drop it, and comes back when you let go.
-- **Stays out of the way:** it never takes focus and needs no permissions. Ignored apps (Finder by default) turn the blur off while they're in front.
+- **Stays out of the way:** it never takes focus and needs no permissions (Guest Lock's optional Strict mode asks for Accessibility). Ignored apps (Finder by default) turn the blur off while they're in front.
 - **Scriptable:** a `focal://` URL scheme and a `focal` command that reports the state as JSON, for Raycast, Shortcuts, Keyboard Maestro or the shell.
 - **Accessible:** VoiceOver reads every control. Focal follows Reduce Motion, and switches to a tint when Reduce Transparency is on.
 
@@ -53,7 +54,13 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
 
 - **Settings:** More settings… in the panel (or ⌃⌥⌘,, or Settings… in the menu) shows every option in the same glass: look and tint colour, gradient, texture, displays, gestures, general, ignored apps (add any running app), app groups, shortcuts (click one and type the new keys; Delete clears, Escape cancels), and the settings file and log. Everything is saved to `~/Library/Application Support/Focal/settings.toml`, which you can still edit by hand (comments are kept); saved changes apply within a second.
 - **Side by side:** to keep two windows sharp at once, put their apps in an **app group** (More settings › App groups): while one of them is in front, the others' front windows stay sharp too. Or **pin** one window (⌃⌥⌘P, or Pin This Window in the menu): it stays sharp whatever app you use, until you unpin it or quit Focal. More settings › Pinned windows lists them, each with Unpin, and **Pin a window…** picks any window on screen to pin.
-- **Apps behind the blur (optional):** turn on **List the apps behind the blur** (More settings › Displays) and a small glass strip on the blur shows each app with a window behind it. Click one to bring that app forward. It lists apps rather than window previews because previews need Screen Recording access, and Focal asks for no permissions. The strip sits above or below the window in use and is left out when that window leaves no room.
+- **Guest Lock:** press ⌃⌥⌘L (or **Lock to This Window** in the menu) to lock the Mac to the window in front and your pinned windows. To choose the windows, click **Guest Lock** in the panel: **Add a window…** for each window a guest may use, then **Lock Now**. Everything else stays under your blur, and the Dock is dimmed and locked. Clicking anywhere but the locked windows, or swiping to another desktop, asks for Touch ID or your password; Cancel goes straight back to the locked windows. Another app that comes forward (from the keyboard or the menu bar) is sent away at once and asks the same; unlock, and you land in that app. The menu bar and Control Center still work. Click Focal's icon in the menu bar, or press ⌃⌥⌘L again, to unlock; Focal never sees your password or fingerprint. You can also lock the Mac (⌃⌘Q) and sign back in. In the same card:
+  - **Strict** also blocks the keyboard shortcuts that switch apps, open Mission Control or Spotlight, or open something new in the locked app, and the trackpad swipes for them. It needs Accessibility, which macOS asks for the first time; it's the only thing in Focal that does. When you run Focal from a terminal, macOS asks for the terminal instead; the card says which. A focused password field turns it off.
+  - **Time limit:** when it runs out, the chosen windows are blurred too, until you unlock.
+  - **Browsers:** in your own browser window a guest can open a new tab and reach every site you're signed in to. For Chrome, Edge and Brave, **Open a Guest Window** opens one with none of your accounts, and it takes the browser's place in the card.
+
+  While locked, the URL scheme, the command line and paired phones can only read the state, and changes to the settings file wait. If Focal stops during a lock, the Mac goes to its lock screen. Guest Lock can't stop someone holding the power button, starting from another disk or coming in over SSH; for that, use a separate user account. Why and how: [ADR-038](docs/adr/ADR-038-guest-lock.md).
+- **Apps behind the blur:** a small glass strip on the blur shows each app with a window behind it. It is on by default; turn it off with **List the apps behind the blur** (More settings › Displays) or `focal app-strip off`. Click one to bring that app forward. It lists apps rather than window previews because previews need Screen Recording access, and Focal asks for no permissions. The strip sits above or below the window in use and is left out when that window leaves no room.
 - **Updates:** from version 1.5.0, Focal checks once a day for a new version, on the Mac and on Windows. When there is one, its menu-bar or tray icon gets a dot and the menu offers **Update to Focal x.y.z…**, which shows what's new and installs it with one click. Nothing installs on its own. The check fetches one small file from tryfocal.elabo.me and sends nothing about you; turn it off in Settings › General, or with `focal auto-updates off`. **Check for Updates…** checks straight away. In versions up to 1.4.0, **Check for Updates…** opens [the changelog](https://tryfocal.elabo.me/changelog) in your browser with your version, and the page says whether a newer one is out.
 - **Log:** `~/Library/Logs/Focal/focal.log`.
 
@@ -72,6 +79,7 @@ Focal never takes focus and needs no permissions. It has no Dock icon; use the *
     focal app-wide on             # every window of the app in use stays sharp
     focal app-strip on            # list the apps behind the blur in a strip on it
     focal pin                     # keep the window in front sharp (unpin, pin toggle, unpin all)
+    focal lock                    # Guest Lock to the window in front and the pinned windows
     focal check-updates           # look for a new version now (auto-updates off: no daily check)
     focal help                    # everything else
 
@@ -105,7 +113,7 @@ How it differs from the Mac version:
 - **File Explorer** is ignored by default, like Finder on the Mac.
 - **Hiding while dragging** works for any drag that shows an image, not only files.
 - Windows' own taskbar, Start, Alt-Tab and always-on-top windows stay above the blur.
-- **Apps behind the blur** (Settings › Displays, off by default) works as on the Mac. A click raises that app's front window behind the blur, not all of its windows.
+- **Apps behind the blur** (Settings › Displays, on by default) works as on the Mac. A click raises that app's front window behind the blur, not all of its windows.
 
 | Shortcut | Action |
 |---|---|

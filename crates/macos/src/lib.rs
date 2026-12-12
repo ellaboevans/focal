@@ -4,11 +4,15 @@
 #![cfg(target_os = "macos")]
 
 mod app;
+mod barrier;
 mod displays;
+mod guard;
 mod hotkeys;
+mod keyfilter;
 pub mod keycodes;
 mod login;
 mod overlay;
+mod owner;
 mod phone;
 mod panel;
 mod remote;
@@ -17,3 +21,4 @@ mod updater;
 mod windowlist;
 
 pub use app::{run, settings_path};
+pub use guard::{ARG as LOCK_GUARD_ARG, run as lock_guard};

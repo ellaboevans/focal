@@ -105,6 +105,24 @@ pub enum PanelAction {
     PhoneCancel,
     /// Forget the paired phone at this place in the list.
     PhoneRemove(usize),
+    /// The quick page's Guest Lock tile: open More settings at its card.
+    ShowLock,
+    /// The Guest Lock card's "Add a window…": show the menu of windows.
+    LockPicker,
+    /// An item of that menu (0 is the first window).
+    PickLockWindow(usize),
+    /// Take the window at this place out of the card.
+    RemoveLockWindow(usize),
+    /// Basic (`false`) or Strict (`true`).
+    LockStrict(bool),
+    /// The time limit, in minutes (0: none).
+    LockTimeLimit(i64),
+    /// "Open Privacy Settings": Strict needs Accessibility.
+    OpenAccessibility,
+    /// Open a Guest window of the browser this process is.
+    OpenGuestWindow(i32),
+    /// "Lock Now", to the windows in the card.
+    LockNow,
 }
 
 /// What the panel shows.
@@ -130,6 +148,38 @@ pub struct PanelState {
     pub blur_unavailable: bool,
     pub settings: Settings,
     pub phone: PhonePanel,
+    pub lock: LockPanel,
+}
+
+/// The Guest Lock card (ADR-038).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LockPanel {
+    /// The windows chosen, in the order chosen.
+    pub windows: Vec<Pinned>,
+    /// A word for each browser among them.
+    pub browsers: Vec<BrowserNote>,
+    pub strict: bool,
+    /// Strict is off, or Focal has Accessibility.
+    pub strict_allowed: bool,
+    /// Who macOS lists under Accessibility for Focal: "Focal", or, when
+    /// Focal was started from a terminal, that terminal.
+    pub accessibility_holder: String,
+    /// Minutes, 0 for none.
+    pub time_limit: i64,
+    /// The lock hotkey as the menu writes it ("⌃⌥⌘L").
+    pub hotkey: String,
+    /// A browser's Guest window was asked for and hasn't shown yet.
+    pub waiting_for_guest: bool,
+}
+
+/// A browser among the windows to lock: a guest can reach the owner's
+/// accounts through a normal window of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrowserNote {
+    pub pid: i32,
+    pub name: String,
+    /// Focal can open a Guest window of it.
+    pub guest: bool,
 }
 
 /// The phone remote, as More settings shows it (ADR-037).
@@ -161,6 +211,7 @@ pub struct Pinned {
 pub enum Section {
     Groups,
     Pins,
+    Lock,
 }
 
 /// Show `menu` under `view`. Must be called without holding the app's
@@ -409,6 +460,50 @@ define_class!(
         #[unsafe(method(unpinAll:))]
         fn unpin_all(&self, _s: Option<&AnyObject>) {
             app::panel_action(PanelAction::UnpinAll);
+        }
+        #[unsafe(method(showLock:))]
+        fn show_lock(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::ShowLock);
+        }
+        #[unsafe(method(lockPicker:))]
+        fn lock_picker(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::LockPicker);
+        }
+        #[unsafe(method(pickLockWindow:))]
+        fn pick_lock_window(&self, sender: Option<&objc2_app_kit::NSMenuItem>) {
+            app::panel_action(PanelAction::PickLockWindow(sender.map_or(0, |m| m.tag()) as usize));
+        }
+        #[unsafe(method(removeLockWindow:))]
+        fn remove_lock_window(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::RemoveLockWindow(sender.map_or(0, |b| b.tag()) as usize));
+        }
+        /// Tagged with the choice: 0 Basic, 1 Strict.
+        #[unsafe(method(lockStrict:))]
+        fn lock_strict(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::LockStrict(sender.is_some_and(|b| b.tag() == 1)));
+        }
+        /// Tagged with the choice's place in `more::TIME_LIMITS`.
+        #[unsafe(method(lockTime:))]
+        fn lock_time(&self, sender: Option<&NSButton>) {
+            let i = sender.map_or(0, |b| b.tag()) as usize;
+            if let Some(minutes) = more::TIME_LIMITS.get(i) {
+                app::panel_action(PanelAction::LockTimeLimit(*minutes));
+            }
+        }
+        #[unsafe(method(openAccessibility:))]
+        fn open_accessibility(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::OpenAccessibility);
+        }
+        /// Tagged with the browser's process.
+        #[unsafe(method(openGuestWindow:))]
+        fn open_guest_window(&self, sender: Option<&NSButton>) {
+            if let Some(b) = sender {
+                app::panel_action(PanelAction::OpenGuestWindow(b.tag() as i32));
+            }
+        }
+        #[unsafe(method(lockNow:))]
+        fn lock_now(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::LockNow);
         }
         #[unsafe(method(mono:))]
         fn mono(&self, _s: Option<&AnyObject>) {
@@ -905,6 +1000,7 @@ pub struct Panel {
     /// Pinned windows and app groups: icon, title and count.
     pins_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
     groups_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
+    lock_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
     card: Retained<NSView>,
     sliders: Vec<SliderRow>,
     textures: Vec<(Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>)>,
@@ -934,7 +1030,7 @@ pub struct Panel {
 impl Panel {
     pub fn new(mtm: MainThreadMarker) -> Self {
         let target = Target::new(mtm);
-        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 46.0 + GAP + 22.0 + PAD;
+        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 46.0 + GAP + 46.0 + GAP + 22.0 + PAD;
         let frame = rect(0.0, 0.0, WIDTH, height);
         let window_frame = rect(0.0, 0.0, WIDTH + 2.0 * MARGIN, height + 2.0 * MARGIN);
         let window: Retained<KeyPanel> = unsafe {
@@ -1162,6 +1258,30 @@ impl Panel {
         pins_button.0.setAccessibilityHelp(Some(ns_string!("Opens the pinned windows in More settings")));
         groups_button.0.setAccessibilityHelp(Some(ns_string!("Opens the app groups in More settings")));
 
+        // Row 7: Guest Lock (ADR-038), which opens its card in More
+        // settings, where the windows to lock are chosen.
+        y += 46.0 + GAP;
+        let lock_button = {
+            let t = tile(mtm, rect(PAD, y, INNER, 46.0), &target, sel!(showLock:), "Guest Lock");
+            if let Some(layer) = t.layer() {
+                layer.setCornerRadius(23.0);
+            }
+            let g = symbol(mtm, "lock.fill", 15.0);
+            g.setFrame(rect(14.0, 12.0, 22.0, 22.0));
+            let title = label(mtm, "Guest Lock", 13.0, unsafe { NSFontWeightSemibold });
+            title.setFrame(rect(42.0, 14.0, 120.0, 18.0));
+            let count = label(mtm, "", 13.0, unsafe { NSFontWeightRegular });
+            count.setAlignment(NSTextAlignment::Right);
+            count.setFrame(rect(INNER - 14.0 - 150.0, 14.0, 150.0, 18.0));
+            for v in [&*g as &NSView, &title, &count] {
+                t.addSubview(v);
+            }
+            content.addSubview(&t);
+            ax::quiet_children(&t);
+            t.setAccessibilityHelp(Some(ns_string!("Choose windows a guest may use, and lock the rest of the Mac until you unlock with Touch ID or your password")));
+            (t, g, title, count)
+        };
+
         // Footer.
         y += 46.0 + GAP;
         let more_btn = unsafe {
@@ -1218,6 +1338,7 @@ impl Panel {
             shake_dot,
             pins_button,
             groups_button,
+            lock_button,
             card,
             sliders,
             textures,
@@ -1362,23 +1483,29 @@ impl Panel {
         self.more.scroll_to_top();
     }
 
-    /// The menu of windows to pin, one item per `(label, app bundle ID)`,
-    /// and the button to show it under. Shown with
-    /// [`pop_window_menu`], outside the app's state: it tracks the mouse.
-    pub fn window_menu(&self, items: &[(String, Option<String>)]) -> Option<(Retained<objc2_app_kit::NSMenu>, Retained<NSView>)> {
-        let button = self.more.picker.clone()?;
+    /// The menu of windows to pin (or, `for_lock`, to lock), one item per
+    /// `(label, app bundle ID)`, and the button to show it under. Shown
+    /// with [`pop_window_menu`], outside the app's state: it tracks the
+    /// mouse.
+    pub fn window_menu(&self, items: &[(String, Option<String>)], for_lock: bool) -> Option<(Retained<objc2_app_kit::NSMenu>, Retained<NSView>)> {
+        let (button, verb, action) = if for_lock {
+            (self.more.lock_picker.clone()?, "locked to", sel!(pickLockWindow:))
+        } else {
+            (self.more.picker.clone()?, "pinned", sel!(pickWindow:))
+        };
         let menu = objc2_app_kit::NSMenu::new(self.mtm);
         menu.setAutoenablesItems(false);
         if items.is_empty() {
             let none = objc2_app_kit::NSMenuItem::new(self.mtm);
-            none.setTitle(ns_string!("No windows to pin"));
+            none.setTitle(&NSString::from_str(if for_lock { "No more windows to lock to" } else { "No windows to pin" }));
             none.setEnabled(false);
             menu.addItem(&none);
         }
         // With at most the window in front to offer, say why: the others
         // are on other Spaces (full-screen apps), minimised or hidden.
         if items.len() <= 1 {
-            for line in ["Only windows on this screen can be pinned.", "Full-screen apps each have their own Space."] {
+            let only = format!("Only windows on this screen can be {verb}.");
+            for line in [only.as_str(), "Full-screen apps each have their own Space."] {
                 let note = objc2_app_kit::NSMenuItem::new(self.mtm);
                 note.setTitle(&NSString::from_str(line));
                 note.setEnabled(false);
@@ -1394,7 +1521,7 @@ impl Panel {
             item.setTag(i as isize);
             unsafe {
                 item.setTarget(Some(&self.target));
-                item.setAction(Some(sel!(pickWindow:)));
+                item.setAction(Some(action));
             }
             if let Some(icon) = app.as_deref().and_then(more::app_icon) {
                 icon.setSize(NSSize::new(16.0, 16.0));
@@ -1576,7 +1703,7 @@ impl Panel {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if self.on_more {
-            self.more.update(&state.settings, state.blur_unavailable, &state.pinned, &state.phone, look, &p);
+            self.more.update(&state.settings, state.blur_unavailable, &state.pinned, &state.phone, &state.lock, look, &p);
         }
 
         self.iris.show(state.enabled, state.blur, &p);
@@ -1646,6 +1773,25 @@ impl Panel {
                 1 => format!("1 {one}"),
                 n => format!("{n} {many}"),
             };
+            t.setToolTip(Some(&NSString::from_str(&spoken)));
+            t.setAccessibilityValueDescription(Some(&NSString::from_str(&spoken)));
+        }
+        // Guest Lock: how many windows are chosen, or the hotkey.
+        {
+            let (t, g, title, count) = &self.lock_button;
+            let (ink, glyph) = paint_tile(t, false, &p);
+            g.setContentTintColor(Some(glyph));
+            title.setTextColor(Some(ink));
+            count.setTextColor(Some(ink));
+            count.setAlphaValue(0.7);
+            let n = state.lock.windows.len();
+            let strength = if !state.lock.strict { "Basic" } else if state.lock.strict_allowed { "Strict" } else { "Basic (Strict needs Accessibility)" };
+            let (shown, spoken) = match n {
+                0 => (state.lock.hotkey.clone(), format!("No windows chosen. {} locks to the window in front. {strength}", spoken_shortcut(&state.lock.hotkey))),
+                1 => ("1 window".to_string(), format!("1 window chosen. {strength}")),
+                n => (format!("{n} windows"), format!("{n} windows chosen. {strength}")),
+            };
+            count.setStringValue(&NSString::from_str(&shown));
             t.setToolTip(Some(&NSString::from_str(&spoken)));
             t.setAccessibilityValueDescription(Some(&NSString::from_str(&spoken)));
         }

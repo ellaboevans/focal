@@ -1,0 +1,25 @@
+[package]
+name = "guest-lock"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Spike S11: can Focal lock the Mac to chosen windows? Barrier overlay, system unlock prompt, keyboard filter, hiding intruders, session-unlock signal, fail-closed helper (docs/guest-lock-research.md)"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+block2 = "0.6"
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", features = ["CFArray", "CFString", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", features = ["CGPath", "CGWindow"] }
+objc2-quartz-core = { version = "0.3", features = ["CALayer", "CAShapeLayer", "CATransaction", "objc2-core-graphics"] }
+objc2-foundation = { version = "0.3", features = [
+  "NSGeometry", "NSArray", "NSString", "NSDictionary", "NSValue", "NSTimer", "NSDate", "NSRunLoop",
+  "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSError", "NSObject", "block2",
+] }
+objc2-app-kit = { version = "0.3", features = [
+  "NSApplication", "NSResponder", "NSWindow", "NSView", "NSVisualEffectView", "NSScreen",
+  "NSColor", "NSGraphics", "NSWorkspace", "NSRunningApplication", "NSEvent", "objc2-quartz-core", "block2",
+] }
+
+# Standalone: spikes never join the app workspace.
+[workspace]

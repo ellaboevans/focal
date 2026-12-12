@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use crate::command::{Command, Source, Suspension};
 use crate::geometry::{App, Snapshot, WindowId};
-use crate::plan::{Bypass, Environment, Plan, plan_with_pins};
+use crate::lock::{GuestLock, Strength, Summary};
+use crate::plan::{Bypass, Environment, Plan, plan_locked, plan_with_pins};
 use crate::settings::{Resolved, ResolvedHotkeys, Settings};
 
 /// Side effects the adapter must carry out.
@@ -20,6 +21,14 @@ pub enum Action {
     OpenSettings,
     CheckForUpdates,
     Quit,
+    /// Show the system's own unlock prompt (Touch ID, the login password,
+    /// Windows Hello) and send back `Command::OwnerAnswered`.
+    VerifyOwner,
+    /// A guest lock started: put the barrier up, and with `Strict` the
+    /// keyboard filter.
+    LockStarted(Strength),
+    /// The guest lock ended: take the barrier down.
+    LockEnded(Summary),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +44,8 @@ pub struct Status {
     pub focused_pinned: bool,
     /// How many windows are pinned.
     pub pins: usize,
+    /// Locked to chosen windows (Guest Lock, ADR-038).
+    pub locked: bool,
 }
 
 pub struct Engine {
@@ -48,6 +59,23 @@ pub struct Engine {
     /// they stay sharp whatever is in front. Kept for this session only;
     /// window IDs don't outlive it.
     pins: Vec<(WindowId, i32)>,
+    /// Guest Lock (ADR-038). Never saved.
+    lock: GuestLock,
+    /// The adapter can put up a barrier and verify the owner. Without
+    /// both, a lock would refuse every command and stop nothing.
+    can_lock: bool,
+    /// The adapter can filter the keyboard now (on macOS: Accessibility is
+    /// granted), so a lock may be Strict.
+    strict_available: bool,
+    /// The adapter's clock at the last `tick` (seconds).
+    now: f64,
+    /// During a lock: what stays locked even inside a locked window's hole
+    /// (the Dock's strip). From the adapter.
+    lock_obstacles: Vec<crate::geometry::Rect>,
+    /// During a lock: processes the adapter has just told to hide. Their
+    /// windows are on their way off the screen, so the blur isn't painted
+    /// over the locked windows for them. They still can't be clicked.
+    lock_leaving: Vec<i32>,
 }
 
 impl Engine {
@@ -61,7 +89,69 @@ impl Engine {
             snapshot: Snapshot::default(),
             environment: Environment::default(),
             pins: Vec::new(),
+            lock: GuestLock::default(),
+            can_lock: false,
+            strict_available: false,
+            now: 0.0,
+            lock_obstacles: Vec::new(),
+            lock_leaving: Vec::new(),
         }
+    }
+
+    /// The adapter has a barrier and a way to verify the owner, so
+    /// `Command::Lock` may start a guest lock.
+    pub fn allow_guest_lock(&mut self) {
+        self.can_lock = true;
+    }
+
+    /// Whether the keyboard filter can run now. The permission can come
+    /// and go at any time, so the adapter says so before each lock.
+    pub fn set_strict_available(&mut self, available: bool) {
+        self.strict_available = available;
+    }
+
+    /// Where the Dock is, as far as the adapter can tell (see
+    /// `lock::obstacles_on`).
+    pub fn set_lock_obstacles(&mut self, obstacles: Vec<crate::geometry::Rect>) {
+        self.lock_obstacles = obstacles;
+    }
+
+    /// The processes whose windows are leaving the screen (just told to
+    /// hide): see `lock_leaving`.
+    pub fn set_lock_leaving(&mut self, pids: Vec<i32>) {
+        self.lock_leaving = pids;
+    }
+
+    /// What catches clicks during a lock, display by display. Every window
+    /// counts, leaving or not: a click never reaches one that isn't locked.
+    pub fn lock_cover(&self) -> Vec<crate::lock::Cover> {
+        self.lock.cover(&self.snapshot, &self.lock_obstacles)
+    }
+
+    /// Where the Dock is dimmed during a lock: its strip on each display,
+    /// but not where a locked window is full screen (`lock::obstacles_on`).
+    pub fn lock_dock_strips(&self) -> Vec<crate::geometry::Rect> {
+        if !self.lock.locked() {
+            return Vec::new();
+        }
+        let locked: Vec<WindowId> = self.lock.windows().iter().map(|(id, _)| *id).collect();
+        self.snapshot.displays.iter().flat_map(|d| crate::lock::obstacles_on(&self.snapshot, d.frame, &locked, &self.lock_obstacles)).collect()
+    }
+
+    pub fn lock(&self) -> &GuestLock {
+        &self.lock
+    }
+
+    /// A locked window closed: its hole goes, and the lock stays on.
+    pub fn locked_window_closed(&mut self, id: WindowId) {
+        self.lock.window_closed(id);
+    }
+
+    /// The adapter's clock. `true`: a lock's time limit just ran out, so
+    /// draw again.
+    pub fn tick(&mut self, now: f64) -> bool {
+        self.now = now;
+        self.lock.tick(now)
     }
 
     /// Actions to run once at start-up.
@@ -118,13 +208,37 @@ impl Engine {
     }
 
     pub fn plan(&self) -> Plan {
-        let pins: Vec<WindowId> = self.pins.iter().map(|(id, _)| *id).collect();
-        let mut p = if self.settings.dark_look_in_use(self.environment.dark) {
-            let view = self.settings.editing_view(true);
-            let resolved = Resolved { tint: self.resolved.dark_tint, ..self.resolved.clone() };
-            plan_with_pins(&view, &resolved, &self.snapshot, &pins, self.active())
+        let dark = self.settings.dark_look_in_use(self.environment.dark);
+        let view = dark.then(|| self.settings.editing_view(true));
+        let dark_resolved = dark.then(|| Resolved { tint: self.resolved.dark_tint, ..self.resolved.clone() });
+        let (settings, resolved) = match (&view, &dark_resolved) {
+            (Some(v), Some(r)) => (v, r),
+            _ => (&self.settings, &self.resolved),
+        };
+        let mut p = if self.lock.locked() {
+            // Guest Lock (ADR-038): the blur shows whether it was on or not,
+            // whatever is in front, until the displays can't be drawn on.
+            // Peeks and file drags don't show what is behind it, and
+            // Mission Control hides the lock's blur by itself, in step with
+            // its animation (the adapter makes it Transient).
+            let paused = self
+                .suspensions
+                .iter()
+                .any(|s| matches!(s, Suspension::DisplayRebuild | Suspension::Sleep | Suspension::SessionInactive));
+            let locked: Vec<WindowId> = self.lock.windows().iter().map(|(id, _)| *id).collect();
+            // What is painted leaves out windows on their way off screen.
+            let staying = (!self.lock_leaving.is_empty()).then(|| {
+                let mut s = self.snapshot.clone();
+                s.windows.retain(|w| !self.lock_leaving.contains(&w.pid));
+                s
+            });
+            let snapshot = staying.as_ref().unwrap_or(&self.snapshot);
+            let mut p = plan_locked(settings, resolved, snapshot, &locked, &self.lock_obstacles, !paused);
+            p.effect = crate::lock::effect(p.effect);
+            p
         } else {
-            plan_with_pins(&self.settings, &self.resolved, &self.snapshot, &pins, self.active())
+            let pins: Vec<WindowId> = self.pins.iter().map(|(id, _)| *id).collect();
+            plan_with_pins(settings, resolved, &self.snapshot, &pins, self.active())
         };
         p.effect = self.environment.adapt(p.effect);
         p
@@ -139,6 +253,7 @@ impl Engine {
             blur_unavailable: self.environment.blur_unavailable() && !self.settings.effect.blur_free,
             focused_pinned: self.snapshot.focused_window().is_some_and(|w| self.is_pinned(w.id)),
             pins: self.pins.len(),
+            locked: self.lock.locked(),
         }
     }
 
@@ -147,7 +262,33 @@ impl Engine {
             Command::ApplySettings(_) => log::debug!("command ApplySettings from {source:?}"),
             other => log::debug!("command {other:?} from {source:?}"),
         }
+        if let Err(why) = self.lock.check_command(&command, source) {
+            log::info!("command from {source:?} refused: {why}");
+            return Vec::new();
+        }
         match command {
+            Command::Lock => {
+                // The window in front, then the pinned ones.
+                let front = self.snapshot.focused_window().map(|w| (w.id, w.pid));
+                let windows: Vec<(WindowId, i32)> = front.into_iter().chain(self.pins.iter().copied()).collect();
+                return self.start_lock(&windows);
+            }
+            Command::LockWindows(chosen) => {
+                // Only windows on screen now, with the process they had when
+                // chosen: a window ID is never reused while its window
+                // lives, but a closed one's could be by now.
+                let windows: Vec<(WindowId, i32)> =
+                    chosen.into_iter().filter(|(id, pid)| self.snapshot.windows.iter().any(|w| w.id == *id && w.pid == *pid)).collect();
+                if windows.is_empty() {
+                    log::info!("lock: none of the chosen windows is on screen");
+                    return Vec::new();
+                }
+                return self.start_lock(&windows);
+            }
+            Command::Unlock => return if self.lock.ask() { vec![Action::VerifyOwner] } else { Vec::new() },
+            Command::OwnerAnswered(proof) => return self.lock.answer(proof).map(Action::LockEnded).into_iter().collect(),
+            Command::SystemLocked => self.lock.system_locked(),
+            Command::OwnerSignedIn => return self.lock.owner_signed_in().map(Action::LockEnded).into_iter().collect(),
             // Turning the blur on or off ends a peek.
             Command::Toggle => {
                 self.enabled = !self.enabled;
@@ -216,6 +357,29 @@ impl Engine {
             Command::Quit => return vec![Action::Quit],
         }
         Vec::new()
+    }
+
+    /// Start a guest lock to `windows`, as the settings say: Strict if
+    /// asked for and the adapter can filter the keyboard, with the time
+    /// limit if there is one.
+    fn start_lock(&mut self, windows: &[(WindowId, i32)]) -> Vec<Action> {
+        if !self.can_lock {
+            log::info!("lock: not available on this platform yet");
+            return Vec::new();
+        }
+        let wanted = &self.settings.guest_lock;
+        let strength = if wanted.strict && self.strict_available { Strength::Strict } else { Strength::Basic };
+        if wanted.strict && !self.strict_available {
+            log::warn!("lock: Strict needs Accessibility, which Focal doesn't have; locking without the keyboard filter");
+        }
+        let limit = (wanted.time_limit > 0).then_some(wanted.time_limit as f64 * 60.0);
+        match self.lock.start(windows, strength, limit, self.now) {
+            Ok(()) => vec![Action::LockStarted(strength)],
+            Err(why) => {
+                log::info!("lock: {why}");
+                Vec::new()
+            }
+        }
     }
 
     fn ignore(&mut self, id: String) -> Vec<Action> {
@@ -357,6 +521,181 @@ mod tests {
         e.handle(Command::PinFocused(false), Source::Url);
         e.handle(Command::PinFocused(false), Source::Url);
         assert_eq!(e.status().pins, 0);
+    }
+
+    #[test]
+    fn locking_to_the_window_in_front() {
+        use crate::lock::Proof;
+        let mut e = engine();
+        assert!(e.handle(Command::Lock, Source::Menu).is_empty(), "an adapter with no barrier can't lock");
+        assert!(!e.status().locked);
+        e.allow_guest_lock();
+        // A second app's window, pinned from the menu, behind the editor's.
+        let mut snap = e.snapshot().clone();
+        snap.windows.push(Window { id: 8, pid: 43, frame: Rect::new(400.0, 300.0, 300.0, 200.0) });
+        e.observe(snap.clone());
+        e.handle(Command::Pin(8, 43), Source::Menu);
+        assert_eq!(e.handle(Command::Lock, Source::Hotkey), vec![Action::LockStarted(Strength::Basic)]);
+        assert!(e.status().locked);
+        assert_eq!(e.lock().windows(), &[(7, 42), (8, 43)], "the window in front and the pinned one");
+        assert!(e.handle(Command::Lock, Source::Hotkey).is_empty(), "already locked");
+
+        // Nothing a guest can reach changes anything.
+        assert!(e.handle(Command::Quit, Source::Url).is_empty());
+        assert!(e.handle(Command::Quit, Source::Menu).is_empty());
+        e.handle(Command::Off, Source::Hotkey);
+        e.handle(Command::UnpinAll, Source::Phone);
+        e.handle(Command::Suspend(Suspension::Peek), Source::Gesture);
+        assert!(e.active() && e.status().pins == 1 && e.status().locked);
+        assert!(e.handle(Command::OwnerAnswered(Proof::Verified), Source::Url).is_empty(), "a forged answer");
+        assert!(e.handle(Command::OwnerAnswered(Proof::Verified), Source::System).is_empty(), "an answer nobody asked for");
+        assert!(e.status().locked);
+
+        // The blur shows over everything, with holes at the locked windows. Another app's window in front is
+        // filled back in over the one it overlaps.
+        snap.windows.insert(0, Window { id: 9, pid: 50, frame: Rect::new(250.0, 100.0, 300.0, 300.0) });
+        snap.frontmost = Some(App { pid: 50, id: Some("com.example.mail".into()), name: None });
+        e.observe(snap);
+        let o = &e.plan().overlays[0];
+        assert!(o.visible && o.below.is_none(), "above everything");
+        let steps: Vec<(u64, bool)> = o.mask.iter().map(|m| (if m.frame.x == 10.0 { 7 } else if m.frame.x == 400.0 { 8 } else { 9 }, m.clear)).collect();
+        assert_eq!(steps, [(8, true), (7, true), (9, false)], "bottom to top: both locked windows cut out, the one in front filled back in");
+        assert!(!e.plan().effect.blur_free && e.plan().effect.gradient.is_none());
+        // Mission Control hides it by itself; pausing would only add a
+        // fade out and back in, late.
+        e.handle(Command::Suspend(Suspension::MissionControl), Source::System);
+        assert!(e.plan().overlays[0].visible);
+        e.handle(Command::Resume(Suspension::MissionControl), Source::System);
+        e.handle(Command::Suspend(Suspension::Peek), Source::System);
+        assert!(e.plan().overlays[0].visible, "no peeking behind a lock");
+        e.handle(Command::Resume(Suspension::Peek), Source::System);
+        e.handle(Command::Suspend(Suspension::Sleep), Source::System);
+        assert!(!e.plan().overlays[0].visible, "the displays are asleep");
+        e.handle(Command::Resume(Suspension::Sleep), Source::System);
+
+        // The owner: a failed try, then the system says yes.
+        assert_eq!(e.handle(Command::Unlock, Source::Hotkey), vec![Action::VerifyOwner]);
+        assert!(e.handle(Command::Unlock, Source::Menu).is_empty(), "one prompt at a time");
+        assert!(e.handle(Command::OwnerAnswered(Proof::Failed), Source::System).is_empty());
+        assert_eq!(e.handle(Command::Unlock, Source::Menu), vec![Action::VerifyOwner]);
+        let ended = e.handle(Command::OwnerAnswered(Proof::Verified), Source::System);
+        assert_eq!(ended, vec![Action::LockEnded(Summary { failed_attempts: 1 })]);
+        assert!(!e.status().locked);
+        assert!(e.plan().overlays[0].visible, "back as it was (the Off above was refused)");
+        assert_eq!(e.handle(Command::Quit, Source::Menu), vec![Action::Quit], "commands work again");
+    }
+
+    #[test]
+    fn locking_to_chosen_windows_as_the_settings_say() {
+        let mut e = engine();
+        e.allow_guest_lock();
+        let mut snap = e.snapshot().clone();
+        snap.windows.push(Window { id: 8, pid: 43, frame: Rect::new(400.0, 300.0, 300.0, 200.0) });
+        e.observe(snap);
+        // Gone, or a window ID now owned by another process: left out.
+        let chosen = vec![(8, 43), (99, 42), (7, 50)];
+        assert_eq!(e.handle(Command::LockWindows(chosen), Source::Menu), vec![Action::LockStarted(Strength::Basic)]);
+        assert_eq!(e.lock().windows(), &[(8, 43)]);
+        assert!(e.handle(Command::LockWindows(vec![(7, 42)]), Source::Menu).is_empty(), "already locked");
+        e.handle(Command::SystemLocked, Source::System);
+        e.handle(Command::OwnerSignedIn, Source::System);
+        assert!(e.handle(Command::LockWindows(vec![(99, 42)]), Source::Menu).is_empty(), "nothing chosen is on screen");
+        assert!(!e.status().locked);
+
+        // Strict and a time limit, from the settings.
+        let mut s = e.settings().clone();
+        s.guest_lock.strict = true;
+        s.guest_lock.time_limit = 30;
+        let (r, _) = s.validate();
+        e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+        e.tick(100.0);
+        // Without Accessibility, Strict can't filter: the lock is Basic.
+        assert_eq!(e.handle(Command::Lock, Source::Hotkey), vec![Action::LockStarted(Strength::Basic)]);
+        e.handle(Command::SystemLocked, Source::System);
+        e.handle(Command::OwnerSignedIn, Source::System);
+        e.set_strict_available(true);
+        assert_eq!(e.handle(Command::Lock, Source::Hotkey), vec![Action::LockStarted(Strength::Strict)]);
+        assert_eq!(e.lock().strength(), Some(Strength::Strict));
+        assert!(!e.tick(100.0 + 30.0 * 60.0 - 1.0));
+        assert!(e.tick(100.0 + 30.0 * 60.0), "thirty minutes on: the time is up");
+        assert!(e.lock().expired() && e.lock().windows().is_empty());
+    }
+
+    #[test]
+    fn the_docks_strip_is_blurred_over_a_locked_window() {
+        let mut e = engine();
+        e.allow_guest_lock();
+        e.handle(Command::Lock, Source::Hotkey);
+        // The editor (10,10 300×200) reaches under a Dock along y 150–200.
+        e.set_lock_obstacles(vec![Rect::new(0.0, 150.0, 1000.0, 50.0)]);
+        let mask = e.plan().overlays[0].mask.clone();
+        assert_eq!(mask.last().map(|m| (m.frame, m.clear)), Some((Rect::new(0.0, 150.0, 1000.0, 50.0), false)), "{mask:?}");
+        assert!(e.lock_cover()[0].rects.iter().any(|r| r.y <= 160.0 && r.y + r.h >= 190.0 && r.x <= 50.0 && r.x + r.w >= 50.0));
+    }
+
+    #[test]
+    fn a_window_on_its_way_out_isnt_painted_but_still_cant_be_clicked() {
+        let mut e = engine();
+        e.allow_guest_lock();
+        e.handle(Command::Lock, Source::Hotkey);
+        // Another app's window comes in front of the locked editor (10,10 300×200).
+        let mut snap = e.snapshot().clone();
+        snap.windows.insert(0, Window { id: 9, pid: 50, frame: Rect::new(100.0, 50.0, 300.0, 300.0) });
+        e.observe(snap);
+        let filled = |e: &Engine| e.plan().overlays[0].mask.iter().any(|m| !m.clear);
+        let caught = |e: &Engine| e.lock_cover()[0].rects.iter().any(|r| r.x <= 150.0 && r.x + r.w > 150.0 && r.y <= 100.0 && r.y + r.h > 100.0);
+        assert!(filled(&e) && caught(&e), "blurred over the editor, and caught");
+        // Told to hide: not painted over the editor any more, still caught.
+        e.set_lock_leaving(vec![50]);
+        assert!(!filled(&e), "the editor shows whole");
+        assert!(caught(&e), "a click there still doesn't reach the other app");
+        e.set_lock_leaving(Vec::new());
+        assert!(filled(&e), "it didn't go: blurred again");
+    }
+
+    #[test]
+    fn the_dock_is_dimmed_except_under_a_full_screen_locked_window() {
+        let mut e = engine();
+        e.allow_guest_lock();
+        assert!(e.lock_dock_strips().is_empty(), "no lock");
+        e.handle(Command::Lock, Source::Hotkey);
+        let dock = Rect::new(0.0, 730.0, 1000.0, 70.0);
+        e.set_lock_obstacles(vec![dock]);
+        assert_eq!(e.lock_dock_strips(), vec![dock]);
+        let mut snap = e.snapshot().clone();
+        snap.windows[0].frame = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        e.observe(snap);
+        assert!(e.lock_dock_strips().is_empty(), "the film is full screen: nothing is dimmed over it");
+    }
+
+    #[test]
+    fn a_lock_shows_the_blur_even_when_it_was_off() {
+        let mut e = engine();
+        e.allow_guest_lock();
+        e.handle(Command::Off, Source::Menu);
+        assert!(!e.plan().overlays[0].visible);
+        e.handle(Command::Lock, Source::Hotkey);
+        assert!(e.plan().overlays[0].visible);
+        e.handle(Command::SystemLocked, Source::System);
+        e.handle(Command::OwnerSignedIn, Source::System);
+        assert!(!e.plan().overlays[0].visible, "off again once unlocked");
+    }
+
+    #[test]
+    fn signing_back_in_ends_a_lock() {
+        let mut e = engine();
+        e.allow_guest_lock();
+        e.handle(Command::Lock, Source::Menu);
+        assert!(e.handle(Command::OwnerSignedIn, Source::System).is_empty(), "the lock screen was never up");
+        e.handle(Command::SystemLocked, Source::System);
+        assert!(e.handle(Command::OwnerSignedIn, Source::Cli).is_empty(), "only the system can say so");
+        assert_eq!(e.handle(Command::OwnerSignedIn, Source::System), vec![Action::LockEnded(Summary { failed_attempts: 0 })]);
+        // With no window in front there is nothing to lock to.
+        let mut snap = e.snapshot().clone();
+        snap.windows.clear();
+        e.observe(snap);
+        assert!(e.handle(Command::Lock, Source::Menu).is_empty());
+        assert!(!e.status().locked);
     }
 
     #[test]
