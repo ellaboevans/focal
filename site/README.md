@@ -81,6 +81,14 @@ version is out and marks the releases since yours.
 `changelog.html` and `windows.html` copy the base styles (tokens, navigation,
 buttons, footer, motion) from `index.html`; keep the three in step.
 
+`support.html` (served at `/support`, linked as "Support Focal" in every
+footer) asks for donations: what they pay for, a Paystack button
+(`paystack.shop/pay/supportfocal`, which sends people back to
+`/support?thanks=1` to show a thank-you), and a USDT address on Tron (TRC20)
+with Binance's own QR code in `img/usdt-trc20-qr.png`. If the address or its
+network changes, update the address, the chips, the warning and the QR code
+together, and check the new QR code scans to the same address.
+
 Share cards, 1200×630: `img/og.jpg` (home), `img/og-changelog.jpg` and
 `img/og-windows.jpg`. Each shows one window sharp on the blurred wallpaper,
 with the page's line below it. They're drawn in `site-src/og/` (`home.html`,

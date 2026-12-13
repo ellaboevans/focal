@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Support Focal</title>
+<meta name="description" content="Focal is free and open source. Help pay for Windows code signing, Apple's developer fee, hosting and new features, by card, mobile money or crypto.">
+<link rel="canonical" href="https://tryfocal.elabo.me/support">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Focal">
+<meta property="og:url" content="https://tryfocal.elabo.me/support">
+<meta property="og:title" content="Support Focal">
+<meta property="og:description" content="Focal is free and open source. Help pay for Windows code signing, Apple's developer fee, hosting and new features, by card, mobile money or crypto.">
+<meta property="og:image" content="https://tryfocal.elabo.me/img/og.jpg?v=2">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Focal during a screen share: one window stays sharp, and everything else on the screen is blurred.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@tryfocal_">
+<meta name="twitter:title" content="Support Focal">
+<meta name="twitter:description" content="Focal is free and open source. Help pay for Windows code signing, Apple's developer fee, hosting and new features, by card, mobile money or crypto.">
+<meta name="twitter:image" content="https://tryfocal.elabo.me/img/og.jpg?v=2">
+<meta name="twitter:image:alt" content="Focal during a screen share: one window stays sharp, and everything else on the screen is blurred.">
+<meta name="theme-color" content="#0b0a10">
+<link rel="icon" type="image/png" href="img/favicon-64.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+
+/* Geist and Geist Mono, SIL Open Font License 1.1 (fonts/OFL.txt). */
+@font-face {
+  font-family: "Geist";
+  src: url(fonts/geist-latin.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url(fonts/geist-mono-latin.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+/* Arial resized to Geist's width and line metrics, so nothing moves when Geist swaps in. */
+@font-face {
+  font-family: "Geist Fallback";
+  src: local("Arial"), local("ArialMT"), local("Liberation Sans");
+  size-adjust: 102.92%;
+  ascent-override: 98.14%;
+  descent-override: 28.18%;
+  line-gap-override: 0%;
+}
+
+/* ---------- Tokens ----------
+   Every text colour passes WCAG AA on every ground it sits on:
+   ink 17.9:1 on the page, muted 6.4:1 on the darkest chip, dark text 7.4:1
+   on the violet button. */
+:root {
+  --page: #0b0a10;
+  --sheet: #15141b;
+  --nest: #1e1d25;
+  --chip: #24232c;
+  --line: #26252e;
+  --line-2: #34333d;
+  --ink: #f4f3f8;
+  --muted: #a7a5b2;
+  --violet: #a98bff;
+  --violet-hover: #b8a0ff;
+  --on-violet: #0b0a10;
+  --accent: #b9a3ff;
+  --hl-violet: #3d2f7a;
+  --hl-teal: #134c5a;
+  --green: #3dd6a0;
+  --live: #c42a31;
+  --wall: #1f1b30;
+  --sans: "Geist", "Geist Fallback", system-ui, sans-serif;
+  --code: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --wrap: 72rem;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { color-scheme: dark; -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: 96px; background: var(--page); }
+body { margin: 0; background: var(--page); color: var(--ink); font: 400 17px/1.55 var(--sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: hidden; }
+img, svg { display: block; }
+a { color: var(--accent); text-underline-offset: 3px; transition: color .2s ease; }
+a:hover { color: #d4c6ff; }
+::selection { background: var(--hl-violet); color: var(--ink); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
+h1, h2, h3, p { margin: 0; }
+h1, h2 { font-weight: 600; text-wrap: balance; }
+p { text-wrap: pretty; }
+code { font-family: var(--code); font-size: 0.92em; }
+.wrap { width: min(var(--wrap), 100% - 48px); margin-inline: auto; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--muted); }
+[hidden] { display: none !important; }
+
+.skip { position: fixed; left: 16px; top: -60px; z-index: 100; padding: 10px 16px; border-radius: 999px; background: var(--ink); color: var(--page); font-weight: 600; text-decoration: none; transition: top .2s var(--ease); }
+.skip:focus { top: 16px; color: var(--page); }
+
+/* ---------- Motion: reveal on load and on scroll ----------
+   Content is only hidden once the script has run (html.js), so the page
+   reads fully without JavaScript. */
+@keyframes rise { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
+@keyframes sweep { from { background-size: 0% 84%; } to { background-size: 100% 84%; } }
+@keyframes pop { from { opacity: 0; transform: translateY(-8px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgb(185 163 255 / .55); } 70% { box-shadow: 0 0 0 10px rgb(185 163 255 / 0); } 100% { box-shadow: 0 0 0 0 rgb(185 163 255 / 0); } }
+@keyframes shake { 0%, 100% { transform: none; } 20% { transform: translateX(-4px) rotate(-2deg); } 40% { transform: translateX(4px) rotate(2deg); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+@keyframes press { 0%, 100% { transform: none; box-shadow: 0 3px 0 var(--line-2); } 40% { transform: translateY(3px); box-shadow: 0 0 0 var(--line-2); } }
+@keyframes progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+
+.js .load { opacity: 0; }
+.js .ready .load { animation: rise .8s var(--ease) both; animation-delay: calc(var(--d, 0) * 110ms + 60ms); }
+.js .reveal { opacity: 0; transform: translateY(22px); transition: opacity .8s var(--ease), transform .8s var(--ease); transition-delay: calc(var(--i, 0) * 70ms); }
+.js .reveal.in { opacity: 1; transform: none; }
+
+/* ---------- Navigation ---------- */
+.nav { position: sticky; top: 12px; z-index: 50; padding: 0 16px; margin-top: 12px; }
+.nav-bar { max-width: var(--wrap); margin: 0 auto; height: 64px; padding: 0 10px 0 12px; display: flex; align-items: center; gap: 24px; background: rgb(21 20 27 / .88); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 1px 2px rgb(0 0 0 / .4), 0 12px 36px -22px rgb(0 0 0 / .8); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); transition: box-shadow .3s ease, border-color .3s ease, background-color .3s ease; }
+.nav.scrolled .nav-bar { background: rgb(21 20 27 / .94); border-color: var(--line-2); box-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 18px 44px -18px rgb(0 0 0 / .9); }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 18px; letter-spacing: -0.02em; border-radius: 999px; }
+.brand:hover { color: var(--ink); }
+.brand img { width: 36px; height: 36px; transition: transform .5s var(--spring); }
+.brand:hover img { transform: rotate(-12deg) scale(1.06); }
+.nav-links { margin-left: auto; display: flex; gap: 2px; }
+.nav-links a { position: relative; display: flex; align-items: center; min-height: 44px; padding: 0 13px; border-radius: 999px; color: var(--muted); font-size: 15px; text-decoration: none; transition: color .2s ease, background-color .2s ease; }
+.nav-links a:hover { color: var(--ink); background: var(--chip); }
+.nav-links a[aria-current="true"] { color: var(--ink); }
+.nav-links a[aria-current="true"]::after { content: ""; position: absolute; left: 50%; bottom: 7px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); }
+.nav-cta { flex: none; }
+.menu-btn { display: none; margin-left: auto; width: 44px; height: 44px; border: 0; border-radius: 999px; background: var(--chip); color: var(--ink); cursor: pointer; align-items: center; justify-content: center; }
+.menu-btn svg { width: 20px; height: 20px; }
+.menu-btn .x { display: none; }
+.menu-btn[aria-expanded="true"] .x { display: block; }
+.menu-btn[aria-expanded="true"] .bars { display: none; }
+.menu { max-width: var(--wrap); margin: 8px auto 0; padding: 8px; border-radius: 24px; background: var(--sheet); border: 1px solid var(--line-2); box-shadow: 0 24px 60px -24px rgb(0 0 0 / .9); display: grid; gap: 2px; transform-origin: top center; animation: pop .25s var(--ease) both; }
+.menu a { display: flex; align-items: center; min-height: 48px; padding: 0 16px; border-radius: 16px; color: var(--ink); text-decoration: none; font-size: 17px; }
+.menu a:hover { background: var(--chip); }
+
+/* ---------- Buttons ---------- */
+.btn { position: relative; isolation: isolate; overflow: hidden; display: inline-flex; align-items: center; gap: 10px; height: 52px; padding: 0 24px 0 20px; border-radius: 999px; font: 600 16px/1 var(--sans); letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; cursor: pointer; transition: transform .25s var(--spring), box-shadow .25s ease, background-color .2s ease, border-color .2s ease; }
+.btn svg { flex: none; transition: transform .35s var(--spring); }
+.btn:hover { transform: translateY(-2px); }
+.btn:active { transform: translateY(0) scale(.98); transition-duration: .08s; }
+.btn-primary { background: var(--violet); color: var(--on-violet); box-shadow: 0 0 0 0 rgb(169 139 255 / 0); }
+.btn-primary:hover { color: var(--on-violet); background: var(--violet-hover); box-shadow: 0 12px 30px -12px rgb(169 139 255 / .6); }
+.btn-primary::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(105deg, transparent 30%, rgb(255 255 255 / .35) 50%, transparent 70%); transform: translateX(-120%); transition: transform .7s var(--ease); }
+.btn-primary:hover::after { transform: translateX(120%); }
+.btn-ghost { background: var(--sheet); color: var(--ink); border: 1px solid var(--line-2); }
+.btn-ghost:hover { color: var(--ink); border-color: #4a4855; background: var(--nest); box-shadow: 0 12px 30px -16px rgb(0 0 0 / .9); }
+.btn:hover .apple { transform: translateY(-1px) rotate(-6deg); }
+.btn:hover .windows { transform: scale(1.12); }
+.btn-sm { height: 44px; padding: 0 20px; font-size: 15px; }
+.beta { font-size: 11px; font-weight: 600; letter-spacing: .02em; padding: 4px 8px; border-radius: 999px; background: var(--chip); color: #c9c7d3; }
+.btn-primary .beta { background: rgb(11 10 16 / .14); color: var(--on-violet); }
+.downloads { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+/* The visitor's own system leads: on Windows the Windows button comes first and takes the primary style. */
+[data-os-detected="windows"] .downloads .dl-win { order: -1; }
+
+.eyebrow { display: inline-flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 999px; background: var(--sheet); border: 1px solid var(--line); font-size: 14px; font-weight: 500; }
+.eyebrow i { width: 8px; height: 8px; border-radius: 2px; background: #8b6cff; }
+.eyebrow i.t { background: #22b8d6; margin-left: 4px; }
+.hl { border-radius: 6px; padding: 0 .08em; background-repeat: no-repeat; background-position: 0 58%; background-size: 100% 84%; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.hl-v { background-image: linear-gradient(var(--hl-violet), var(--hl-violet)); }
+.hl-t { background-image: linear-gradient(var(--hl-teal), var(--hl-teal)); }
+.js .ready .hero .hl { animation: sweep .75s cubic-bezier(.6, 0, .2, 1) both; animation-delay: .75s; }
+.js .ready .hero .hl-t { animation-delay: 1.05s; }
+.js .hero .hl { background-size: 0% 84%; }
+.lede { max-width: 620px; font-size: 19px; color: var(--muted); }
+footer .wrap { padding: 28px 0 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; font-size: 14px; color: var(--muted); }
+footer nav { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-left: auto; }
+footer a { color: var(--muted); display: inline-block; line-height: 32px; text-underline-offset: 3px; }
+/* The star count sits in the link as its own box, so the underline runs under "GitHub" only. */
+footer .gh-count { display: inline-block; margin-left: 6px; line-height: 1.4; vertical-align: middle; }
+footer a:hover { color: var(--ink); }
+.gh-count { font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 999px; background: var(--chip); color: var(--ink); font-size: 12px; }
+
+
+@media (max-width: 860px) { .nav-links, .nav-cta { display: none; } .menu-btn { display: flex; } }
+.h1 { font-size: clamp(44px, 6.6vw, 72px); line-height: 1.04; letter-spacing: -0.045em; font-weight: 600; text-wrap: balance; }
+.h1 .soft { color: var(--muted); }
+.h2 { font-size: clamp(34px, 4.4vw, 44px); line-height: 1.06; letter-spacing: -0.04em; font-weight: 600; }
+.sheet { margin: 0 8px; border-radius: 32px; background: var(--sheet); border: 1px solid var(--line); }
+kbd { font-family: var(--code); font-size: .86em; padding: 1px 7px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--nest); box-shadow: 0 2px 0 var(--line-2); color: var(--ink); white-space: nowrap; }
+code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var(--ink); }
+.btn-p-text { color: inherit; }
+
+.hero{padding:96px 0 72px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:24px}
+.hero .lede{margin:0 auto}
+.hero .row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:6px}
+.heart{color:currentColor}
+.btn:hover .heart{transform:scale(1.18)}
+.sec{padding:80px 0}
+.sec-h{display:flex;flex-direction:column;gap:14px;margin-bottom:36px;max-width:720px}
+.sec-h p{color:var(--muted);font-size:18px}
+.thanks{margin:28px auto 0;max-width:760px;display:flex;align-items:center;gap:16px;padding:18px 18px 18px 20px;border-radius:20px;background:#102A22;border:1px solid #1E5A48;animation:rise .6s var(--ease) both}
+.thanks .ok{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:#1E5A48;color:#7FE8C2;flex:none}
+.thanks b{font-size:17px}
+.thanks p{color:#BFEBDB;font-size:15px}
+.thanks .x{margin-left:auto;width:40px;height:40px;border-radius:50%;border:0;background:transparent;color:#BFEBDB;cursor:pointer;font-size:15px;transition:background-color .2s}
+.thanks .x:hover{background:#1E5A48}
+.hero.after{padding-top:56px}
+/* where it goes */
+.goes{display:grid;grid-template-columns:1.35fr 1fr;gap:16px}
+.goes .side{display:grid;gap:16px}
+.g{padding:28px;display:flex;flex-direction:column;gap:12px}
+.g h3{font-size:22px;font-weight:600;letter-spacing:-.02em}
+.g p{color:var(--muted);font-size:16px}
+.when{align-self:flex-start;font-size:12px;font-weight:600;letter-spacing:.02em;padding:4px 10px;border-radius:999px;background:var(--chip);color:var(--ink)}
+.when.next{background:var(--hl-violet)}
+.g.big{padding:32px;gap:16px;border-color:#3B3170;background:linear-gradient(var(--sheet),var(--sheet)) padding-box}
+.g.big h3{font-size:30px;letter-spacing:-.03em}
+.g:hover{transform:translateY(-4px);box-shadow:0 24px 50px -30px rgb(0 0 0 / .9)}
+.mini{position:relative;flex:1;min-height:220px;align-items:center;margin-top:8px;border-radius:18px;background:#1F1B30;padding:28px;display:flex;justify-content:center;overflow:hidden}
+.ssm{width:100%;max-width:400px;background:#1A5CA8;color:#fff;padding:18px 20px;display:flex;flex-direction:column;gap:8px;font-family:"Segoe UI",Geist,sans-serif;position:relative;transition:opacity .5s var(--ease),filter .5s var(--ease)}
+.ssm b{font-size:20px;font-weight:300}
+.ssm span{font-size:12.5px;line-height:1.45}
+.ssm i{align-self:flex-end;font-style:normal;font-size:12px;padding:4px 14px;border:2px solid #fff;margin-top:6px}
+.strike{position:absolute;left:8%;right:8%;top:50%;height:4px;border-radius:2px;background:var(--violet);transform:rotate(-8deg) scaleX(0);transform-origin:left;transition:transform .7s var(--ease)}
+.g.big:hover .strike{transform:rotate(-8deg) scaleX(1)}
+.g.big:hover .ssm{opacity:.45;filter:blur(1.5px)}
+.gone{position:absolute;right:16px;bottom:14px;font-size:13px;font-weight:600;padding:5px 11px;border-radius:999px;background:var(--violet);color:var(--on-violet);opacity:0;transform:translateY(6px);transition:opacity .4s,transform .4s var(--spring)}
+.g.big:hover .gone{opacity:1;transform:none}
+/* ways to give */
+.give{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.w{padding:32px;display:flex;flex-direction:column;gap:16px}
+.w .top{display:flex;align-items:center;gap:14px}
+.w .ic{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;background:var(--nest);border:1px solid var(--line-2);flex:none}
+.w h3{font-size:26px;font-weight:600;letter-spacing:-.03em}
+.w .sub{color:var(--muted);font-size:15px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font-size:13px;font-weight:500;padding:5px 11px;border-radius:999px;background:var(--chip);color:var(--ink)}
+.w .note{font-size:14px;color:var(--muted)}
+.ph{display:inline-flex;align-items:center;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;padding:3px 8px;border-radius:6px;border:1px dashed #8A7A3A;color:#F2D88A;background:#2A2412;margin-left:8px;vertical-align:middle}
+.addr{display:grid;grid-template-columns:132px 1fr;gap:20px;align-items:center;padding:18px;border-radius:18px;background:var(--nest);border:1px solid var(--line-2)}
+.qr{width:132px;height:132px;border-radius:12px;background:#fff;padding:4px}
+.qr i{background:#0B0A10;border-radius:1px}
+.qr i.o{background:transparent}
+.addr .lbl{font-size:13px;color:var(--muted);margin-bottom:6px}
+.addr code{display:block;padding:0;background:none;font-size:15px;line-height:1.5;word-break:break-all;color:var(--ink)}
+.addr .btns{display:flex;gap:8px;margin-top:12px}
+.copy{min-height:40px;padding:0 16px;border-radius:999px;border:1px solid var(--line-2);background:var(--sheet);color:var(--ink);font:500 14px/1 Geist,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:background-color .2s,transform .25s var(--spring),border-color .2s}
+.copy:hover{background:var(--chip);transform:translateY(-1px)}
+.copy.done{background:#123A30;border-color:#1E5A48;color:#7FE8C2}
+.warn{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:14px;background:#2A1A14;border:1px solid #5A3524;font-size:14px;color:#F6D2C2}
+.warn b{color:#fff}
+/* free ways */
+.free{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.f{display:flex;flex-direction:column;gap:10px;padding:22px;border-radius:20px;background:var(--sheet);border:1px solid var(--line);color:var(--ink)!important;text-decoration:none;transition:transform .35s var(--spring),border-color .25s,background-color .25s}
+.f:hover{transform:translateY(-3px);border-color:var(--line-2);background:var(--nest)}
+.f b{font-size:17px;font-weight:600}
+.f span{font-size:14px;color:var(--muted)}
+.f .arrow{margin-top:auto;color:var(--accent);transition:transform .3s var(--spring)}
+.f:hover .arrow{transform:translateX(4px)}
+.promise{margin-top:56px;padding:28px 32px;border-radius:24px;background:var(--sheet);border:1px solid var(--line);display:flex;gap:20px;align-items:center}
+.promise p{color:var(--muted);font-size:16px}
+.promise p b{color:var(--ink)}
+
+.card{border-radius:24px;background:var(--sheet);border:1px solid var(--line);transition:transform .4s var(--spring),border-color .3s,box-shadow .4s}
+.card:hover{border-color:var(--line-2)}
+.thanks[hidden]{display:none}
+.hl-v{background-image:linear-gradient(var(--hl-violet),var(--hl-violet))}
+.g.big:focus-within .strike{transform:rotate(-8deg) scaleX(1)}
+.g.big:focus-within .ssm{opacity:.45;filter:blur(1.5px)}
+.g.big:focus-within .gone{opacity:1;transform:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media (max-width: 960px){
+  .goes,.give{grid-template-columns:1fr}
+  .free{grid-template-columns:1fr 1fr}
+}
+@media (max-width: 560px){
+  .hero{padding:64px 0 48px}
+  .sec{padding:56px 0}
+  .free{grid-template-columns:1fr}
+  .g,.g.big,.w{padding:22px}
+  .g.big h3{font-size:24px}
+  .addr{grid-template-columns:1fr;justify-items:start}
+  .mini{padding:18px;min-height:180px}
+  .promise{flex-direction:column;align-items:flex-start;padding:22px}
+  .thanks{margin:20px 12px 0}
+  .chips .chip{font-size:12.5px}
+}
+
+/* ---------- Reduced motion: everything arrives in place, nothing moves on its own ---------- */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
+  .js .load, .js .reveal { opacity: 1; transform: none; }
+  .js .hero .hl { background-size: 100% 84%; }
+  .sheet-frame { transform: none !important; }
+}
+</style>
+<script>
+// The visitor's system, before first paint (see index.html).
+(() => {
+  const platform = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent;
+  const found = /mac/i.test(platform) && navigator.maxTouchPoints < 2 ? "mac" : /win/i.test(platform) ? "windows" : "";
+  const asked = new URLSearchParams(location.search).get("os");
+  const os = asked === "mac" || asked === "windows" ? asked : found;
+  document.documentElement.dataset.osDetected = os;
+  document.documentElement.classList.add("js");
+})();
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav" id="nav">
+  <div class="nav-bar">
+    <a class="brand" href="/" aria-label="Focal, home"><img src="img/icon-256.png" alt="" width="36" height="36">Focal</a>
+    <nav class="nav-links" aria-label="Sections"><a href="/#demo">Product</a><a href="/#features">Features</a><a href="/#privacy">Privacy</a><a href="/#faq">FAQ</a><a href="/changelog">Changelog</a></nav>
+    <a class="btn btn-primary btn-sm nav-cta" href="/#get">Download</a>
+    <button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu" aria-label="Menu">
+      <svg class="bars" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg>
+      <svg class="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <nav class="menu" id="menu" aria-label="Menu" hidden><a href="/#demo">Product</a><a href="/#features">Features</a><a href="/#privacy">Privacy</a><a href="/#faq">FAQ</a><a href="/changelog">Changelog</a><a href="/#get">Download</a></nav>
+</header>
+
+<main id="main">
+  <div class="wrap"><div class="thanks" role="status" hidden><span class="ok" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>Thank you for supporting Focal!</b><p>Your payment went through. Paystack will email you a receipt.</p></div><button type="button" class="x" aria-label="Close">✕</button></div></div>
+
+  <section class="wrap hero">
+    <p class="eyebrow load" style="--d:0"><i></i>Support Focal</p>
+    <h1 class="h1 load" style="--d:1">Free for everyone.<br><span class="soft">Kept that way by <span class="hl hl-v">a few</span>.</span></h1>
+    <p class="lede load" style="--d:2">Focal is free, open source, and collects nothing about you. It still costs money to sign, host and keep improving. If it's saved you from an awkward screen share, you can help cover that.</p>
+    <div class="row load" style="--d:3"><a class="btn btn-primary" href="#give"><svg class="heart" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="transition:transform .3s var(--spring)"><path d="M12 21s-7.5-4.6-10-9.3C.4 8.4 2.3 4.5 6 4.5c2.1 0 3.4 1.1 4.2 2.3h3.6c.8-1.2 2.1-2.3 4.2-2.3 3.7 0 5.6 3.9 4 7.2C19.5 16.4 12 21 12 21z"/></svg>Support Focal</a><a class="btn btn-ghost" href="#goes">Where the money goes</a></div>
+  </section>
+
+  <section class="sheet sec" id="goes" aria-labelledby="goes-t">
+    <div class="wrap">
+      <div class="sec-h reveal"><h2 class="h2" id="goes-t">Where the money goes</h2><p>Every gift goes to the running costs below, starting with the one people notice most.</p></div>
+      <div class="goes">
+        <article class="card g big reveal" tabindex="0" aria-labelledby="goal-t">
+          <span class="when next">Next goal</span>
+          <h3 id="goal-t">A code-signing certificate for Windows</h3>
+          <p>Today, Windows warns that it "protected your PC" before Focal will install, and the install guide has to walk people past it. A certificate tells Windows who made Focal, so installing becomes one click.</p>
+          <div class="mini" aria-hidden="true"><div class="ssm"><b>Windows protected your PC</b><span>Microsoft Defender SmartScreen prevented an unrecognized app from starting.</span><i>Don't run</i></div><span class="strike"></span><span class="gone">This goes away</span></div>
+        </article>
+        <div class="side">
+          <article class="card g reveal" style="--i:1"><span class="when">Every year</span><h3>Apple's developer fee</h3><p>Keeps the Mac app signed and notarized, so it opens without warnings and updates itself safely. US$99 a year.</p></article>
+          <article class="card g reveal" style="--i:2"><span class="when">Every year</span><h3>Domain and hosting</h3><p>This site, the download links, and the update feeds your copy of Focal checks.</p></article>
+          <article class="card g reveal" style="--i:3"><span class="when">Ongoing</span><h3>Time to build</h3><p>Linux, Guest Lock on more setups, and fixing the bugs you report.</p></article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap sec" id="give" aria-labelledby="give-t">
+    <div class="sec-h reveal"><h2 class="h2" id="give-t">Ways to give</h2><p>Give once, any amount. There's no account to create, and nothing changes in the app: Focal stays the same for everyone.</p></div>
+    <div class="give">
+      <article class="card w reveal" aria-labelledby="pay-t">
+        <div class="top"><span class="ic" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#B9A3FF" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 9.5h19M6.5 15h4"/></svg></span><div><h3 id="pay-t">Card or mobile money</h3><p class="sub">With Paystack, in cedis</p></div></div>
+        <ul class="chips" aria-label="Ways to pay" style="list-style:none;margin:0;padding:0"><li class="chip">Visa</li><li class="chip">Mastercard</li><li class="chip">MTN MoMo</li><li class="chip">Telecel Cash</li><li class="chip">AirtelTigo Money</li></ul>
+        <p class="note">You choose the amount on Paystack's secure page. Focal never sees your card or wallet details.</p>
+        <a class="btn btn-primary" style="align-self:flex-start;margin-top:auto" href="https://paystack.shop/pay/supportfocal" target="_blank" rel="noopener"><svg class="heart" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="transition:transform .3s var(--spring)"><path d="M12 21s-7.5-4.6-10-9.3C.4 8.4 2.3 4.5 6 4.5c2.1 0 3.4 1.1 4.2 2.3h3.6c.8-1.2 2.1-2.3 4.2-2.3 3.7 0 5.6 3.9 4 7.2C19.5 16.4 12 21 12 21z"/></svg>Give with Paystack<span class="sr"> (opens in a new tab)</span></a>
+        <p class="note">Opens <span style="color:var(--ink)">paystack.shop/pay/supportfocal</span> in a new tab.</p>
+      </article>
+      <article class="card w reveal" style="--i:1" aria-labelledby="crypto-t">
+        <div class="top"><span class="ic" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3DD6A0" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 6.5v11M9 9.5h4.5a2 2 0 0 1 0 4H9.5a2 2 0 0 0 0 4H15"/></svg></span><div><h3 id="crypto-t">Crypto</h3><p class="sub">USDT on Tron, to Binance</p></div></div>
+        <ul class="chips" aria-label="What to send" style="list-style:none;margin:0;padding:0"><li class="chip">Coin: USDT</li><li class="chip">Network: Tron (TRC20)</li></ul>
+        <div class="addr"><div class="qr"><img src="img/usdt-trc20-qr.png" alt="QR code for the USDT (TRC20) address" width="124" height="124" style="display:block;width:100%;height:100%"></div><div><p class="lbl" id="addr-l">Address</p><code aria-labelledby="addr-l">TBLmZPnjg4QmFCc2ySqyyFQfTsL1Tkqrmq</code><div class="btns"><button type="button" class="copy" data-copy="TBLmZPnjg4QmFCc2ySqyyFQfTsL1Tkqrmq" aria-label="Copy the address"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>Copy address</span></button></div></div></div>
+        <div class="warn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFB59A" stroke-width="2" aria-hidden="true" style="flex:none;margin-top:1px"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17.5v.01"/></svg><p><b>Send only USDT on the Tron network (TRC20).</b> Other coins, or USDT sent on another network such as BEP20 or ERC20, can't be recovered.</p></div>
+      </article>
+    </div>
+
+    <div style="margin-top:80px" class="sec-h reveal"><h2 class="h2">No money? Still helps.</h2><p>Most of what keeps Focal going costs nothing.</p></div>
+    <div class="free">
+      <a class="f reveal" href="https://github.com/ellaboevans/focal"><b>Star it on GitHub</b><span>Stars help other people find Focal.</span><span class="arrow" aria-hidden="true">→</span></a>
+      <a class="f reveal" style="--i:1" href="https://x.com/tryfocal_"><b>Follow @tryfocal_</b><span>New releases and what's coming.</span><span class="arrow" aria-hidden="true">→</span></a>
+      <a class="f reveal" style="--i:2" href="/"><b>Share Focal</b><span>Send it to someone who shares their screen a lot.</span><span class="arrow" aria-hidden="true">→</span></a>
+      <a class="f reveal" style="--i:3" href="https://github.com/ellaboevans/focal/issues"><b>Report a bug</b><span>Tell us what broke, and it gets fixed.</span><span class="arrow" aria-hidden="true">→</span></a>
+    </div>
+    <div class="promise reveal"><img src="img/icon-256.png" alt="" width="48" height="48" style="flex:none"><p><b>Thank you.</b> When support pays for something on this list, like the Windows certificate, we'll say so in the changelog.</p></div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap" id="community">
+    <span>Focal · MIT licence</span>
+    <nav aria-label="Footer">
+      <a class="gh-star" href="https://github.com/ellaboevans/focal">GitHub<span class="gh-count" hidden></span></a>
+      <a href="https://x.com/tryfocal_" rel="me">@tryfocal_ on X</a>
+      <a href="/changelog">Changelog</a>
+      <a href="https://github.com/ellaboevans/focal/blob/main/CONTRIBUTING.md">Contribute</a>
+      <a href="https://github.com/ellaboevans/focal/issues">Report a bug</a>
+      <a href="/support" aria-current="page">Support Focal</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(() => {
+
+  // Navigation: shadow once scrolled, and the phone menu.
+  {
+    const nav = document.getElementById("nav");
+    const onScroll = () => nav.classList.toggle("scrolled", scrollY > 8);
+    addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    const btn = nav.querySelector(".menu-btn"), menu = document.getElementById("menu");
+    const set = (open) => { btn.setAttribute("aria-expanded", String(open)); btn.setAttribute("aria-label", open ? "Close menu" : "Menu"); menu.hidden = !open; };
+    btn.addEventListener("click", () => set(menu.hidden));
+    menu.addEventListener("click", (e) => { if (e.target.closest("a")) set(false); });
+    addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { set(false); btn.focus(); } });
+    matchMedia("(min-width: 861px)").addEventListener("change", (m) => { if (m.matches) set(false); });
+  }
+  // Start the load-in once the first frame is painted, and reveal parts as they scroll in.
+  requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add("ready")));
+  {
+    const items = document.querySelectorAll(".reveal");
+    if (!("IntersectionObserver" in window)) items.forEach((el) => el.classList.add("in"));
+    else {
+      const io = new IntersectionObserver((entries) => {
+        entries.forEach((e) => { if (e.isIntersecting || e.boundingClientRect.top < 0) { e.target.classList.add("in"); io.unobserve(e.target); } });
+      }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
+      items.forEach((el) => io.observe(el));
+    }
+  }
+  // Stars on the footer's GitHub link, from 25 up (see index.html).
+  {
+    const show = (n) => {
+      if (!(n >= 25)) return;
+      const text = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n).toLowerCase();
+      document.querySelectorAll(".gh-count").forEach((c) => { c.textContent = `★ ${text}`; c.hidden = false; });
+      document.querySelectorAll(".gh-star").forEach((a) => a.setAttribute("aria-label", `Focal on GitHub, ${n.toLocaleString("en")} stars`));
+    };
+    try { show(Number(localStorage.getItem("focal-stars"))); } catch {}
+    fetch("/api/stars").then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (!d || !Number.isFinite(d.stars)) return;
+      try { localStorage.setItem("focal-stars", d.stars); } catch {}
+      show(d.stars);
+    }).catch(() => {});
+  }
+
+  // Coming back from Paystack (?thanks=1): show the thank-you, and tidy the address bar.
+  {
+    const box = document.querySelector(".thanks");
+    if (new URLSearchParams(location.search).has("thanks")) {
+      box.hidden = false;
+      history.replaceState(null, "", location.pathname + location.hash);
+    }
+    box.querySelector(".x").addEventListener("click", () => { box.hidden = true; document.querySelector("h1").focus?.(); });
+  }
+  // Copy the address.
+  document.querySelectorAll(".copy").forEach((b) => b.addEventListener("click", async () => {
+    let done = false;
+    try { await navigator.clipboard.writeText(b.dataset.copy); done = true; } catch {}
+    if (!done) {
+      const t = Object.assign(document.createElement("textarea"), { value: b.dataset.copy });
+      t.setAttribute("readonly", ""); t.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+      document.body.append(t); t.select();
+      try { done = document.execCommand("copy"); } catch {}
+      t.remove(); b.focus();
+    }
+    if (!done) return;
+    const label = b.querySelector("span");
+    label.textContent = "Copied"; b.classList.add("done"); b.setAttribute("aria-label", "Address copied");
+    setTimeout(() => { label.textContent = "Copy address"; b.classList.remove("done"); b.setAttribute("aria-label", "Copy the address"); }, 1600);
+  }));
+})();
+</script>
+</body>
+</html>
