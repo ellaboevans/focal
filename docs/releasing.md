@@ -49,7 +49,7 @@ Everything for a release goes in **one pull request**, and it is merged only **a
 
 1. **The release PR**, on a branch such as `release/1.2.3`:
    - the version in `Cargo.toml` (and `Cargo.lock`);
-   - the release in the site's changelog, `site/changelog.html`: a new `<article class="release is-current">` at the top of the list (copy the one below it, then take `is-current` off that one and hide its "Current" badge), a line in the side card's Releases list, and the new version in the intro, the side card, the footer and the home page's download button. The update window's notes come from this entry, leaving out lines that start "On Windows" for the Mac and "On the Mac" for Windows, so write it for the people updating;
+   - the release in the site's changelog, `site/changelog.html`: a new `<article class="release is-current">` at the top of the list (copy the one below it, then take `is-current` off that one and hide its "Current" badge), a line in the side card's Releases list, and the new version in the intro, the side card and the version line under the home page's closing download buttons. The update window's notes come from this entry, leaving out lines that start "On Windows" for the Mac and "On the Mac" for Windows, so write it for the people updating;
    - anything in the README or the site that the release makes untrue.
 
    Push it and open the PR, but don't merge it yet.

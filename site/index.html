@@ -11,16 +11,16 @@
 <meta property="og:url" content="https://tryfocal.elabo.me/">
 <meta property="og:title" content="Focal: show one window. Keep the rest yours.">
 <meta property="og:description" content="A free, open-source app for Mac and Windows that blurs everything on your screen except the window you're using.">
-<meta property="og:image" content="https://tryfocal.elabo.me/img/og.jpg">
+<meta property="og:image" content="https://tryfocal.elabo.me/img/og.jpg?v=2">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Focal keeps the System Settings window sharp and blurs the desktop behind it, with Focal's quick panel open.">
+<meta property="og:image:alt" content="Focal during a screen share: one window stays sharp, and everything else on the screen is blurred.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Focal: show one window. Keep the rest yours.">
 <meta name="twitter:description" content="A free, open-source app for Mac and Windows that blurs everything on your screen except the window you're using.">
-<meta name="twitter:image" content="https://tryfocal.elabo.me/img/og.jpg">
-<meta name="twitter:image:alt" content="Focal keeps the System Settings window sharp and blurs the desktop behind it, with Focal's quick panel open.">
+<meta name="twitter:image" content="https://tryfocal.elabo.me/img/og.jpg?v=2">
+<meta name="twitter:image:alt" content="Focal during a screen share: one window stays sharp, and everything else on the screen is blurred.">
 <meta name="theme-color" content="#0b0a10">
 <link rel="icon" type="image/png" href="img/favicon-64.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
@@ -347,7 +347,9 @@ details[open] .plus { transform: rotate(45deg); }
 
 footer .wrap { padding: 28px 0 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; font-size: 14px; color: var(--muted); }
 footer nav { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-left: auto; }
-footer a { color: var(--muted); display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+footer a { color: var(--muted); display: inline-block; line-height: 32px; text-underline-offset: 3px; }
+/* The star count sits in the link as its own box, so the underline runs under "GitHub" only. */
+footer .gh-count { display: inline-block; margin-left: 6px; line-height: 1.4; vertical-align: middle; }
 footer a:hover { color: var(--ink); }
 .gh-count { font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 999px; background: var(--chip); color: var(--ink); font-size: 12px; }
 

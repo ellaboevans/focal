@@ -1,71 +1,64 @@
-<!DOCTYPE html>
-<!-- The share card for /changelog (site/img/og-changelog.jpg), 1200×630.
-     Render with ./render.sh in this folder. It shows no version number, so it
-     stays true after each release. -->
-<html><head><meta charset="utf-8"><style>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Share card: changelog</title>
+<!-- Rendered to site/img/og-changelog.jpg by render.sh (1200×630). -->
+<style>
 @font-face { font-family: Geist; src: url("../../site/fonts/geist-latin.woff2") format("woff2"); font-weight: 100 900; }
-@font-face { font-family: "Geist Mono"; src: url("../../site/fonts/geist-mono-latin.woff2") format("woff2"); font-weight: 100 900; }
-* { box-sizing: border-box; }
-html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #0b0a12; color: #f5f3fa; font-family: Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
-body { position: relative; }
-.glow { position: absolute; border-radius: 50%; filter: blur(90px); }
-.g1 { right: -60px; top: -120px; width: 520px; height: 420px; background: conic-gradient(from 210deg, #22b8d6, #38d9a0, #ffc94a, #f2552c, #8b6cff, #22b8d6); opacity: 0.32; }
-.g2 { right: 260px; bottom: -200px; width: 420px; height: 360px; background: #8b6cff; opacity: 0.22; }
-.g3 { left: -160px; bottom: -160px; width: 380px; height: 320px; background: #22b8d6; opacity: 0.12; }
 
-.left { position: absolute; left: 72px; top: 0; bottom: 0; width: 520px; display: flex; flex-direction: column; justify-content: center; }
-.brand { display: flex; align-items: center; gap: 20px; font-size: 27px; font-weight: 600; letter-spacing: -0.01em; }
-.brand img { width: 50px; height: 50px; }
-h1 { margin: 40px 0 0; font-size: 70px; line-height: 1.02; letter-spacing: -0.045em; font-weight: 650; }
-h1 span { color: #8f8aa3; }
-.sub { margin-top: 30px; color: #8f8aa3; font-size: 21px; }
-.url { margin-top: 16px; font-size: 20px; font-weight: 600; background: linear-gradient(90deg, #38d9a0, #22b8d6 30%, #8b6cff 62%, #f2552c); -webkit-background-clip: text; background-clip: text; color: transparent; display: inline-block; }
+body{margin:0;background:#0B0A10}
+.og{position:relative;width:1200px;height:630px;overflow:hidden;background:#0B0A10;color:#F4F3F8;font-family:Geist,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.og *{box-sizing:border-box}
+.og h1,.og p{margin:0}
+.hl{border-radius:8px;padding:0 .08em;background-repeat:no-repeat;background-position:0 58%;background-size:100% 84%;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.hv{background-image:linear-gradient(#3D2F7A,#3D2F7A)}
+.ht{background-image:linear-gradient(#134C5A,#134C5A)}
+.pill{display:inline-flex;align-items:center;gap:10px;padding:9px 16px;border-radius:999px;background:#15141B;border:1px solid #26252E;font-size:19px;font-weight:500;white-space:nowrap}
+.pill i{width:9px;height:9px;border-radius:2px;background:#8B6CFF}
+.pill i.t{background:#22B8D6;margin-left:6px}
+.brand{display:flex;align-items:center;gap:14px}
+.brand img{width:52px;height:52px;display:block}
+.brand b{font-size:28px;font-weight:600;letter-spacing:-.02em}
+.brand span{font-size:20px;color:#A7A5B2}
+.wall{position:absolute;border-radius:26px;background:#1F1B30;overflow:hidden}
+.frame{position:absolute;padding:10px;border-radius:34px;background:#15141B;border:1px solid #26252E;box-shadow:0 40px 90px -40px rgba(0,0,0,.95)}
+.frame .wall{position:relative;width:100%;height:100%}
+.w{position:absolute;border-radius:14px;overflow:hidden;background:#fff;color:#0E0D14;box-shadow:0 26px 60px -22px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.06)}
+.w .tb{display:flex;align-items:center;gap:6px;height:30px;padding:0 12px;background:#F7F7F9;border-bottom:1px solid #EDEDF1}
+.w .tb i{width:9px;height:9px;border-radius:50%;background:#D3D2DA}
+.w .tb span{margin-left:8px;font-size:12px;font-weight:600;color:#57555F}
+.w .bd{padding:16px 18px;display:flex;flex-direction:column;gap:9px}
+.w .hd{font-size:26px;font-weight:600;letter-spacing:-.03em;line-height:1.1}
+.w .sb{font-size:13px;color:#57555F}
+.w .ln{height:9px;border-radius:5px;background:#EDEDF1;width:80%}
+.w .ln+.ln{width:58%}
+.soft{filter:blur(9px) saturate(.85);opacity:.92}
+.banner{position:absolute;left:50%;top:16px;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:8px;padding:8px 15px;border-radius:999px;background:#C42A31;color:#fff;font-size:14px;font-weight:600;white-space:nowrap}
+.banner::before{content:"";width:7px;height:7px;border-radius:50%;background:#fff}
+.glow{position:absolute;border-radius:50%;filter:blur(70px);pointer-events:none}
+.tag{display:inline-flex;align-items:center;gap:10px;height:46px;padding:0 20px;border-radius:999px;font-size:19px;font-weight:600;white-space:nowrap}
+.tag.p{background:#A98BFF;color:#0B0A10}
+.tag.g{background:#15141B;color:#F4F3F8;border:1px solid #34333D}
+.tag .beta{font-size:12px;padding:3px 8px;border-radius:999px;background:#24232C;color:#C9C7D3}
 
-/* The timeline: the newest release in focus, older ones softened. */
-.tl { position: absolute; left: 650px; top: 70px; width: 500px; }
-.rail { position: absolute; left: 9px; top: 26px; height: 520px; width: 2px; background: linear-gradient(#22b8d6, #8b6cff 45%, rgb(242 85 44 / 0.0)); }
-.entry { position: relative; padding-left: 44px; margin-bottom: 30px; }
-.dot { position: absolute; left: 0; top: 22px; width: 20px; height: 20px; border-radius: 50%; background: #0b0a12; box-shadow: inset 0 0 0 2.5px #6f6a84; }
-.e1 .dot { background: conic-gradient(from 210deg, #22b8d6, #38d9a0, #ffc94a, #f2552c, #8b6cff, #22b8d6); box-shadow: 0 0 0 6px rgb(139 108 255 / 0.18), 0 0 26px rgb(139 108 255 / 0.7); }
-.card { border-radius: 22px; padding: 22px 24px 24px; background: rgb(255 255 255 / 0.05); border: 1px solid rgb(255 255 255 / 0.10); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 30px 60px -30px rgb(0 0 0 / 0.8); }
-.head { display: flex; align-items: center; gap: 12px; }
-.ver { font: 600 30px/1 "Geist Mono", monospace; letter-spacing: -0.04em; }
-.e1 .ver { background: linear-gradient(90deg, #22b8d6, #38d9a0, #ffc94a, #f2552c, #8b6cff); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.pill { font-size: 14px; font-weight: 600; padding: 6px 11px; border-radius: 999px; background: #f5f3fa; color: #0b0a12; }
-.title { margin-top: 14px; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
-.label { margin-top: 16px; font-size: 12px; font-weight: 600; letter-spacing: 0.1em; color: #6f6a84; }
-.line { display: flex; align-items: center; gap: 10px; margin-top: 11px; }
-.line i { width: 6px; height: 6px; border-radius: 50%; background: rgb(255 255 255 / 0.25); flex: none; }
-.line b { height: 9px; border-radius: 5px; background: rgb(255 255 255 / 0.16); }
-.e2 { filter: blur(3px); opacity: 0.55; }
-.e3 { filter: blur(6px); opacity: 0.3; }
-</style></head><body>
-<div class="glow g1"></div><div class="glow g2"></div><div class="glow g3"></div>
-<div class="left">
-  <div class="brand"><img src="../../site/img/icon-256.png" alt="">Focal</div>
-  <h1>What's new<br>in Focal. <span>Every release, newest first.</span></h1>
-  <div class="sub">Changelog · and how releases are made</div>
-  <div class="url">tryfocal.elabo.me/changelog</div>
-</div>
-<div class="tl">
-  <div class="rail"></div>
-  <div class="entry e1"><div class="dot"></div><div class="card">
-    <div class="head"><span class="ver">New</span><span class="pill">Current</span></div>
-    <div class="title">The latest release, in focus</div>
-    <div class="label">NEW</div>
-    <div class="line"><i></i><b style="width: 300px"></b></div>
-    <div class="line"><i></i><b style="width: 250px"></b></div>
-    <div class="line"><i></i><b style="width: 330px"></b></div>
-    <div class="label">THANKS</div>
-    <div class="line"><i></i><b style="width: 210px"></b></div>
-  </div></div>
-  <div class="entry e2"><div class="dot"></div><div class="card">
-    <div class="head"><span class="ver">Earlier</span></div>
-    <div class="line"><i></i><b style="width: 280px"></b></div>
-    <div class="line"><i></i><b style="width: 220px"></b></div>
-  </div></div>
-  <div class="entry e3"><div class="dot"></div><div class="card">
-    <div class="line"><i></i><b style="width: 260px"></b></div>
-  </div></div>
-</div>
-</body></html>
+.rel{position:absolute;border-radius:16px;background:#15141B;border:1px solid #2E2D37;padding:22px 26px;display:flex;flex-direction:column;gap:12px;box-shadow:0 26px 60px -22px rgba(0,0,0,.85)}
+.rel .top{display:flex;align-items:center;gap:10px}
+.rel .v{width:64px;height:14px;border-radius:7px;background:#F4F3F8}
+.rel .cur{font-size:13px;font-weight:600;padding:4px 10px;border-radius:999px;background:#3D2F7A;color:#F4F3F8}
+.rel .h{height:20px;border-radius:10px;background:#D9D7E2;width:72%}
+.rel .k{align-self:flex-start;font-size:13px;font-weight:600;padding:4px 10px;border-radius:999px;margin-top:6px}
+.rel .k.i{background:#24232C;color:#F4F3F8}.rel .k.n{background:#3D2F7A;color:#F4F3F8}.rel .k.f{background:#134C5A;color:#F4F3F8}
+.rel .l{height:9px;border-radius:5px;background:#3A3946}
+.rel .l.s{width:64%}
+.ssw{position:absolute;background:#1A5CA8;color:#fff;padding:24px 28px 20px;display:flex;flex-direction:column;gap:12px;box-shadow:0 30px 70px -20px rgba(0,0,0,.85);font-family:"Segoe UI",Geist,system-ui,sans-serif}
+.ssw h3{margin:0;font-size:30px;font-weight:300;line-height:1.15}
+.ssw p{margin:0;font-size:15px;line-height:1.45}
+.ssw .more{align-self:flex-start;text-decoration:underline;font-size:15px;padding:3px 6px;margin-left:-6px;border-radius:6px;box-shadow:0 0 0 3px #A98BFF}
+.ssw .foot{margin-top:auto;display:flex;justify-content:flex-end}
+.ssw .b{padding:7px 22px;border:2px solid #fff;font-size:14px}
+</style></head><body><div class="og">
+  <div class="frame" style="left:40px;top:40px;width:1120px;height:440px">
+    <div class="wall" style="border-radius:26px"><div class="rel soft" style="left:60px;top:150px;width:300px;height:300px"><div class="top"><div class="v"></div></div><div class="h"></div><span class="k n">New</span><div class="l"></div><div class="l s"></div><span class="k f">Fixed</span><div class="l"></div><div class="l s"></div><span class="k i">Improved</span><div class="l"></div></div><div class="rel soft" style="left:760px;top:120px;width:310px;height:300px"><div class="top"><div class="v"></div></div><div class="h"></div><span class="k n">New</span><div class="l"></div><div class="l s"></div><span class="k f">Fixed</span><div class="l"></div><div class="l s"></div><span class="k i">Improved</span><div class="l"></div></div><div class="rel" style="left:330px;top:48px;width:460px;height:440px;z-index:3"><div class="top"><div class="v"></div><span class="cur">Current</span></div><div class="h"></div><span class="k n">New</span><div class="l"></div><div class="l s"></div><span class="k f">Fixed</span><div class="l"></div><div class="l s"></div><span class="k i">Improved</span><div class="l"></div></div></div>
+  </div>
+  <div style="position:absolute;left:0;right:0;bottom:0;height:150px;display:flex;align-items:center;justify-content:space-between;padding:0 64px;background:linear-gradient(to bottom,rgba(11,10,16,0),#0B0A10 34%)">
+    <div class="brand"><img src="../../site/img/icon-256.png" alt=""><div><b>Focal</b><br><span>tryfocal.elabo.me</span></div></div>
+    <p style="font-size:38px;font-weight:600;letter-spacing:-.035em;text-align:right">What's new in Focal.<br><span style="color:#A7A5B2">Every release, newest first.</span></p>
+  </div>
+</div></body></html>

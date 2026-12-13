@@ -68,14 +68,22 @@ it. The footer also links to the contributing guide.
 no longer has a Community section, so nothing calls it for now; it stays for
 when contributors are shown again.
 
-`windows.html` (served at `/windows`) walks Windows users through installing the unsigned beta: the browser's download warning, SmartScreen's "Windows protected your PC", the installer and the tray icon. The screens are drawn in HTML and CSS, simplified, with a gold ring on what to click. The download toast on Windows, the Get section, the FAQ, the changelog and the README link to it. Once the installer is code-signed, trim it to the steps that remain.
+`windows.html` (served at `/windows`) walks Windows users through installing the unsigned beta: the browser's download warning, SmartScreen's "Windows protected your PC", the installer and the tray icon. The screens are drawn in HTML and CSS, simplified, with a violet ring on what to click, and each picture scales down to fit a phone. A step bar follows the step being read (hidden on phones). The download toast on Windows, the home page's closing section and FAQ, the changelog and the README link to it. Once the installer is code-signed, trim it to the steps that remain.
 
 `changelog.html` (served at `/changelog`) lists every release, newest first,
 and explains how releases work. Entries are written by hand: see
-docs/releasing.md. The "Current" badge follows `/api/release`. The page
-keeps its own copy of the earlier home page's base styles: it and
-`windows.html` haven't moved to the new design yet.
+docs/releasing.md. The "Current" badge follows `/api/release`. Each release is a panel;
+the script colours each section's tag (New, Fixed, Improved, Thanks) from its heading, so
+entries are written as plain `<h4>New</h4>`. With `?have=<version>` (Focal's
+Check for Updates… in 1.2.0 to 1.4.0) a bar at the top says whether a newer
+version is out and marks the releases since yours.
 
-Share cards: `img/og.jpg` for the home page and `img/og-changelog.jpg` for the
-changelog, both 1200×630. The changelog card is drawn in
-`site-src/og/changelog.html`; run `site-src/og/render.sh` after changing it.
+`changelog.html` and `windows.html` copy the base styles (tokens, navigation,
+buttons, footer, motion) from `index.html`; keep the three in step.
+
+Share cards, 1200×630: `img/og.jpg` (home), `img/og-changelog.jpg` and
+`img/og-windows.jpg`. Each shows one window sharp on the blurred wallpaper,
+with the page's line below it. They're drawn in `site-src/og/` (`home.html`,
+`changelog.html`, `windows.html`); run `site-src/og/render.sh` after changing
+one, then bump the `?v=` on that page's `og:image` and `twitter:image` tags so
+social sites fetch the new picture.

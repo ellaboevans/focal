@@ -11,321 +11,474 @@
 <meta property="og:url" content="https://tryfocal.elabo.me/windows">
 <meta property="og:title" content="Install Focal on Windows">
 <meta property="og:description" content="What the browser and SmartScreen warnings look like, and what to click.">
-<meta property="og:image" content="https://tryfocal.elabo.me/img/og.jpg">
+<meta property="og:image" content="https://tryfocal.elabo.me/img/og-windows.jpg?v=2">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Windows' SmartScreen box in focus, with More info ringed, and the desktop blurred behind it.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#0b0a12">
+<meta name="twitter:title" content="Install Focal on Windows">
+<meta name="twitter:description" content="What the browser and SmartScreen warnings look like, and what to click.">
+<meta name="twitter:image" content="https://tryfocal.elabo.me/img/og-windows.jpg?v=2">
+<meta name="twitter:image:alt" content="Windows' SmartScreen box in focus, with More info ringed, and the desktop blurred behind it.">
+<meta name="theme-color" content="#0b0a10">
 <link rel="icon" type="image/png" href="img/favicon-64.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-/* The base below (fonts, tokens, nav, type, footer) is copied from index.html (as in changelog.html);
-   keep the two in step when changing it. */
-@font-face { font-family: "Geist"; src: url(fonts/geist-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
-@font-face { font-family: "Geist Mono"; src: url(fonts/geist-mono-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
-@font-face { font-family: "Geist Fallback"; src: local("Arial"), local("ArialMT"), local("Liberation Sans"); size-adjust: 102.92%; ascent-override: 98.14%; descent-override: 28.18%; line-gap-override: 0%; }
+
+/* Geist and Geist Mono, SIL Open Font License 1.1 (fonts/OFL.txt). */
+@font-face {
+  font-family: "Geist";
+  src: url(fonts/geist-latin.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url(fonts/geist-mono-latin.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+/* Arial resized to Geist's width and line metrics, so nothing moves when Geist swaps in. */
+@font-face {
+  font-family: "Geist Fallback";
+  src: local("Arial"), local("ArialMT"), local("Liberation Sans");
+  size-adjust: 102.92%;
+  ascent-override: 98.14%;
+  descent-override: 28.18%;
+  line-gap-override: 0%;
+}
+
+/* ---------- Tokens ----------
+   Every text colour passes WCAG AA on every ground it sits on:
+   ink 17.9:1 on the page, muted 6.4:1 on the darkest chip, dark text 7.4:1
+   on the violet button. */
 :root {
-  --bg: #0b0a12; --card: rgb(255 255 255 / 0.035); --line: rgb(255 255 255 / 0.08); --line-2: rgb(255 255 255 / 0.14);
-  --ink: #f5f3fa; --dim: #8f8aa3; --dimmer: #6f6a84;
-  --teal: #22b8d6; --green: #38d9a0; --ember: #f2552c; --gold: #ffc94a; --violet: #8b6cff;
-  --iris: conic-gradient(from 210deg, var(--teal), var(--green), var(--gold), var(--ember), var(--violet), var(--teal));
-  --iris-line: linear-gradient(90deg, var(--teal), var(--green), var(--gold), var(--ember), var(--violet));
+  --page: #0b0a10;
+  --sheet: #15141b;
+  --nest: #1e1d25;
+  --chip: #24232c;
+  --line: #26252e;
+  --line-2: #34333d;
+  --ink: #f4f3f8;
+  --muted: #a7a5b2;
+  --violet: #a98bff;
+  --violet-hover: #b8a0ff;
+  --on-violet: #0b0a10;
+  --accent: #b9a3ff;
+  --hl-violet: #3d2f7a;
+  --hl-teal: #134c5a;
+  --green: #3dd6a0;
+  --live: #c42a31;
+  --wall: #1f1b30;
   --sans: "Geist", "Geist Fallback", system-ui, sans-serif;
   --code: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  --wrap: min(1160px, 100% - 2 * clamp(20px, 5vw, 40px));
+  --wrap: 72rem;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --spring: cubic-bezier(0.34, 1.4, 0.5, 1);
 }
-* { box-sizing: border-box; }
-html { color-scheme: dark; -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: 84px; }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
-a { color: inherit; }
-:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 8px; }
-.wrap { width: var(--wrap); margin-inline: auto; }
-code, kbd { font-family: var(--code); font-size: 0.9em; }
-code { padding: 1px 6px; border-radius: 6px; background: rgb(255 255 255 / 0.06); }
-.nav { position: sticky; top: 0; z-index: 100; background: rgb(11 10 18 / 0.62); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); border-bottom: 1px solid transparent; transition: border-color 0.3s; }
-.nav.scrolled { border-bottom-color: var(--line); }
-.nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 60px; }
-.brand { display: flex; align-items: center; gap: 9px; text-decoration: none; font-weight: 600; font-size: 15px; }
-.brand img { width: 26px; height: 26px; }
-.nav-links { display: flex; align-items: center; gap: 26px; font-size: 14px; }
-.nav-links a { color: var(--dim); text-decoration: none; transition: color 0.2s; }
-.nav-links a:hover, .nav-links a[aria-current] { color: var(--ink); }
-.nav-links .pill { color: var(--ink); padding: 6px 14px; border-radius: 999px; background: rgb(255 255 255 / 0.08); border: 1px solid var(--line); }
-@media (max-width: 720px) { .nav-links a:not(.pill):not([aria-current]) { display: none; } .nav-links { gap: 14px; } }
-h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.03em; text-wrap: balance; }
-h1 { font-size: clamp(2.4rem, 6vw, 4.4rem); line-height: 1.04; letter-spacing: -0.04em; }
-.two-tone span { color: var(--dim); }
-.eyebrow { font-size: 13px; font-weight: 600; letter-spacing: 0.02em; margin-bottom: 14px; background: var(--iris); -webkit-background-clip: text; background-clip: text; color: transparent; display: inline-block; }
-.lede { color: var(--dim); font-size: clamp(1.05rem, 1.7vw, 1.2rem); max-width: 38rem; margin: 20px 0 0; }
-footer { border-top: 1px solid var(--line); padding: 28px 0 44px; color: var(--dimmer); font-size: 14px; }
-footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 28px; justify-content: space-between; align-items: center; }
-footer p { margin: 0; }
-footer a { color: var(--ink); text-decoration: none; }
-footer a:hover { text-decoration: underline; text-underline-offset: 3px; }
-footer .made { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-footer .made img { width: 22px; height: 22px; }
 
-/* ---------- The guide ---------- */
-.intro { padding: clamp(64px, 10vw, 112px) 0 clamp(32px, 5vw, 56px); }
-.intro h1 { text-wrap: wrap; max-width: 14em; }
-.buttons { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
-.btn { display: inline-flex; align-items: center; gap: 9px; padding: 12px 20px; border-radius: 999px; font-weight: 600; font-size: 15px; text-decoration: none; transition: transform 0.2s, background 0.2s; }
-.btn:hover { transform: translateY(-1px); }
-.btn svg { width: 17px; height: 17px; flex: none; }
-.btn-primary { color: #0b0a12; background: var(--ink); box-shadow: 0 8px 30px -8px rgb(139 108 255 / 0.65); }
-.btn-ghost { color: var(--ink); background: rgb(255 255 255 / 0.07); box-shadow: 0 0 0 1px var(--line-2) inset; }
-.fine { color: var(--dimmer); font-size: 13px; margin: 14px 0 0; }
-.fine a { color: var(--dim); text-underline-offset: 3px; }
+*, *::before, *::after { box-sizing: border-box; }
+html { color-scheme: dark; -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: 96px; background: var(--page); }
+body { margin: 0; background: var(--page); color: var(--ink); font: 400 17px/1.55 var(--sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: hidden; }
+img, svg { display: block; }
+a { color: var(--accent); text-underline-offset: 3px; transition: color .2s ease; }
+a:hover { color: #d4c6ff; }
+::selection { background: var(--hl-violet); color: var(--ink); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
+h1, h2, h3, p { margin: 0; }
+h1, h2 { font-weight: 600; text-wrap: balance; }
+p { text-wrap: pretty; }
+code { font-family: var(--code); font-size: 0.92em; }
+.wrap { width: min(var(--wrap), 100% - 48px); margin-inline: auto; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--muted); }
+[hidden] { display: none !important; }
 
-.steps { list-style: none; margin: 0 auto; padding: 0 0 clamp(40px, 6vw, 72px); counter-reset: step; }
-.step { counter-increment: step; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: clamp(24px, 5vw, 64px); align-items: center; padding: clamp(28px, 4vw, 44px) 0; border-top: 1px solid var(--line); }
-@media (max-width: 860px) { .step { grid-template-columns: minmax(0, 1fr); } }
-.step h2 { font-size: clamp(1.3rem, 2.4vw, 1.65rem); line-height: 1.2; }
-.step h2::before { content: counter(step); display: inline-grid; place-items: center; width: 30px; height: 30px; margin-right: 12px; border-radius: 50%; font-size: 15px; letter-spacing: 0; vertical-align: 3px; color: #0b0a12; background: var(--iris); }
-.step p, .step li { color: var(--dim); }
-.step p { margin: 14px 0 0; }
-.step b, .step strong { color: var(--ink); font-weight: 600; }
-.step ul { margin: 12px 0 0; padding-left: 20px; }
-.maybe { display: inline-block; margin-left: 8px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; color: var(--gold); border: 1px solid rgb(255 201 74 / 0.4); vertical-align: 5px; }
+.skip { position: fixed; left: 16px; top: -60px; z-index: 100; padding: 10px 16px; border-radius: 999px; background: var(--ink); color: var(--page); font-weight: 600; text-decoration: none; transition: top .2s var(--ease); }
+.skip:focus { top: 16px; color: var(--page); }
 
-/* The pictures: simplified drawings of what Windows and Edge show. The
-   thing to click has a gold ring (.click), as in the instructions. */
-.shot { position: relative; border-radius: 14px; overflow: hidden; border: 1px solid var(--line-2); background: #1b1a22; font-family: "Segoe UI", system-ui, sans-serif; box-shadow: 0 30px 60px -30px rgb(0 0 0 / 0.7); }
-.shot-cap { margin-top: 10px; font-size: 13px; color: var(--dimmer); text-align: center; }
-.click { outline: 2.5px solid var(--gold); outline-offset: 3px; border-radius: 4px; box-shadow: 0 0 0 7px rgb(255 201 74 / 0.18); }
-@media (prefers-reduced-motion: no-preference) { .click { animation: ring 1.8s ease-in-out infinite; } }
-@keyframes ring { 50% { box-shadow: 0 0 0 11px rgb(255 201 74 / 0.06); } }
+/* ---------- Motion: reveal on load and on scroll ----------
+   Content is only hidden once the script has run (html.js), so the page
+   reads fully without JavaScript. */
+@keyframes rise { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
+@keyframes sweep { from { background-size: 0% 84%; } to { background-size: 100% 84%; } }
+@keyframes pop { from { opacity: 0; transform: translateY(-8px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgb(185 163 255 / .55); } 70% { box-shadow: 0 0 0 10px rgb(185 163 255 / 0); } 100% { box-shadow: 0 0 0 0 rgb(185 163 255 / 0); } }
+@keyframes shake { 0%, 100% { transform: none; } 20% { transform: translateX(-4px) rotate(-2deg); } 40% { transform: translateX(4px) rotate(2deg); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+@keyframes press { 0%, 100% { transform: none; box-shadow: 0 3px 0 var(--line-2); } 40% { transform: translateY(3px); box-shadow: 0 0 0 var(--line-2); } }
+@keyframes progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 
-/* Edge's downloads panel */
-.edge { padding: 16px; background: #202020; color: #fff; font-size: 13px; }
-.edge-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; font-size: 14px; margin-bottom: 12px; }
-.edge-head span { color: #bbb; letter-spacing: 3px; }
-.edge-item { display: grid; grid-template-columns: 30px 1fr auto; gap: 10px; align-items: start; padding: 12px; border-radius: 6px; background: #2b2b2b; }
-.edge-file { width: 26px; height: 32px; border-radius: 3px; background: linear-gradient(#4a90d9, #2d6fb8); position: relative; }
-.edge-file::after { content: "!"; position: absolute; right: -5px; bottom: -4px; width: 15px; height: 15px; border-radius: 50%; background: #f7c948; color: #000; font: 700 11px/15px system-ui; text-align: center; }
-.edge-name { font-weight: 600; }
-.edge-warn { color: #f0c674; margin-top: 3px; line-height: 1.4; }
-.edge-dots { padding: 2px 8px; font-weight: 700; letter-spacing: 1px; }
-.edge-menu { margin: 8px 0 0 auto; width: 170px; padding: 4px; border-radius: 6px; background: #2f2f2f; border: 1px solid #444; }
-.edge-menu div { padding: 7px 10px; border-radius: 4px; }
-.edge-menu .click { background: #3a3a3a; }
-.edge-ask { margin-top: 12px; padding: 14px; border-radius: 8px; background: #2b2b2b; line-height: 1.45; }
-.edge-ask .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; }
-.edge-ask .more { color: #8ab4f8; }
-.edge-ask .btns { display: flex; gap: 8px; }
-.edge-ask .btns span { padding: 5px 12px; border-radius: 4px; background: #3c3c3c; }
-.edge-ask .keep { display: inline-block; margin-top: 10px; padding: 5px 12px; border-radius: 4px; background: #3c3c3c; }
+.js .load { opacity: 0; }
+.js .ready .load { animation: rise .8s var(--ease) both; animation-delay: calc(var(--d, 0) * 110ms + 60ms); }
+.js .reveal { opacity: 0; transform: translateY(22px); transition: opacity .8s var(--ease), transform .8s var(--ease); transition-delay: calc(var(--i, 0) * 70ms); }
+.js .reveal.in { opacity: 1; transform: none; }
 
-/* SmartScreen */
-.ss { padding: 26px 26px 20px; background: #0f5ead; color: #fff; min-height: 300px; display: flex; flex-direction: column; }
-.ss-x { position: absolute; top: 10px; right: 16px; color: rgb(255 255 255 / 0.8); font-size: 18px; }
-.ss h3 { font-weight: 300; font-size: 25px; letter-spacing: -0.01em; }
-.ss p { color: #fff !important; margin: 14px 0 0 !important; font-size: 13.5px; line-height: 1.5; max-width: 30em; }
-.ss .link { display: inline-block; margin-top: 12px; text-decoration: underline; font-size: 13.5px; }
-.ss dl { margin: 14px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 13.5px; }
-.ss dt { color: rgb(255 255 255 / 0.85); }
-.ss dd { margin: 0; }
-.ss-btns { margin-top: auto; padding-top: 22px; display: flex; justify-content: flex-end; gap: 10px; }
-.ss-btns span { padding: 6px 22px; border: 2px solid rgb(255 255 255 / 0.85); font-size: 13.5px; }
+/* ---------- Navigation ---------- */
+.nav { position: sticky; top: 12px; z-index: 50; padding: 0 16px; margin-top: 12px; }
+.nav-bar { max-width: var(--wrap); margin: 0 auto; height: 64px; padding: 0 10px 0 12px; display: flex; align-items: center; gap: 24px; background: rgb(21 20 27 / .88); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 1px 2px rgb(0 0 0 / .4), 0 12px 36px -22px rgb(0 0 0 / .8); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); transition: box-shadow .3s ease, border-color .3s ease, background-color .3s ease; }
+.nav.scrolled .nav-bar { background: rgb(21 20 27 / .94); border-color: var(--line-2); box-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 18px 44px -18px rgb(0 0 0 / .9); }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 18px; letter-spacing: -0.02em; border-radius: 999px; }
+.brand:hover { color: var(--ink); }
+.brand img { width: 36px; height: 36px; transition: transform .5s var(--spring); }
+.brand:hover img { transform: rotate(-12deg) scale(1.06); }
+.nav-links { margin-left: auto; display: flex; gap: 2px; }
+.nav-links a { position: relative; display: flex; align-items: center; min-height: 44px; padding: 0 13px; border-radius: 999px; color: var(--muted); font-size: 15px; text-decoration: none; transition: color .2s ease, background-color .2s ease; }
+.nav-links a:hover { color: var(--ink); background: var(--chip); }
+.nav-links a[aria-current="true"] { color: var(--ink); }
+.nav-links a[aria-current="true"]::after { content: ""; position: absolute; left: 50%; bottom: 7px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); }
+.nav-cta { flex: none; }
+.menu-btn { display: none; margin-left: auto; width: 44px; height: 44px; border: 0; border-radius: 999px; background: var(--chip); color: var(--ink); cursor: pointer; align-items: center; justify-content: center; }
+.menu-btn svg { width: 20px; height: 20px; }
+.menu-btn .x { display: none; }
+.menu-btn[aria-expanded="true"] .x { display: block; }
+.menu-btn[aria-expanded="true"] .bars { display: none; }
+.menu { max-width: var(--wrap); margin: 8px auto 0; padding: 8px; border-radius: 24px; background: var(--sheet); border: 1px solid var(--line-2); box-shadow: 0 24px 60px -24px rgb(0 0 0 / .9); display: grid; gap: 2px; transform-origin: top center; animation: pop .25s var(--ease) both; }
+.menu a { display: flex; align-items: center; min-height: 48px; padding: 0 16px; border-radius: 16px; color: var(--ink); text-decoration: none; font-size: 17px; }
+.menu a:hover { background: var(--chip); }
 
-/* The installer */
-.inno { background: #f3f3f3; color: #1b1b1b; font-size: 13px; }
-.inno-bar { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: #fff; border-bottom: 1px solid #ddd; font-size: 12.5px; }
-.inno-bar img { width: 16px; height: 16px; }
-.inno-body { padding: 18px 20px 6px; min-height: 150px; }
-.inno-body h4 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
-.inno-check { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
-.inno-check i { width: 15px; height: 15px; border-radius: 3px; background: #005fb8; position: relative; }
-.inno-check i::after { content: ""; position: absolute; left: 5px; top: 2px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; rotate: 45deg; }
-.inno-btns { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid #ddd; background: #fafafa; }
-.inno-btns span { padding: 5px 18px; border-radius: 4px; border: 1px solid #ccc; background: #fff; }
-.inno-btns span.primary { background: #005fb8; color: #fff; border-color: #005fb8; }
+/* ---------- Buttons ---------- */
+.btn { position: relative; isolation: isolate; overflow: hidden; display: inline-flex; align-items: center; gap: 10px; height: 52px; padding: 0 24px 0 20px; border-radius: 999px; font: 600 16px/1 var(--sans); letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; cursor: pointer; transition: transform .25s var(--spring), box-shadow .25s ease, background-color .2s ease, border-color .2s ease; }
+.btn svg { flex: none; transition: transform .35s var(--spring); }
+.btn:hover { transform: translateY(-2px); }
+.btn:active { transform: translateY(0) scale(.98); transition-duration: .08s; }
+.btn-primary { background: var(--violet); color: var(--on-violet); box-shadow: 0 0 0 0 rgb(169 139 255 / 0); }
+.btn-primary:hover { color: var(--on-violet); background: var(--violet-hover); box-shadow: 0 12px 30px -12px rgb(169 139 255 / .6); }
+.btn-primary::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(105deg, transparent 30%, rgb(255 255 255 / .35) 50%, transparent 70%); transform: translateX(-120%); transition: transform .7s var(--ease); }
+.btn-primary:hover::after { transform: translateX(120%); }
+.btn-ghost { background: var(--sheet); color: var(--ink); border: 1px solid var(--line-2); }
+.btn-ghost:hover { color: var(--ink); border-color: #4a4855; background: var(--nest); box-shadow: 0 12px 30px -16px rgb(0 0 0 / .9); }
+.btn:hover .apple { transform: translateY(-1px) rotate(-6deg); }
+.btn:hover .windows { transform: scale(1.12); }
+.btn-sm { height: 44px; padding: 0 20px; font-size: 15px; }
+.beta { font-size: 11px; font-weight: 600; letter-spacing: .02em; padding: 4px 8px; border-radius: 999px; background: var(--chip); color: #c9c7d3; }
+.btn-primary .beta { background: rgb(11 10 16 / .14); color: var(--on-violet); }
+.downloads { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+/* The visitor's own system leads: on Windows the Windows button comes first and takes the primary style. */
+[data-os-detected="windows"] .downloads .dl-win { order: -1; }
 
-/* The taskbar corner */
-.tray { padding: 64px 18px 0; background: linear-gradient(160deg, #3a3258, #1d2a44); }
-.tray-pop { margin: 0 40px 10px auto; width: 150px; padding: 10px; border-radius: 8px; background: #2b2b2b; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; justify-items: center; }
-.tray-pop i { width: 18px; height: 18px; border-radius: 4px; background: #555; }
-.tray-pop img { width: 18px; height: 18px; }
-.tray-bar { display: flex; justify-content: flex-end; align-items: center; gap: 14px; height: 46px; margin: 0 -18px; padding: 0 18px; background: #1c1c1c; color: #ddd; font-size: 12px; }
-.tray-bar .up { font-size: 13px; padding: 2px 6px; }
+.eyebrow { display: inline-flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 999px; background: var(--sheet); border: 1px solid var(--line); font-size: 14px; font-weight: 500; }
+.eyebrow i { width: 8px; height: 8px; border-radius: 2px; background: #8b6cff; }
+.eyebrow i.t { background: #22b8d6; margin-left: 4px; }
+.hl { border-radius: 6px; padding: 0 .08em; background-repeat: no-repeat; background-position: 0 58%; background-size: 100% 84%; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.hl-v { background-image: linear-gradient(var(--hl-violet), var(--hl-violet)); }
+.hl-t { background-image: linear-gradient(var(--hl-teal), var(--hl-teal)); }
+.js .ready .hero .hl { animation: sweep .75s cubic-bezier(.6, 0, .2, 1) both; animation-delay: .75s; }
+.js .ready .hero .hl-t { animation-delay: 1.05s; }
+.js .hero .hl { background-size: 0% 84%; }
+.lede { max-width: 620px; font-size: 19px; color: var(--muted); }
+footer .wrap { padding: 28px 0 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; font-size: 14px; color: var(--muted); }
+footer nav { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-left: auto; }
+footer a { color: var(--muted); display: inline-block; line-height: 32px; text-underline-offset: 3px; }
+/* The star count sits in the link as its own box, so the underline runs under "GitHub" only. */
+footer .gh-count { display: inline-block; margin-left: 6px; line-height: 1.4; vertical-align: middle; }
+footer a:hover { color: var(--ink); }
+.gh-count { font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 999px; background: var(--chip); color: var(--ink); font-size: 12px; }
 
-/* Notes below the steps */
-.notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; padding-bottom: clamp(80px, 10vw, 120px); }
-@media (max-width: 860px) { .notes { grid-template-columns: minmax(0, 1fr); } }
-.note { padding: 24px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); }
-.note h2 { font-size: 1.2rem; }
-.note p { color: var(--dim); margin: 12px 0 0; }
-.note pre { margin: 12px 0 0; padding: 12px 14px; border-radius: 10px; background: rgb(0 0 0 / 0.35); font: 13px/1.6 var(--code); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 860px) { .nav-links, .nav-cta { display: none; } .menu-btn { display: flex; } }
+.h1 { font-size: clamp(44px, 6.6vw, 72px); line-height: 1.04; letter-spacing: -0.045em; font-weight: 600; text-wrap: balance; }
+.h1 .soft { color: var(--muted); }
+.h2 { font-size: clamp(34px, 4.4vw, 44px); line-height: 1.06; letter-spacing: -0.04em; font-weight: 600; }
+.sheet { margin: 0 8px; border-radius: 32px; background: var(--sheet); border: 1px solid var(--line); }
+kbd { font-family: var(--code); font-size: .86em; padding: 1px 7px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--nest); box-shadow: 0 2px 0 var(--line-2); color: var(--ink); white-space: nowrap; }
+code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var(--ink); }
+.btn-p-text { color: inherit; }
+
+.hero{padding:80px 0 72px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:24px}
+.hero .h1 .soft{display:block}
+.row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.fine{font-size:14px;color:var(--muted)}
+.fine a{color:var(--muted)!important}
+.fine a:hover{color:var(--ink)!important}
+.progress{position:sticky;top:88px;z-index:40;display:flex;justify-content:center;margin:-24px 0 24px;pointer-events:none}
+.progress ol{pointer-events:auto;list-style:none;margin:0;padding:5px;display:flex;gap:4px;border-radius:999px;background:rgba(21,20,27,.9);border:1px solid var(--line);backdrop-filter:blur(16px)}
+.progress a{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 14px 0 6px;border-radius:999px;font-size:14px;color:var(--muted)!important;text-decoration:none;transition:background-color .2s,color .2s}
+.progress a:hover{background:var(--chip);color:var(--ink)!important}
+.progress a.on{background:var(--ink);color:var(--on-violet)!important}
+.progress a b{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:500 12px/1 "Geist Mono",monospace;background:var(--chip);color:var(--ink)}
+.progress a.on b{background:var(--on-violet);color:var(--ink)}
+.steps{display:flex;flex-direction:column;gap:16px;padding-bottom:96px}
+.step{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:40px;align-items:center;padding:40px;border-radius:32px;background:var(--sheet);border:1px solid var(--line);transition:border-color .3s}
+.step:hover{border-color:var(--line-2)}
+.step .tx{display:flex;flex-direction:column;gap:14px}
+.num{display:flex;align-items:center;gap:10px}
+.num b{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--violet);color:var(--on-violet);font:600 15px/1 "Geist Mono",monospace}
+.maybe{font-size:12px;font-weight:600;padding:5px 10px;border-radius:999px;background:var(--chip);color:#C9C7D3}
+.step h2{font-size:32px;line-height:1.1;letter-spacing:-.035em;font-weight:600;text-wrap:balance}
+.step p{font-size:16.5px;color:#D9D7E2;text-wrap:pretty}
+.step p.small{font-size:15px;color:var(--muted)}
+.step ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:16.5px;color:#D9D7E2}
+.step b{color:var(--ink)}
+figure{margin:0;display:flex;flex-direction:column;gap:12px}
+.stage{position:relative;border-radius:24px;background:var(--wall,var(--wall));padding:28px;min-height:330px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+figcaption{font-size:14px;color:var(--muted);text-align:center}
+.hit{border-radius:6px;animation:ring 2s ease-out infinite}
+.stage:hover .hit{animation-duration:1.2s}
+/* Windows UI, simplified */
+.wui{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:#1B1B1B}
+.flyout{width:380px;border-radius:10px;background:#F9F9F9;box-shadow:0 24px 60px -16px rgba(0,0,0,.7);padding:10px 12px 12px;font-size:13px}
+.flyout .hd{display:flex;justify-content:space-between;align-items:center;padding:4px 4px 10px;font-weight:600;font-size:14px}
+.flyout .item{display:flex;gap:10px;padding:10px;border-radius:6px;background:#fff;border:1px solid #E5E5E5}
+.fileic{flex:none;width:28px;height:34px;border-radius:3px;background:#E8E8EC;position:relative}
+.fileic::after{content:"";position:absolute;inset:auto 5px 6px;height:3px;border-radius:2px;background:#0067C0}
+.item .warn{color:#8A5300;font-size:12.5px;line-height:1.35}
+.item .more{flex:none;align-self:flex-start;padding:2px 8px;font-weight:700;letter-spacing:1px}
+.stage.tall{min-height:470px;align-items:flex-start}
+.menu{position:absolute;right:40px;top:150px;width:190px;border-radius:8px;background:#fff;box-shadow:0 18px 40px -12px rgba(0,0,0,.6);padding:4px;font-size:13px}
+.menu div{padding:8px 12px;border-radius:5px}
+.dlg{position:absolute;left:44px;bottom:28px;width:280px;border-radius:8px;background:#fff;box-shadow:0 18px 40px -12px rgba(0,0,0,.6);padding:14px;font-size:12.5px;display:flex;flex-direction:column;gap:10px}
+.dlg .btns{display:flex;gap:6px;flex-wrap:wrap}
+.wbtn{padding:6px 12px;border-radius:5px;background:#FBFBFB;border:1px solid #D1D1D1;font-size:12.5px;white-space:nowrap}
+.wbtn.pri{background:#0067C0;border-color:#0067C0;color:#fff}
+.ss{width:440px;min-height:270px;background:#1A5CA8;color:#fff;box-shadow:0 24px 60px -16px rgba(0,0,0,.8);padding:22px 26px 18px;display:flex;flex-direction:column;gap:12px;font-size:13.5px;position:relative}
+.ss .x{position:absolute;right:14px;top:10px;font-size:14px;opacity:.85}
+.ss h3{font-size:24px;font-weight:300;letter-spacing:0;line-height:1.2}
+.ss p{color:#fff;font-size:13.5px;line-height:1.45}
+.ss .link{text-decoration:underline;align-self:flex-start;padding:2px 4px;margin-left:-4px}
+.ss .meta{display:grid;grid-template-columns:auto 1fr;gap:2px 14px}
+.ss .foot{margin-top:auto;display:flex;justify-content:flex-end;gap:8px}
+.ss .b{padding:6px 18px;border:2px solid #fff;font-size:13px;color:#fff;background:transparent;white-space:nowrap}
+.setup{width:470px;background:#F0F0F0;box-shadow:0 24px 60px -16px rgba(0,0,0,.8);border:1px solid #9A9A9A;font-size:12.5px}
+.setup .tb{display:flex;justify-content:space-between;align-items:center;height:30px;padding:0 0 0 10px;background:#fff;font-size:12px}
+.setup .tb span:last-child{width:44px;text-align:center}
+.setup .in{display:grid;grid-template-columns:150px 1fr;background:#fff;min-height:230px}
+.setup .side{background:#2A2440;display:flex;align-items:flex-start;justify-content:center;padding-top:28px}
+.setup .side img{width:72px;height:72px}
+.setup .main{padding:20px 18px;display:flex;flex-direction:column;gap:12px}
+.setup h3{font-size:17px;font-weight:700;line-height:1.25}
+.check{display:flex;align-items:center;gap:8px;align-self:flex-start;padding:2px 4px;margin-left:-4px}
+.check i{width:14px;height:14px;border:1px solid #333;background:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-style:normal}
+.setup .ft{display:flex;justify-content:flex-end;padding:12px 14px;border-top:1px solid #D9D9D9}
+.tray{width:460px;position:relative;height:250px}
+.tray .pop{position:absolute;right:118px;bottom:66px;display:grid;grid-template-columns:repeat(3,36px);gap:6px;padding:10px;border-radius:8px;background:#2B2B2B;box-shadow:0 18px 40px -12px rgba(0,0,0,.7)}
+.tray .pop span{width:36px;height:36px;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#3A3A3A}
+.tray .pop span i{width:16px;height:16px;border-radius:4px;background:#6E6E6E;display:block}
+.tray .pop img{width:22px;height:22px}
+.tray .bar{position:absolute;left:0;right:0;bottom:0;height:48px;border-radius:10px;background:#202020;display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 14px;color:#fff;font-size:12px}
+.tray .bar .car{padding:4px 8px;border-radius:5px;font-size:13px}
+.tray .bar .clock{text-align:right;line-height:1.3}
+.why{padding:88px 0;margin-bottom:8px}
+.why .wrap{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:start}
+.why .col{display:flex;flex-direction:column;gap:16px}
+.why p{font-size:17px;color:#D9D7E2}
+.hash{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 16px 16px 20px;border-radius:18px;background:var(--page);border:1px solid var(--line-2);font:400 15px/1.4 "Geist Mono",monospace}
+.hash .p{color:var(--accent);margin-right:8px}
+.copy{min-height:36px;padding:0 14px;border-radius:999px;border:1px solid var(--line-2);background:var(--nest);color:var(--ink);font:500 13px/1 Geist,sans-serif;cursor:pointer;transition:background-color .2s,transform .25s var(--spring)}
+.copy:hover{background:var(--chip);transform:translateY(-1px)}
+.copy.done{background:#123A30;border-color:#1E5A48;color:#7FE8C2}
+.more2{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding-bottom:96px}
+.more2 .card{padding:32px;display:flex;flex-direction:column;gap:12px}
+.more2 .card:hover{transform:translateY(-3px)}
+.more2 h2{font-size:26px;letter-spacing:-.03em;font-weight:600}
+.more2 p{font-size:16px;color:#D9D7E2}
+
+.step .tx { min-width: 0; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.step { transition: border-color .3s ease, opacity .8s var(--ease), transform .8s var(--ease); }
+.js .step { opacity: 0; transform: translateY(22px); }
+.js .step.in { opacity: 1; transform: none; }
+.mock { position: relative; }
+.mock.edge { width: 560px; height: 430px; }
+.mock.edge .flyout { position: absolute; left: 80px; top: 0; }
+.mock.edge .menu { right: 20px; top: 150px; }
+.mock.edge .dlg { left: 20px; bottom: 10px; }
+@keyframes ring { 0% { box-shadow: 0 0 0 0 rgb(169 139 255 / .7), 0 0 0 3px #a98bff; } 70% { box-shadow: 0 0 0 10px rgb(169 139 255 / 0), 0 0 0 3px #a98bff; } 100% { box-shadow: 0 0 0 0 rgb(169 139 255 / 0), 0 0 0 3px #a98bff; } }
+.hit { box-shadow: 0 0 0 3px #a98bff; }
+.mock.tray { width: 460px; height: 250px; }
+.stage { container-type: inline-size; }
+@container (max-width: 580px) { .mock { zoom: .9; } }
+@container (max-width: 480px) { .mock { zoom: .74; } }
+@container (max-width: 400px) { .mock { zoom: .62; } }
+@container (max-width: 340px) { .mock { zoom: .52; } }
+.progress a { transition: background-color .25s ease, color .25s ease; }
+.progress a b { transition: background-color .25s ease, color .25s ease; }
+@media (max-width: 900px) {
+  .step { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 28px 22px; }
+  .why .wrap, .more2 { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  .progress { display: none; }
+  .hero { padding-top: 56px; }
+  .hero .btn { width: 100%; justify-content: center; }
+  .stage { padding: 18px; min-height: 0; }
+  .stage.tall { min-height: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .js .step { opacity: 1; transform: none; } }
+
+/* ---------- Reduced motion: everything arrives in place, nothing moves on its own ---------- */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
+  .js .load, .js .reveal { opacity: 1; transform: none; }
+  .js .hero .hl { background-size: 100% 84%; }
+  .sheet-frame { transform: none !important; }
+}
 </style>
+<script>
+// The visitor's system, before first paint (see index.html).
+(() => {
+  const platform = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent;
+  const found = /mac/i.test(platform) && navigator.maxTouchPoints < 2 ? "mac" : /win/i.test(platform) ? "windows" : "";
+  const asked = new URLSearchParams(location.search).get("os");
+  const os = asked === "mac" || asked === "windows" ? asked : found;
+  document.documentElement.dataset.osDetected = os;
+  document.documentElement.classList.add("js");
+})();
+</script>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 
 <header class="nav" id="nav">
-  <div class="wrap">
-    <a class="brand" href="/"><img src="img/icon-256.png" alt="">Focal</a>
-    <nav class="nav-links" aria-label="Site">
-      <a href="/#features">Features</a>
-      <a href="/#faq">FAQ</a>
-      <a href="https://github.com/ellaboevans/focal">GitHub</a>
-      <a href="/changelog">Changelog</a>
-      <a href="/windows" aria-current="page">Install on Windows</a>
-      <a class="pill" href="/#get">Get Focal</a>
-    </nav>
+  <div class="nav-bar">
+    <a class="brand" href="/" aria-label="Focal, home"><img src="img/icon-256.png" alt="" width="36" height="36">Focal</a>
+    <nav class="nav-links" aria-label="Sections"><a href="/#demo">Product</a><a href="/#features">Features</a><a href="/#privacy">Privacy</a><a href="/#faq">FAQ</a><a href="/changelog">Changelog</a></nav>
+    <a class="btn btn-primary btn-sm nav-cta" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe">Download</a>
+    <button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu" aria-label="Menu">
+      <svg class="bars" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg>
+      <svg class="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
   </div>
+  <nav class="menu" id="menu" aria-label="Menu" hidden><a href="/#demo">Product</a><a href="/#features">Features</a><a href="/#privacy">Privacy</a><a href="/#faq">FAQ</a><a href="/changelog">Changelog</a><a href="https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe">Download</a></nav>
 </header>
 
-<main>
-  <div class="wrap intro">
-    <div class="eyebrow">Windows beta</div>
-    <h1 class="two-tone">Install Focal on Windows. <span>Two warnings, then you're done.</span></h1>
-    <p class="lede">The installer isn't code-signed yet, so Windows and your browser don't know who made it, and they say so before letting it run. Here is what you'll see and what to click. It takes about a minute.</p>
-    <div class="buttons">
-      <a class="btn btn-primary" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe">
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42L11 13.6V4a1 1 0 0 1 1-1ZM5 19a1 1 0 1 0 0 2h14a1 1 0 1 0 0-2H5Z"/></svg>
-        Download Focal-Setup.exe
-      </a>
-      <a class="btn btn-ghost" href="#why">Why the warnings?</a>
-    </div>
-    <p class="fine">Windows 11, version 22H2 or later · No administrator rights needed · <a href="https://github.com/ellaboevans/focal/releases/latest">Release page and checksum</a></p>
+<main id="main">
+  <section class="wrap hero" aria-labelledby="wg-t">
+    <p class="eyebrow load" style="--d:0"><i aria-hidden="true" style="background:#22B8D6"></i>Windows beta</p>
+    <h1 class="h1 load" id="wg-t" style="--d:1">Install Focal on <span class="hl hl-t">Windows</span>. <span class="soft">Two warnings, then you're done.</span></h1>
+    <p class="lede load" style="--d:2">The installer isn't code-signed yet, so Windows and your browser don't know who made it, and they say so before letting it run. Here is what you'll see and what to click. It takes about a minute.</p>
+    <div class="row load" style="--d:3"><a class="btn btn-primary" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe"><svg class="windows" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M0 0h11.377v11.372H0zm12.623 0H24v11.372H12.623zM0 12.623h11.377V24H0zm12.623 0H24V24H12.623z"/></svg>Download Focal-Setup.exe</a><a class="btn btn-ghost" href="#why">Why the warnings?</a></div>
+    <p class="fine load" style="--d:4">Windows 11, version 22H2 or later · No administrator rights needed · <a href="https://github.com/ellaboevans/focal/releases/latest">Release page and checksum</a></p>
+  </section>
+  <nav class="progress" aria-label="Steps"><ol><li><a href="#s1"><b>1</b><span class="lbl">Keep</span><span class="sr">: step 1</span></a></li><li><a href="#s2"><b>2</b><span class="lbl">More info</span><span class="sr">: step 2</span></a></li><li><a href="#s3"><b>3</b><span class="lbl">Run anyway</span><span class="sr">: step 3</span></a></li><li><a href="#s4"><b>4</b><span class="lbl">Install</span><span class="sr">: step 4</span></a></li><li><a href="#s5"><b>5</b><span class="lbl">Find it</span><span class="sr">: step 5</span></a></li></ol></nav>
+  <div class="wrap steps">
+<section class="step" id="s1" aria-labelledby="s1-t">
+  <div class="tx"><div class="num"><b aria-hidden="true">1</b><span class="sr">Step 1</span><span class="maybe">If your browser holds it back</span></div><h2 id="s1-t">Keep the download</h2><p>Your browser may hold the file back because few people have downloaded it yet. In <b>Microsoft Edge</b>, the downloads panel says "Focal-Setup.exe isn't commonly downloaded":</p><ol><li>Point at the download and click <b>…</b> (More actions), then <b>Keep</b>.</li><li>Edge asks again: click <b>Show more</b>, then <b>Keep anyway</b>.</li></ol><p class="small">In <b>Chrome</b>, open the downloads list (<kbd>Ctrl</kbd> + <kbd>J</kbd>) and choose <b>Keep</b> or <b>Download unverified file</b>. If nothing was held back, go straight to step 2.</p></div>
+  <figure><div class="stage wui tall" aria-hidden="true"><div class="mock edge"><div class="flyout" style="align-self:flex-start"><div class="hd"><span>Downloads</span><span>…</span></div><div class="item"><span class="fileic"></span><div><div style="font-weight:600">Focal-Setup.exe</div><div class="warn">Focal-Setup.exe isn't commonly downloaded. Make sure you trust Focal-Setup.exe before you open it.</div></div><span class="more hit">···</span></div></div><div class="menu"><div>Delete</div><div class="hit">Keep</div><div>Report this file as safe</div></div><div class="dlg"><div>Make sure you trust Focal-Setup.exe before you open it.</div><div class="hit" style="align-self:flex-start;padding:2px 6px;margin-left:-6px">Show more ⌄</div><div class="btns"><span class="wbtn hit">Keep anyway</span><span class="wbtn pri">Delete</span><span class="wbtn">Cancel</span></div></div></div></div><figcaption>Microsoft Edge. Other browsers word it differently.</figcaption></figure>
+</section>
+<section class="step" id="s2" aria-labelledby="s2-t">
+  <div class="tx"><div class="num"><b aria-hidden="true">2</b><span class="sr">Step 2</span></div><h2 id="s2-t">Open Focal-Setup.exe, then click More info</h2><p>Open the file from your browser's downloads, or from your Downloads folder. Windows shows a blue box titled <b>"Windows protected your PC"</b>.</p><p>This is Microsoft Defender SmartScreen. It appears for any program from a publisher it doesn't recognise yet; it doesn't mean it found anything wrong. Click <b>More info</b>. Don't click <b>Don't run</b>, which just closes it.</p></div>
+  <figure><div class="stage wui" aria-hidden="true"><div class="mock"><div class="ss"><span class="x">✕</span><h3>Windows protected your PC</h3><p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p><span class="link hit">More info</span><div class="foot"><span class="b">Don't run</span></div></div></div></div><figcaption>The first view of the blue box.</figcaption></figure>
+</section>
+<section class="step" id="s3" aria-labelledby="s3-t">
+  <div class="tx"><div class="num"><b aria-hidden="true">3</b><span class="sr">Step 3</span></div><h2 id="s3-t">Click Run anyway</h2><p>The box now names the file, <b>Focal-Setup.exe</b>, with <b>Unknown publisher</b>, and a new button appears: <b>Run anyway</b>. Click it.</p><p class="small">Windows doesn't ask for an administrator password: Focal installs for your account only.</p></div>
+  <figure><div class="stage wui" aria-hidden="true"><div class="mock"><div class="ss"><span class="x">✕</span><h3>Windows protected your PC</h3><p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p><div class="meta"><span>App:</span><span>Focal-Setup.exe</span><span>Publisher:</span><span>Unknown publisher</span></div><div class="foot"><span class="b hit">Run anyway</span><span class="b">Don't run</span></div></div></div></div><figcaption>After More info.</figcaption></figure>
+</section>
+<section class="step" id="s4" aria-labelledby="s4-t">
+  <div class="tx"><div class="num"><b aria-hidden="true">4</b><span class="sr">Step 4</span></div><h2 id="s4-t">Install</h2><p>The installer suggests a folder in your account (<code>AppData\Local\Programs\Focal</code>). Keep it and click <b>Install</b>. At the end, leave <b>Start Focal</b> ticked and click <b>Finish</b>.</p><p class="small">The installer also adds Focal to the Start menu and the <code>focal</code> command to new terminals.</p></div>
+  <figure><div class="stage wui" aria-hidden="true"><div class="mock"><div class="setup"><div class="tb"><span>Setup - Focal</span><span>✕</span></div><div class="in"><div class="side"><img src="img/icon-256.png" alt=""></div><div class="main"><h3>Completing the Focal Setup Wizard</h3><p style="color:#1B1B1B;font-size:12.5px">Setup has finished installing Focal on your computer.</p><span class="check"><i>✓</i>Start Focal</span></div></div><div class="ft"><span class="wbtn hit" style="padding:6px 22px">Finish</span></div></div></div></div><figcaption>The installer's last page.</figcaption></figure>
+</section>
+<section class="step" id="s5" aria-labelledby="s5-t">
+  <div class="tx"><div class="num"><b aria-hidden="true">5</b><span class="sr">Step 5</span></div><h2 id="s5-t">Find Focal by the clock</h2><p>Focal blurs everything except the window you're using, straight away. It has no window of its own: its icon sits in the corner of the taskbar, by the clock. If you don't see it, click <b>^</b> to show hidden icons. Drag Focal's icon down onto the taskbar to keep it in view.</p><p>Click the icon to turn the blur on or off, and right-click it for the menu and <b>Settings…</b>. Or use the shortcuts: <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd> turns the blur on or off, and <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>,</kbd> opens Settings.</p></div>
+  <figure><div class="stage wui" aria-hidden="true"><div class="mock tray"><div class="tray" style="position:relative;width:460px;height:250px"><div class="pop"><span><i></i></span><span class="hit"><img src="img/icon-256.png" alt=""></span><span><i></i></span><span><i></i></span><span><i></i></span><span><i></i></span></div><div class="bar"><span class="car hit">^</span><span>ENG</span><span class="clock">12:30<br>13/12/2026</span></div></div></div></div><figcaption>The hidden icons, above the ^ by the clock.</figcaption></figure>
+</section>
   </div>
-
-  <ol class="wrap steps">
-    <li class="step">
-      <div>
-        <h2>Keep the download <span class="maybe">Maybe</span></h2>
-        <p>Your browser may hold the file back because few people have downloaded it yet. In <b>Microsoft Edge</b>, the downloads panel says <i>"Focal-Setup.exe isn't commonly downloaded"</i>:</p>
-        <ul>
-          <li>Point at the download and click <b>…</b> (More actions), then <b>Keep</b>.</li>
-          <li>Edge asks again: click <b>Show more</b>, then <b>Keep anyway</b>.</li>
-        </ul>
-        <p>In <b>Chrome</b>, open the downloads list (<kbd>Ctrl</kbd>+<kbd>J</kbd>) and choose <b>Keep</b> or <b>Download unverified file</b>. If nothing was held back, go straight to step 2.</p>
-      </div>
-      <figure style="margin:0">
-        <div class="shot edge" role="img" aria-label="Edge's downloads panel: Focal-Setup.exe isn't commonly downloaded, with the More actions menu open and Keep ringed, then Show more and Keep anyway.">
-          <div class="edge-head">Downloads <span>…</span></div>
-          <div class="edge-item">
-            <i class="edge-file"></i>
-            <div><div class="edge-name">Focal-Setup.exe</div><div class="edge-warn">Focal-Setup.exe isn't commonly downloaded. Make sure you trust Focal-Setup.exe before you open it.</div></div>
-            <span class="edge-dots click">···</span>
-          </div>
-          <div class="edge-menu"><div>Delete</div><div class="click">Keep</div><div>Report this file as safe</div></div>
-          <div class="edge-ask">Make sure you trust Focal-Setup.exe before you open it.
-            <div class="row"><span class="more click">Show more ⌄</span><span class="btns"><span>Delete</span><span>Cancel</span></span></div>
-            <span class="keep click">Keep anyway</span>
-          </div>
-        </div>
-        <figcaption class="shot-cap">Microsoft Edge. Other browsers word it differently.</figcaption>
-      </figure>
-    </li>
-
-    <li class="step">
-      <div>
-        <h2>Open Focal-Setup.exe, then click More info</h2>
-        <p>Open the file from your browser's downloads, or from your <b>Downloads</b> folder. Windows shows a blue box titled <b>"Windows protected your PC"</b>.</p>
-        <p>This is Microsoft Defender SmartScreen. It appears for any program from a publisher it doesn't recognise yet; it doesn't mean it found anything wrong. Click <b>More info</b>. Don't click <b>Don't run</b>, which just closes it.</p>
-      </div>
-      <figure style="margin:0">
-        <div class="shot ss" role="img" aria-label="The blue Windows protected your PC box, with the More info link ringed and a Don't run button.">
-          <span class="ss-x">✕</span>
-          <h3>Windows protected your PC</h3>
-          <p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p>
-          <span><span class="link click">More info</span></span>
-          <div class="ss-btns"><span>Don't run</span></div>
-        </div>
-        <figcaption class="shot-cap">The first view of the blue box.</figcaption>
-      </figure>
-    </li>
-
-    <li class="step">
-      <div>
-        <h2>Click Run anyway</h2>
-        <p>The box now names the file, <b>Focal-Setup.exe</b>, with <b>Unknown publisher</b>, and a new button appears: <b>Run anyway</b>. Click it.</p>
-        <p>Windows doesn't ask for an administrator password: Focal installs for your account only.</p>
-      </div>
-      <figure style="margin:0">
-        <div class="shot ss" role="img" aria-label="The blue box after More info: App Focal-Setup.exe, Publisher Unknown publisher, with Run anyway ringed next to Don't run.">
-          <span class="ss-x">✕</span>
-          <h3>Windows protected your PC</h3>
-          <p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p>
-          <dl><dt>App:</dt><dd>Focal-Setup.exe</dd><dt>Publisher:</dt><dd>Unknown publisher</dd></dl>
-          <div class="ss-btns"><span class="click">Run anyway</span><span>Don't run</span></div>
-        </div>
-        <figcaption class="shot-cap">After More info.</figcaption>
-      </figure>
-    </li>
-
-    <li class="step">
-      <div>
-        <h2>Install</h2>
-        <p>The installer suggests a folder in your account (<code>AppData\Local\Programs\Focal</code>). Keep it and click <b>Install</b>. At the end, leave <b>Start Focal</b> ticked and click <b>Finish</b>.</p>
-        <p>The installer also adds Focal to the Start menu and the <code>focal</code> command to new terminals.</p>
-      </div>
-      <figure style="margin:0">
-        <div class="shot inno" role="img" aria-label="The last page of Focal's installer, with Start Focal ticked and the Finish button ringed.">
-          <div class="inno-bar"><img src="img/favicon-64.png" alt="">Setup - Focal</div>
-          <div class="inno-body">
-            <h4>Completing the Focal Setup Wizard</h4>
-            Setup has finished installing Focal on your computer.
-            <div class="inno-check"><i></i>Start Focal</div>
-          </div>
-          <div class="inno-btns"><span class="primary click">Finish</span></div>
-        </div>
-        <figcaption class="shot-cap">The installer's last page.</figcaption>
-      </figure>
-    </li>
-
-    <li class="step">
-      <div>
-        <h2>Find Focal by the clock</h2>
-        <p>Focal blurs everything except the window you're using, straight away. It has no window of its own: its icon sits in the corner of the taskbar, by the clock. If you don't see it, click <b>^</b> to show hidden icons. Drag Focal's icon down onto the taskbar to keep it in view.</p>
-        <p>Click the icon to turn the blur on or off, and right-click it for the menu and <b>Settings…</b>. Or use the shortcuts: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> turns the blur on or off, and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>,</kbd> opens Settings.</p>
-      </div>
-      <figure style="margin:0">
-        <div class="shot tray" role="img" aria-label="The taskbar corner by the clock, with the hidden icons menu open above the ^ button and Focal's icon ringed.">
-          <div class="tray-pop"><i></i><i></i><img class="click" src="img/favicon-64.png" alt=""><i></i></div>
-          <div class="tray-bar"><span class="up">^</span><span>ENG</span><span>12:30</span></div>
-        </div>
-        <figcaption class="shot-cap">The hidden icons, above the ^ by the clock.</figcaption>
-      </figure>
-    </li>
-  </ol>
-
-  <div class="wrap notes">
-    <section class="note" id="why" aria-labelledby="why-title">
-      <h2 id="why-title">Why the warnings?</h2>
-      <p>Windows trusts a program more once it's signed with a code-signing certificate, which names who made it, and once many people have run it. Focal's installer isn't signed yet: certificates cost money every year, and Focal is free. So during the beta, Windows calls the publisher unknown.</p>
-      <p>The warnings are about not knowing who made the file, not about anything found in it. Focal is open source: the installer is built from the code on <a href="https://github.com/ellaboevans/focal">GitHub</a>, where anyone can read it.</p>
-    </section>
-    <section class="note" aria-labelledby="check-title">
-      <h2 id="check-title">Check the file, if you like</h2>
-      <p>Each <a href="https://github.com/ellaboevans/focal/releases/latest">release</a> lists the installer's SHA-256 checksum. To compare, run this in PowerShell in your Downloads folder:</p>
-      <pre>Get-FileHash .\Focal-Setup.exe</pre>
-      <p>The <b>Hash</b> it prints should match the release's, letter for letter.</p>
-    </section>
-    <section class="note" aria-labelledby="update-title">
-      <h2 id="update-title">Updating and removing</h2>
-      <p>From version 1.5.0, Focal updates itself. When a new version is out, its icon in the notification area gets a dot: choose <b>Update to Focal x.y.z…</b> in its menu, then <b>Install update</b>. Focal closes, updates and starts again, and your settings stay.</p>
-      <p>Before 1.5.0, update by downloading the newest installer and running it. You'll see the same warnings. It closes Focal, updates it and starts it again.</p>
-      <p>To remove Focal, go to Settings › Apps › Installed apps, find Focal, and choose Uninstall. Your settings file stays in case you come back.</p>
-    </section>
-    <section class="note" aria-labelledby="help-title">
-      <h2 id="help-title">Something not right?</h2>
-      <p>If your antivirus blocks the installer, or a step looks different from these pictures, please <a href="https://github.com/ellaboevans/focal/issues/new">open an issue</a> and say what you saw. This is a beta, and reports like that are how it gets better.</p>
-    </section>
+  <section class="sheet why" id="why" aria-labelledby="why-t">
+    <div class="wrap">
+      <div class="col reveal"><p class="eyebrow" style="align-self:flex-start"><i aria-hidden="true"></i>Why the warnings?</p><h2 class="h2" id="why-t">It's about who made the file, <span class="muted">not what's in it.</span></h2><p>Windows trusts a program more once it's signed with a code-signing certificate, which names who made it, and once many people have run it. Focal's installer isn't signed yet: certificates cost money every year, and Focal is free. So during the beta, Windows calls the publisher unknown.</p><p>The warnings are about not knowing who made the file, not about anything found in it. Focal is open source: the installer is built from the code on <a href="https://github.com/ellaboevans/focal">GitHub</a>, where anyone can read it.</p></div>
+      <div class="col reveal"><h3 style="font-size:22px;font-weight:600;letter-spacing:-.02em">Check the file, if you like</h3><p>Each <a href="https://github.com/ellaboevans/focal/releases/latest">release</a> lists the installer's SHA-256 checksum. To compare, run this in PowerShell in your Downloads folder:</p><div class="hash"><span><span class="p" aria-hidden="true">PS&gt;</span>Get-FileHash .\Focal-Setup.exe</span><button type="button" class="copy" data-copy="Get-FileHash .\Focal-Setup.exe" aria-label="Copy the command">Copy</button></div><p>The <b>Hash</b> it prints should match the release's, letter for letter.</p></div>
+    </div>
+  </section>
+  <div class="wrap more2" style="padding-top:16px">
+    <div class="card reveal"><h2>Updating and removing</h2><p>From version 1.5.0, Focal updates itself. When a new version is out, its icon in the notification area gets a dot: choose <b>Update to Focal x.y.z…</b> in its menu, then <b>Install update</b>. Focal closes, updates and starts again, and your settings stay.</p><p>Before 1.5.0, update by downloading the newest installer and running it. You'll see the same warnings.</p><p>To remove Focal, go to Settings › Apps › Installed apps, find Focal, and choose Uninstall. Your settings file stays in case you come back.</p></div>
+    <div class="card reveal"><h2>Something not right?</h2><p>If your antivirus blocks the installer, or a step looks different from these pictures, please <a href="https://github.com/ellaboevans/focal/issues">open an issue</a> and say what you saw. This is a beta, and reports like that are how it gets better.</p><a class="btn btn-ghost btn-sm" style="align-self:flex-start;margin-top:8px" href="https://github.com/ellaboevans/focal/issues/new/choose">Report a problem</a></div>
   </div>
 </main>
 
 <footer>
-  <div class="wrap">
-    <p class="made"><img src="img/favicon-64.png" alt=""><span>Focal · Made by Evans Elabo ·</span><a href="https://www.linkedin.com/in/evanselabo">Follow on LinkedIn</a></p>
-    <p><a href="/changelog">Changelog</a> · <a href="https://github.com/ellaboevans/focal">GitHub</a> · <a href="https://github.com/ellaboevans/focal/blob/main/LICENSE">MIT licence</a></p>
+  <div class="wrap" id="community">
+    <span>Focal · MIT licence</span>
+    <nav aria-label="Footer">
+      <a class="gh-star" href="https://github.com/ellaboevans/focal">GitHub<span class="gh-count" hidden></span></a>
+      <a href="/changelog">Changelog</a>
+      <a href="https://github.com/ellaboevans/focal/blob/main/CONTRIBUTING.md">Contribute</a>
+      <a href="https://github.com/ellaboevans/focal/issues">Report a bug</a>
+    </nav>
   </div>
 </footer>
 
 <script>
 (() => {
-  const nav = document.getElementById("nav");
-  addEventListener("scroll", () => nav.classList.toggle("scrolled", scrollY > 8), { passive: true });
+
+  // Navigation: shadow once scrolled, and the phone menu.
+  {
+    const nav = document.getElementById("nav");
+    const onScroll = () => nav.classList.toggle("scrolled", scrollY > 8);
+    addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    const btn = nav.querySelector(".menu-btn"), menu = document.getElementById("menu");
+    const set = (open) => { btn.setAttribute("aria-expanded", String(open)); btn.setAttribute("aria-label", open ? "Close menu" : "Menu"); menu.hidden = !open; };
+    btn.addEventListener("click", () => set(menu.hidden));
+    menu.addEventListener("click", (e) => { if (e.target.closest("a")) set(false); });
+    addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { set(false); btn.focus(); } });
+    matchMedia("(min-width: 861px)").addEventListener("change", (m) => { if (m.matches) set(false); });
+  }
+  // Start the load-in once the first frame is painted, and reveal parts as they scroll in.
+  requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add("ready")));
+  {
+    const items = document.querySelectorAll(".reveal");
+    if (!("IntersectionObserver" in window)) items.forEach((el) => el.classList.add("in"));
+    else {
+      const io = new IntersectionObserver((entries) => {
+        entries.forEach((e) => { if (e.isIntersecting || e.boundingClientRect.top < 0) { e.target.classList.add("in"); io.unobserve(e.target); } });
+      }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
+      items.forEach((el) => io.observe(el));
+    }
+  }
+  // Stars on the footer's GitHub link, from 25 up (see index.html).
+  {
+    const show = (n) => {
+      if (!(n >= 25)) return;
+      const text = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n).toLowerCase();
+      document.querySelectorAll(".gh-count").forEach((c) => { c.textContent = `★ ${text}`; c.hidden = false; });
+      document.querySelectorAll(".gh-star").forEach((a) => a.setAttribute("aria-label", `Focal on GitHub, ${n.toLocaleString("en")} stars`));
+    };
+    try { show(Number(localStorage.getItem("focal-stars"))); } catch {}
+    fetch("/api/stars").then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (!d || !Number.isFinite(d.stars)) return;
+      try { localStorage.setItem("focal-stars", d.stars); } catch {}
+      show(d.stars);
+    }).catch(() => {});
+  }
+
+  // Steps rise in, and the step bar marks the step being read.
+  {
+    const steps = [...document.querySelectorAll(".step")];
+    const links = new Map(steps.map((s) => [s, document.querySelector(`.progress a[href="#${s.id}"]`)]));
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((e) => { if (e.isIntersecting || e.boundingClientRect.top < 0) { e.target.classList.add("in"); io.unobserve(e.target); } });
+    }, { rootMargin: "0px 0px -6% 0px" });
+    steps.forEach((s) => io.observe(s));
+    let queued = false;
+    const update = () => {
+      queued = false;
+      const line = innerHeight * 0.45;
+      let pick = steps[0];
+      for (const s of steps) if (s.getBoundingClientRect().top <= line) pick = s;
+      links.forEach((a, s) => { a.classList.toggle("on", s === pick); if (s === pick) a.setAttribute("aria-current", "step"); else a.removeAttribute("aria-current"); });
+    };
+    addEventListener("scroll", () => { if (!queued) { queued = true; requestAnimationFrame(update); } }, { passive: true });
+    update();
+  }
+  // Copy the checksum command.
+  document.querySelectorAll(".copy").forEach((b) => b.addEventListener("click", async () => {
+    let done = false;
+    try { await navigator.clipboard.writeText(b.dataset.copy); done = true; } catch {}
+    if (!done) {
+      // Older or stricter browsers: copy through a hidden text box.
+      const t = Object.assign(document.createElement("textarea"), { value: b.dataset.copy });
+      t.setAttribute("readonly", ""); t.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+      document.body.append(t); t.select();
+      try { done = document.execCommand("copy"); } catch {}
+      t.remove(); b.focus();
+    }
+    if (!done) return;
+    b.textContent = "Copied"; b.classList.add("done"); b.setAttribute("aria-label", "Copied");
+    setTimeout(() => { b.textContent = "Copy"; b.classList.remove("done"); b.setAttribute("aria-label", "Copy the command"); }, 1600);
+  }));
 })();
 </script>
 </body>
