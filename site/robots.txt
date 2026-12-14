@@ -1,0 +1,5 @@
+# Everyone is welcome to read and index this site, people's assistants included.
+User-agent: *
+Allow: /
+
+Sitemap: https://tryfocal.elabo.me/sitemap.xml

@@ -1,0 +1,39 @@
+# Focal
+
+> Focal is a free, open-source app for Mac and Windows that blurs everything on your screen except the window you're using. It's for screen sharing, working in public and lending your computer: only the window you choose stays readable. It needs no permissions to blur, never takes focus, has no account and collects nothing.
+
+Key facts:
+
+- Price: free, with no paid tier. MIT licence. Source code: https://github.com/ellaboevans/focal
+- Mac: macOS 14 Sonoma or later, Apple silicon and Intel. Signed with a Developer ID and notarized by Apple. Lives in the menu bar, with no Dock icon.
+- Windows: Windows 11, version 22H2 or later, as a beta. Installs for the user's account without administrator rights. The installer isn't code-signed yet, so SmartScreen warns before it runs (More info, then Run anyway).
+- Privacy: Focal never records the screen. Its only network call is one small update check a day, which sends nothing about the user and can be turned off. Settings live in one text file.
+- Main features: blur, tint, monochrome and textures (grain, frost, mist) behind the window in use; a graduated blur; a separate look for dark mode; gestures (shake to toggle, Corner Peek, click the desktop); pinned windows and app groups that stay sharp together; Guest Lock, which locks the computer to chosen windows for a guest; control from a phone on the same Wi-Fi; a `focal` command and `focal://` links; automatic updates.
+- Limits: Guest Lock is a privacy lock for guests the owner trusts, not a security boundary; for real separation, use a separate user account. On Windows, the taskbar, Start, Alt-Tab and always-on-top windows stay above the blur.
+- Built in the open on GitHub by ellaboevans, with community contributions welcome.
+
+## Pages
+
+- [Home](https://tryfocal.elabo.me/index.md): what Focal does, who it's for, privacy, how to get started, and common questions
+- [Guide](https://tryfocal.elabo.me/guide.md): every feature, keyboard shortcut, `focal` command, setting and file location, on Mac and Windows
+- [Windows install guide](https://tryfocal.elabo.me/windows.md): the browser and SmartScreen warnings, step by step, and how to update and uninstall
+- [Changelog](https://tryfocal.elabo.me/changelog.md): what's new in each version, newest first
+- [Support Focal](https://tryfocal.elabo.me/support.md): what donations pay for, and ways to help without money
+
+## Downloads
+
+- [Focal for Mac](https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg): the latest Focal.dmg. Open it and drag Focal into Applications
+- [Focal for Windows (beta)](https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe): the latest Focal-Setup.exe
+- [Latest release](https://github.com/ellaboevans/focal/releases/latest): release notes and SHA-256 checksums for both downloads
+
+## Project
+
+- [Source code and README](https://github.com/ellaboevans/focal): build instructions for Mac and Windows
+- [Contributing guide](https://github.com/ellaboevans/focal/blob/main/CONTRIBUTING.md): setup, pull requests and conventions
+- [Report a bug or ask for a feature](https://github.com/ellaboevans/focal/issues)
+- [@tryfocal_ on X](https://x.com/tryfocal_): release news
+
+## Optional
+
+- [Everything in one file](https://tryfocal.elabo.me/llms-full.txt): the full text of every page above
+- [Architecture decisions](https://github.com/ellaboevans/focal/tree/main/docs/adr): why Focal works the way it does

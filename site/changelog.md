@@ -1,0 +1,138 @@
+# Focal changelog
+
+> What's new in each version of Focal, newest first. The page: https://tryfocal.elabo.me/changelog
+
+The current version is 1.6.0. From 1.5.0, Focal updates itself:
+choose **Update to Focal x.y.z…** in its menu when the icon shows a dot.
+
+## 1.6.0: Guest Lock, and Focal from your phone
+
+Released 12 December 2026.
+
+Lend your computer without lending everything on it, and change Focal from your phone over your own Wi-Fi. On 1.5.0, choose **Update to Focal 1.6.0…** in Focal's menu.
+
+### New
+
+- **Guest Lock.** Lend your computer for a film or a game without lending everything on it. Press `⌃⌥⌘L` on the Mac or `Ctrl`+`Alt`+`Shift`+`L` on Windows, or choose **Lock to This Window** in the menu, to lock it to the window in front and your pinned windows. Everything else stays under the blur and can't be clicked. A click elsewhere, or another app coming forward, asks for you, and Cancel goes back to the locked window. Only you can unlock, at the computer: Focal never sees your password, fingerprint or PIN. **Strict** also blocks the shortcuts that switch apps, and a **time limit** blurs the locked windows too when it runs out. If Focal is stopped during a lock, the computer goes to its lock screen. It's a privacy lock for guests you trust, not a security boundary.
+- **On the Mac,** you unlock with Touch ID or your password. In More settings › Guest Lock you can choose several windows, and **Open a Guest Window** for Chrome, Edge or Brave, so a guest can't reach the sites you're signed in to. Strict asks for Accessibility the first time you choose it; it's the only thing in Focal that does.
+- **On Windows,** you unlock with Windows Hello (PIN, fingerprint or face), and Focal won't lock until it's set up, or to a window that runs as administrator. The taskbar stays in view but can't be used. Strict needs no permission: it blocks `Alt`+`Tab`, the Windows key and `Ctrl`+`Shift`+`Esc`, while `Win`+`L` still locks the PC, and signing back in ends the lock. If Focal is ended, its helper, **Focal Guest Lock guard** in Task Manager, locks the PC, and ending the helper does the same. `Ctrl`+`Alt`+`Del` always works, and a four-finger swipe can show another desktop for about a second before the lock comes back.
+- **Control Focal from your phone (beta).** Turn on **Control from your phone** (More settings › Phone on the Mac, Settings › Phone on Windows), choose **Pair a phone…**, scan the code and click **Allow** when both screens show the same four digits. Your phone can then change the blur, the look, your apps and settings. Phone and computer talk directly over your own Wi-Fi, encrypted; nothing goes through the internet, and it's off until you turn it on. If the page doesn't open (Chrome on Android can't find `.local` names), choose **Use Address**.
+- **On the Mac,** your phone can also start Guest Lock: choose the windows, Basic or Strict and a time limit, then **Lock Now**. It can lock your Mac but never unlock it.
+- **On Windows,** the first time, **Allow through firewall…** adds one rule, for private networks only, after Windows' administrator prompt.
+
+### Fixed
+
+- **On Windows,** the icon in the notification area could disappear for good when Windows was slow to show it, and the log filled up.
+- **On Windows,** Focal now tells Windows which versions it supports, so the updater sees Windows 11 instead of Windows 8 and is offered every update meant for it.
+
+[Release on GitHub](https://github.com/ellaboevans/focal/releases/tag/v1.6.0) · [Every change since 1.5.0](https://github.com/ellaboevans/focal/compare/v1.5.0...v1.6.0)
+
+## 1.5.0: Focal updates itself
+
+Released 10 December 2026.
+
+Focal now checks for new versions once a day and installs them with one click. This is the last update you install by hand.
+
+### New
+
+- **Focal updates itself.** Once a day it checks for a new version by fetching one small file from tryfocal.elabo.me, and it sends nothing about you. When there's a new version, the icon in the menu bar or the notification area gets a dot and its menu offers **Update to Focal x.y.z…**, which shows what's new and installs it with one click, then starts Focal again. Nothing installs on its own. **Check for Updates…** checks straight away. To turn the daily check off, use **Check for updates automatically** under General in Focal's settings (More settings on the Mac), or `focal auto-updates off`.
+
+### Fixed
+
+- **On the Mac,** with the blur covering everything, dragging a window in Mission Control turned the screen into a flat, dark sheet. Focal now pauses the blur while Mission Control is open, so its windows stay clear, and `focal status` says `mission-control`.
+
+[Release on GitHub](https://github.com/ellaboevans/focal/releases/tag/v1.5.0) · [Every change since 1.4.0](https://github.com/ellaboevans/focal/compare/v1.4.0...v1.5.0)
+
+## 1.4.0: The apps behind the blur
+
+Released 10 December 2026.
+
+A strip on the blur lists the apps behind it, so you can switch to one without the blur getting in the way.
+
+### New
+
+- **The apps behind the blur, in a strip on it.** A slim glass strip lists each app with a window behind the blur, nearest first, with a count when it has several. Click one to switch to it: on the Mac the app comes forward with its windows, and on Windows its front window does. It's off by default. Turn it on in Settings › Displays › List the apps behind the blur (More settings on the Mac), or with `focal app-strip on`. It shows only where there's room beside the window you're using, so it stays hidden while that window fills the screen.
+
+### Fixed
+
+- A setting changed back to an earlier value, such as a switch turned off and on again in Settings, could be ignored until Focal restarted.
+- **On Windows,** Focal starts again after a silent update. Every `focal` command gets its answer (about one in ten said "no answer from Focal" even though it ran), and `focal --version` works.
+- The `focal` command passes on commands it doesn't know to Focal, so a command line older than the Focal running no longer refuses newer commands. `focal help` lists `app-strip`.
+
+[Release on GitHub](https://github.com/ellaboevans/focal/releases/tag/v1.4.0) · [Every change since 1.3.0](https://github.com/ellaboevans/focal/compare/v1.3.0...v1.4.0)
+
+## 1.3.0: Focal for Windows (beta)
+
+Released 7 December 2026.
+
+Focal now runs on Windows 11 as a beta, with the same blur and almost everything the Mac version does.
+
+### New
+
+- **Focal for Windows 11** (version 22H2 or later), as a beta. It keeps the window you're using sharp on every display, with the blur strength, tint, monochrome, gradient, textures and a look for dark mode. It also has shake to toggle, Shift-shake to peek, Corner Peek, the sweep from the pointer, clicking the desktop to see it, and hiding the blur while you drag. App-wide focus, app groups, pinned windows and ignored apps work too.
+- **On Windows,** Focal lives in the taskbar's notification area, and its settings open in a window. The shortcuts are `Ctrl` `Alt` `Shift` with F (blur on or off), E (ignore the app in front), P (pin a window) and comma (Settings). The `focal` command and `focal://` links work as on the Mac.
+- **An installer for Windows,** Focal-Setup.exe. It installs for your account with no administrator rights and adds Focal to the Start menu. You can remove it from Installed apps, and your settings stay. It isn't code-signed yet, so Windows may warn you the first time: choose More info, then Run anyway. [The install guide](https://tryfocal.elabo.me/windows) shows each step.
+
+### Improved
+
+- On the Mac, the menu bar's status reads "Peeking behind the blur" while you peek, including a timed peek from `focal peek`.
+
+[Release on GitHub](https://github.com/ellaboevans/focal/releases/tag/v1.3.0) · [Every change since 1.2.0](https://github.com/ellaboevans/focal/compare/v1.2.0...v1.3.0)
+
+## 1.2.0: Check for updates
+
+Released 6 December 2026.
+
+Focal can now tell you when a newer version is out, and it still never goes online.
+
+### New
+
+- **Check for Updates…** in the menu and in More settings › About. It opens this page in your browser with your version, and the page says whether a newer one is out, with a download button and the releases since yours marked. Focal itself still makes no network requests.
+
+[Release on GitHub](https://github.com/ellaboevans/focal/releases/tag/v1.2.0) · [Every change since 1.1.0](https://github.com/ellaboevans/focal/compare/v1.1.0...v1.2.0)
+
+## 1.1.0: The first signed download
+
+Released 6 December 2026.
+
+Focal can now be downloaded and installed like any Mac app, and keeps more than one window sharp.
+
+### New
+
+- **A signed, notarized download.** One app for Apple silicon and Intel Macs, signed with an Apple Developer ID and notarized by Apple, so it opens without a warning. It comes in a disk image with an install window.
+- **App groups.** Apps that share focus: while one is in front, the others' front windows stay sharp too. Set them up in More settings › App groups, or as `rules.groups` in settings.toml.
+- **Pinned windows.** A pinned window stays sharp whatever app is in front, until you close it. Pin with `⌃⌥⌘P`, the menu, `focal pin` or More settings › Pinned windows.
+
+### Improved
+
+- Building from source offers to install Rust and the Xcode Command Line Tools when they're missing.
+
+### Thanks
+
+- [kodwo-essel](https://github.com/kodwo-essel), Focal's first contributor, for app groups and pinned windows.
+- [Ransford Genesis](https://github.com/RansfordGenesis), for signing and notarizing the Mac download.
+
+[Release on GitHub](https://github.com/ellaboevans/focal/releases/tag/v1.1.0) · [Every change since 1.0.0](https://github.com/ellaboevans/focal/compare/v1.0.0...v1.1.0)
+
+## 1.0.0: Focal for Mac
+
+Released 6 December 2026.
+
+The first version: everything Focal set out to do on the Mac.
+
+### Highlights
+
+- **Your window, sharp.** Everything behind the window you're using is blurred, tinted or turned monochrome, with each display keeping its own front window sharp. Optional textures: film grain, frosted glass or mist.
+- **Graduated blur.** Blur only part of the screen, deepest at one edge and fading out as far as you choose.
+- **Smooth.** The blur fades in and out and crossfades between windows, or sweeps on and off from the pointer. With Reduce Motion it always fades.
+- **The glass quick panel.** Click the iris in the menu bar for the everyday controls; More settings has every option.
+- **A look for dark mode.** Dark mode can have its own blur, tint and texture.
+- **Gestures.** Shake the pointer to turn the blur on or off, Shift-shake to peek behind it, or push into a screen corner (Corner Peek).
+- **Stays out of the way.** App-wide focus, ignored apps, a click on the desktop to see it, and the blur hides while you drag a file.
+- **Scriptable.** `focal://` links and a `focal` command that reports the state as JSON.
+- **Accessible.** VoiceOver reads every control, and Focal follows Reduce Motion, Reduce Transparency and Increase Contrast.
+- **Needs no permissions** and never takes focus.
+
+1.0.0 had no download; it was built from source. Every feature in it is in 1.1.0.
+
+[Source at 1.0.0](https://github.com/ellaboevans/focal/tree/v1.0.0)
