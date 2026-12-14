@@ -123,7 +123,7 @@ How it differs from the Mac version:
   - **Strict**, which also blocks Alt+Tab, the Windows key and its shortcuts, Ctrl+Shift+Esc, Alt+F4 and the app's new-window and close shortcuts. It needs no permission on Windows. Ctrl+Alt+Del still works, as Windows requires.
   - **Time limit:** when it runs out, the locked window is blurred too, until you unlock.
 
-  If Focal is ended during a lock, its small helper, **Focal Guest Lock guard** in Task Manager, locks the PC; ending the helper does the same. One gap the Mac doesn't have: a four-finger swipe shows another desktop, or Task View, for about a second before Focal brings the lock back. Choosing several windows, a Guest window for browsers and locking from your phone are Mac-only for now.
+  If Focal is ended during a lock, its small helper, **Focal Guest Lock guard** in Task Manager, locks the PC; ending the helper does the same. One gap the Mac doesn't have: a four-finger swipe shows another desktop, or Task View, for about a second before Focal brings the lock back. A locked Chrome, Edge or Brave window stays on its page: its tab strip and toolbar can't be used, a new window of it asks for Windows Hello, and Strict also blocks the browser's own shortcuts for the address bar, other tabs, its menu, back and forward, history, downloads and developer tools. Find, zoom, reload and full screen still work. Choosing several windows, a Guest window for browsers and locking from your phone are Mac-only for now.
 
 | Shortcut | Action |
 |---|---|

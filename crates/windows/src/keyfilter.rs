@@ -17,7 +17,7 @@
 //! ever logged. A window running as administrator, in front, gets its keys
 //! without the hook seeing them (UIPI): a lock never starts on one.
 
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc;
 
 use focal_core::hotkey::{Hotkey, Key};
@@ -38,6 +38,13 @@ const WIN: u8 = 8;
 static MODS: AtomicU8 = AtomicU8::new(0);
 /// The filter's thread, while it runs (0: off).
 static THREAD: AtomicU32 = AtomicU32::new(0);
+/// A locked browser is in front: its ways off the page go too
+/// (`focal_core::lock::windows_browser_drops`). Set by the watchdog.
+static BROWSER: AtomicBool = AtomicBool::new(false);
+
+/// Keys with nothing held that leave a browser's page: help (a new tab),
+/// the address bar and toolbar (F6, F10), the developer tools (F12).
+const BROWSER_KEYS: [VIRTUAL_KEY; 4] = [VK_F1, VK_F6, VK_F10, VK_F12];
 
 /// A key that means nothing (VK 0xE8 is unassigned): sent before the
 /// Windows key goes up, so Windows doesn't take the Windows key alone as a
@@ -83,8 +90,14 @@ pub fn start() -> bool {
     }
 }
 
+/// Whether a locked browser is in front (the watchdog says, each look).
+pub fn set_browser(on: bool) {
+    BROWSER.store(on, Relaxed);
+}
+
 /// Stop filtering (nothing if it isn't on).
 pub fn stop() {
+    BROWSER.store(false, Relaxed);
     let thread = THREAD.swap(0, Relaxed);
     if thread != 0 {
         unsafe {
@@ -133,11 +146,13 @@ fn drop_key(k: &KBDLLHOOKSTRUCT, msg: u32) -> bool {
             MODS.fetch_and(!bit, Relaxed);
         }
     }
-    if bit == WIN {
+    let browser = BROWSER.load(Relaxed);
+    // The Windows key alone opens Start; Alt alone, in a browser, takes
+    // the keyboard to its menu. Each goes up after the mask instead.
+    if bit == WIN || (bit == ALT && browser) {
         if down {
             return false;
         }
-        // Up: the mask first, then the Windows key itself goes up.
         send(&[(MASK, true), (MASK, false), (vk, false)]);
         return true;
     }
@@ -146,18 +161,22 @@ fn drop_key(k: &KBDLLHOOKSTRUCT, msg: u32) -> bool {
     }
     let mods = MODS.load(Relaxed);
     if mods & (CTRL | ALT | WIN) == 0 {
-        return false;
+        return browser && BROWSER_KEYS.contains(&vk);
     }
+    let (ctrl, alt) = (mods & CTRL != 0, mods & ALT != 0);
     match key_of(vk) {
-        Some(key) => focal_core::lock::windows_drops(&Hotkey {
-            ctrl: mods & CTRL != 0,
-            alt: mods & ALT != 0,
-            shift: mods & SHIFT != 0,
-            cmd: mods & WIN != 0,
-            key,
-        }),
-        // Keys a Hotkey can't name: dropped with Win, passed otherwise.
-        None => mods & WIN != 0,
+        Some(key) => {
+            let hk = Hotkey { ctrl, alt, shift: mods & SHIFT != 0, cmd: mods & WIN != 0, key };
+            focal_core::lock::windows_drops(&hk) || (browser && focal_core::lock::windows_browser_drops(&hk))
+        }
+        // Keys a Hotkey can't name: dropped with Win, passed otherwise; in
+        // a browser, the tab keys (Ctrl+PgUp/PgDn), home page (Alt+Home)
+        // and clearing its data (Ctrl+Shift+Del) too.
+        None => {
+            mods & WIN != 0
+                || (browser
+                    && ((ctrl && matches!(vk, VK_PRIOR | VK_NEXT)) || (alt && vk == VK_HOME) || (ctrl && mods & SHIFT != 0 && vk == VK_DELETE)))
+        }
     }
 }
 
