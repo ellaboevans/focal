@@ -792,6 +792,37 @@ impl DisplayOverlays {
         [self.slots[0].hwnd, self.slots[1].hwnd]
     }
 
+    /// During a lock, where the blur takes clicks: `rects` (screen pixels,
+    /// the display less the locked windows that show), so a click on a
+    /// pinned window behind the one in front reaches it instead of asking
+    /// for the owner. `None`: the whole window, as outside a lock. A window
+    /// region also limits what is drawn, which changes nothing here: the
+    /// parts left out are holes anyway.
+    pub fn set_click_area(&self, origin: (i32, i32), rects: Option<&[focal_core::Rect]>) {
+        use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn};
+        for hwnd in self.hwnds() {
+            unsafe {
+                let Some(rects) = rects else {
+                    let _ = SetWindowRgn(hwnd, None, true);
+                    continue;
+                };
+                let area = CreateRectRgn(0, 0, 0, 0);
+                for r in rects {
+                    let (l, t) = ((r.x.round() as i32) - origin.0, (r.y.round() as i32) - origin.1);
+                    let (rr, b) = (((r.x + r.w).round() as i32) - origin.0, ((r.y + r.h).round() as i32) - origin.1);
+                    let part = CreateRectRgn(l, t, rr, b);
+                    CombineRgn(Some(area), Some(area), Some(part), RGN_OR);
+                    let _ = DeleteObject(part.into());
+                }
+                // The window owns the region from here on.
+                if SetWindowRgn(hwnd, Some(area), true) == 0 {
+                    let _ = DeleteObject(area.into());
+                    log::warn!("guest lock: the blur's click area could not be set");
+                }
+            }
+        }
+    }
+
     /// Draw the fader's state at `now`. `mask`: the holes for the slot
     /// that follows the plan; a slot fading out keeps the holes it had.
     /// `reveal`: the pointer, if showing and hiding grow from it instead
