@@ -176,6 +176,10 @@ footer a { color: var(--muted); display: inline-block; line-height: 32px; text-u
 /* The star count sits in the link as its own box, so the underline runs under "GitHub" only. */
 footer .gh-count { display: inline-block; margin-left: 6px; line-height: 1.4; vertical-align: middle; }
 footer a:hover { color: var(--ink); }
+footer .pf-badge { line-height: 0; border-radius: 8px; transition: transform .2s ease; }
+footer .pf-badge img { display: block; }
+footer .pf-badge:hover { transform: translateY(-2px); }
+@media (prefers-reduced-motion: reduce) { footer .pf-badge, footer .pf-badge:hover { transition: none; transform: none; } }
 .gh-count { font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 999px; background: var(--chip); color: var(--ink); font-size: 12px; }
 
 
@@ -382,6 +386,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
 <footer>
   <div class="wrap" id="community">
     <span>Focal · MIT licence</span>
+    <a class="pf-badge" href="https://productsfarm.com/product/focal" target="_blank" rel="noopener"><img src="https://productsfarm.com/api/badge/focal" alt="Focal on ProductsFarm (opens in a new tab)" width="220" height="48" loading="lazy" decoding="async"></a>
     <nav aria-label="Footer">
       <a class="gh-star" href="https://github.com/ellaboevans/focal">GitHub<span class="gh-count" hidden></span></a>
       <a href="https://x.com/tryfocal_" rel="me">@tryfocal_ on X</a>
