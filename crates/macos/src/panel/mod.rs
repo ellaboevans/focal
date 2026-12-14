@@ -48,6 +48,8 @@ pub enum PanelAction {
     TintPreset(usize),
     TintHex(String),
     Unignore(usize),
+    /// A screen's switch (its place left to right), on or off.
+    ChooseScreen(usize, bool),
     /// An item of "Add a running app" (1 is the first app).
     AddIgnored(usize),
     /// An item of "New group with…" (1 is the first app).
@@ -150,8 +152,20 @@ pub struct PanelState {
     /// a tint, so the blur controls are locked.
     pub blur_unavailable: bool,
     pub settings: Settings,
+    /// The connected screens, left to right.
+    pub screens: Vec<ScreenRow>,
     pub phone: PhonePanel,
     pub lock: LockPanel,
+}
+
+/// A connected screen, as the Screens card lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenRow {
+    pub name: String,
+    /// Empty when Focal can't tell it apart from the others.
+    pub key: String,
+    /// The window in use is on it.
+    pub in_use: bool,
 }
 
 /// The Guest Lock card (ADR-038).
@@ -565,6 +579,11 @@ define_class!(
             if let Some(f) = sender {
                 app::panel_action(PanelAction::TintHex(f.stringValue().to_string()));
             }
+        }
+        #[unsafe(method(chooseScreen:))]
+        fn choose_screen(&self, sender: Option<&objc2_app_kit::NSSwitch>) {
+            let Some(sw) = sender else { return };
+            app::panel_action(PanelAction::ChooseScreen(sw.tag() as usize, sw.state() == objc2_app_kit::NSControlStateValueOn));
         }
         #[unsafe(method(unignore:))]
         fn unignore(&self, sender: Option<&NSButton>) {
@@ -1713,7 +1732,7 @@ impl Panel {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if self.on_more {
-            self.more.update(&state.settings, state.blur_unavailable, &state.pinned, &state.phone, &state.lock, look, &p);
+            self.more.update(&state.settings, state.blur_unavailable, &state.pinned, &state.screens, &state.phone, &state.lock, look, &p);
         }
 
         self.iris.show(state.enabled, state.blur, &p);

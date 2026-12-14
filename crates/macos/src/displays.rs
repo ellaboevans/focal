@@ -3,7 +3,7 @@
 
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::NSScreen;
-use objc2_core_graphics::CGDisplayBounds;
+use objc2_core_graphics::{CGDisplayBounds, CGDisplayIsBuiltin, CGDisplayModelNumber, CGDisplaySerialNumber, CGDisplayVendorNumber};
 use objc2_foundation::{NSNumber, NSRect, NSString, ns_string};
 
 use focal_core::{Display, Rect};
@@ -15,6 +15,21 @@ pub struct Screen {
     pub frame: NSRect,
     /// CoreGraphics coordinates: what the planner works in.
     pub cg_frame: Rect,
+    /// Stays the same for this screen across reconnects (see `key`).
+    pub key: String,
+    /// What macOS calls it, e.g. "Built-in Retina Display".
+    pub name: String,
+}
+
+/// A key that stays the same for a screen while display IDs come and go:
+/// "builtin" for the Mac's own, else its maker, model and serial number.
+/// Two identical screens without serial numbers get "#2" on the second,
+/// in reading order.
+fn key(id: u32) -> String {
+    if CGDisplayIsBuiltin(id) {
+        return "builtin".into();
+    }
+    format!("{:x}-{:x}-{:x}", CGDisplayVendorNumber(id), CGDisplayModelNumber(id), CGDisplaySerialNumber(id))
 }
 
 /// A screen's CoreGraphics display ID.
@@ -23,7 +38,7 @@ fn display_id(s: &NSScreen) -> Option<u32> {
 }
 
 pub fn screens(mtm: MainThreadMarker) -> Vec<Screen> {
-    NSScreen::screens(mtm)
+    let mut found: Vec<Screen> = NSScreen::screens(mtm)
         .iter()
         .filter_map(|s| {
             let id = display_id(&s)?;
@@ -32,13 +47,27 @@ pub fn screens(mtm: MainThreadMarker) -> Vec<Screen> {
                 id,
                 frame: s.frame(),
                 cg_frame: Rect::new(b.origin.x, b.origin.y, b.size.width, b.size.height),
+                key: key(id),
+                name: s.localizedName().to_string(),
             })
         })
-        .collect()
+        .collect();
+    // Tell identical screens apart, left to right.
+    let mut order: Vec<usize> = (0..found.len()).collect();
+    order.sort_by(|&a, &b| found[a].cg_frame.x.total_cmp(&found[b].cg_frame.x).then(found[a].cg_frame.y.total_cmp(&found[b].cg_frame.y)));
+    let mut seen: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for i in order {
+        let n = seen.entry(found[i].key.clone()).or_insert(0);
+        *n += 1;
+        if *n > 1 {
+            found[i].key = format!("{}#{n}", found[i].key);
+        }
+    }
+    found
 }
 
 pub fn as_displays(screens: &[Screen]) -> Vec<Display> {
-    screens.iter().map(|s| Display { id: s.id, frame: s.cg_frame }).collect()
+    screens.iter().map(|s| Display { id: s.id, frame: s.cg_frame, key: s.key.clone(), name: s.name.clone() }).collect()
 }
 
 /// A point in AppKit screen coordinates (origin bottom-left of the main

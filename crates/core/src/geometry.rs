@@ -73,10 +73,31 @@ pub fn space_sliding(desktop: &[Rect], displays: &[Rect]) -> bool {
     })
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Display {
+    /// The system's number for it now; it can change when displays come
+    /// and go, so settings never store it.
     pub id: DisplayId,
     pub frame: Rect,
+    /// Stays the same for the same screen across reconnects and restarts,
+    /// so "Screens I choose" can remember it. Empty if the system has none.
+    pub key: String,
+    /// What the system calls it, e.g. "Built-in Retina Display".
+    pub name: String,
+}
+
+impl Display {
+    pub fn new(id: DisplayId, frame: Rect) -> Self {
+        Self { id, frame, key: String::new(), name: String::new() }
+    }
+}
+
+/// `displays` in reading order (left to right, then top to bottom), the
+/// order the panel lists them and `focal screen <n>` counts them from 1.
+pub fn in_reading_order(displays: &[Display]) -> Vec<&Display> {
+    let mut v: Vec<&Display> = displays.iter().collect();
+    v.sort_by(|a, b| a.frame.x.total_cmp(&b.frame.x).then(a.frame.y.total_cmp(&b.frame.y)));
+    v
 }
 
 /// An on-screen, normal-level window of another process.

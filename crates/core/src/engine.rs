@@ -46,6 +46,9 @@ pub struct Status {
     pub pins: usize,
     /// Locked to chosen windows (Guest Lock, ADR-038).
     pub locked: bool,
+    /// The connected screens, and the one with the window in use.
+    pub displays: Vec<crate::geometry::Display>,
+    pub active_display: Option<crate::geometry::DisplayId>,
 }
 
 pub struct Engine {
@@ -269,6 +272,8 @@ impl Engine {
             focused_pinned: self.snapshot.focused_window().is_some_and(|w| self.is_pinned(w.id)),
             pins: self.pins.len(),
             locked: self.lock.locked(),
+            displays: self.snapshot.displays.clone(),
+            active_display: self.snapshot.focused_window().and_then(|w| self.snapshot.display_of(w)),
         }
     }
 
@@ -489,7 +494,7 @@ mod tests {
         let (r, _) = s.validate();
         let mut e = Engine::new(s, r);
         e.observe(Snapshot {
-            displays: vec![Display { id: 1, frame: Rect::new(0.0, 0.0, 1000.0, 800.0) }],
+            displays: vec![Display::new(1, Rect::new(0.0, 0.0, 1000.0, 800.0))],
             windows: vec![Window { id: 7, pid: 42, frame: Rect::new(10.0, 10.0, 300.0, 200.0) }],
             frontmost: Some(App { pid: 42, id: Some("com.example.editor".into()), name: Some("Editor".into()) }),
             desktop_focus: None,

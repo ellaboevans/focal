@@ -19,6 +19,9 @@ pub enum Bypass {
     NoFrontmostApp,
     /// The desktop was clicked and has focus (F24).
     Desktop,
+    /// Blur on "Screens I choose", and none of the connected screens is
+    /// chosen.
+    NoScreenChosen,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -231,6 +234,11 @@ pub fn plan_with_pins(settings: &Settings, resolved: &Resolved, snapshot: &Snaps
     }
     let Some(focused) = snapshot.focused_window() else { return hidden(Some(Bypass::NoFocusedWindow)) };
     let focused_display = snapshot.display_of(focused);
+    // Which screens to blur ("Blur on"): the others are left alone.
+    let screens = &settings.displays;
+    if !snapshot.displays.is_empty() && !snapshot.displays.iter().any(|d| screens.blurs(d, focused_display)) {
+        return hidden(Some(Bypass::NoScreenChosen));
+    }
     // App groups (ADR-015): the apps that share focus with the one in front.
     let mates = snapshot.app_id(focused.pid).map(|id| settings.group_mates(id)).unwrap_or_default();
     let is_mate = |w: &Window| snapshot.app_id(w.pid).is_some_and(|id| mates.iter().any(|m| m.eq_ignore_ascii_case(id)));
@@ -239,6 +247,9 @@ pub fn plan_with_pins(settings: &Settings, resolved: &Resolved, snapshot: &Snaps
         .displays
         .iter()
         .map(|d| {
+            if !screens.blurs(d, focused_display) {
+                return OverlayPlan { display: d.id, visible: false, below: None, mask: Vec::new() };
+            }
             let below = match settings.displays.mode {
                 DisplayMode::Global => Some(focused.id),
                 DisplayMode::PerScreen if focused_display == Some(d.id) => Some(focused.id),
@@ -378,8 +389,8 @@ mod tests {
     fn snapshot(front_pid: i32, front_id: &str) -> Snapshot {
         Snapshot {
             displays: vec![
-                Display { id: 1, frame: Rect::new(0.0, 0.0, 1710.0, 1112.0) },
-                Display { id: 2, frame: Rect::new(1710.0, 0.0, 1920.0, 1080.0) },
+                Display::new(1, Rect::new(0.0, 0.0, 1710.0, 1112.0)),
+                Display::new(2, Rect::new(1710.0, 0.0, 1920.0, 1080.0)),
             ],
             windows: vec![
                 Window { id: 10, pid: 100, frame: Rect::new(100.0, 100.0, 800.0, 600.0) },   // editor, display 1
@@ -476,6 +487,57 @@ mod tests {
             OverlayPlan { display: 1, visible: true, below: Some(10), mask: vec![] },
             OverlayPlan { display: 2, visible: true, below: Some(20), mask: vec![] },
         ]);
+    }
+
+    /// `snapshot`, with keys on its two screens.
+    fn keyed(front_pid: i32, front_id: &str) -> Snapshot {
+        let mut snap = snapshot(front_pid, front_id);
+        snap.displays[0].key = "builtin".into();
+        snap.displays[1].key = "10ac-a0c4-1".into();
+        snap
+    }
+
+    #[test]
+    fn blur_on_all_screens_is_the_default() {
+        assert_eq!(Settings::default().displays.blur_on, crate::settings::BlurOn::All);
+        let mut s = Settings::default();
+        let r = resolved(&mut s);
+        assert!(plan(&s, &r, &keyed(100, "com.example.editor"), true).overlays.iter().all(|o| o.visible));
+    }
+
+    #[test]
+    fn blur_on_the_screen_in_use_leaves_the_others_alone() {
+        let mut s = Settings::default();
+        s.displays.blur_on = crate::settings::BlurOn::Active;
+        let r = resolved(&mut s);
+        // The editor is in front on screen 1.
+        let p = plan(&s, &r, &keyed(100, "com.example.editor"), true);
+        assert_eq!(p.bypass, None);
+        assert_eq!(p.overlays.iter().map(|o| o.visible).collect::<Vec<_>>(), [true, false]);
+        // The browser is in front on screen 2: the blur follows it.
+        let p = plan(&s, &r, &keyed(200, "com.example.browser"), true);
+        assert_eq!(p.overlays.iter().map(|o| o.visible).collect::<Vec<_>>(), [false, true]);
+    }
+
+    #[test]
+    fn blur_on_chosen_screens_only() {
+        let mut s = Settings::default();
+        s.displays.blur_on = crate::settings::BlurOn::Chosen;
+        s.displays.chosen = vec!["10ac-a0c4-1".into(), "unplugged".into()];
+        let r = resolved(&mut s);
+        let p = plan(&s, &r, &keyed(100, "com.example.editor"), true);
+        assert_eq!(p.bypass, None, "screen 2 is chosen, though the window in use is on 1");
+        assert_eq!(p.overlays.iter().map(|o| o.visible).collect::<Vec<_>>(), [false, true]);
+        assert_eq!(p.overlays[1].below, Some(20), "screen 2 keeps its own front window sharp");
+        // None of the connected screens chosen: paused, and it says why.
+        s.displays.chosen = vec!["unplugged".into()];
+        let p = plan(&s, &r, &keyed(100, "com.example.editor"), true);
+        assert_eq!(p.bypass, Some(Bypass::NoScreenChosen));
+        assert!(p.overlays.iter().all(|o| !o.visible));
+        // A screen with no key can't be chosen.
+        s.displays.chosen = vec![String::new()];
+        let p = plan(&s, &r, &snapshot(100, "com.example.editor"), true);
+        assert_eq!(p.bypass, Some(Bypass::NoScreenChosen));
     }
 
     #[test]

@@ -132,8 +132,8 @@ mod tests {
     fn snapshot() -> Snapshot {
         Snapshot {
             displays: vec![
-                Display { id: 1, frame: Rect::new(0.0, 0.0, 1710.0, 1112.0) },
-                Display { id: 2, frame: Rect::new(1710.0, 0.0, 1920.0, 1080.0) },
+                Display::new(1, Rect::new(0.0, 0.0, 1710.0, 1112.0)),
+                Display::new(2, Rect::new(1710.0, 0.0, 1920.0, 1080.0)),
             ],
             windows: vec![
                 Window { id: 10, pid: 100, frame: Rect::new(100.0, 100.0, 800.0, 600.0) },  // editor, display 1

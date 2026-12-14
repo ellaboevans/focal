@@ -8,7 +8,8 @@ use std::path::PathBuf;
 
 use crate::color::parse_tint;
 use crate::command::Command;
-use crate::settings::{Edge, Reveal, ScreenCorner, Settings, Texture};
+use crate::geometry::{Display, in_reading_order};
+use crate::settings::{BlurOn, Edge, Reveal, ScreenCorner, Settings, Texture};
 
 /// On, off, or the other one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +58,11 @@ pub enum Edit {
     CheckForUpdates(Switch),
     /// Take commands from paired phones (ADR-037).
     PhoneRemote(Switch),
+    /// Which screens Focal blurs.
+    BlurOn(BlurOn),
+    /// Blur one screen or leave it alone: its number (from 1, left to
+    /// right), its name or its key, as `focal status` lists them.
+    Screen(String, Switch),
 }
 
 /// What the adapter remembers to turn a switch back on: the last gradient
@@ -69,7 +75,15 @@ pub struct Last {
 
 impl Edit {
     /// Apply to `s`; the adapter then validates, applies and saves it.
-    pub fn apply(&self, s: &mut Settings, last: Last) {
+    /// `screens`: the connected screens, for `Screen`.
+    pub fn apply(&self, s: &mut Settings, last: Last, screens: &[Display]) -> Result<(), String> {
+        if let Edit::Screen(which, sw) = self {
+            let screen = find_screen(screens, which)?;
+            let connected: Vec<&str> = screens.iter().map(|d| d.key.as_str()).collect();
+            let on = sw.resolve(s.displays.blurs(screen, None));
+            s.displays.set_screen(&screen.key, on, &connected);
+            return Ok(());
+        }
         let e = &mut s.effect;
         match self {
             Edit::Blur(v) => e.blur = *v,
@@ -108,8 +122,33 @@ impl Edit {
             Edit::AppStrip(sw) => s.general.app_strip = sw.resolve(s.general.app_strip),
             Edit::CheckForUpdates(sw) => s.general.check_for_updates = sw.resolve(s.general.check_for_updates),
             Edit::PhoneRemote(sw) => s.general.phone_remote = sw.resolve(s.general.phone_remote),
+            Edit::BlurOn(b) => s.displays.blur_on = *b,
+            Edit::Screen(..) => unreachable!("handled above"),
         }
+        Ok(())
     }
+}
+
+/// The connected screen `which` names: its number from 1 in reading
+/// order, its key, or (ignoring case) its name.
+fn find_screen<'a>(screens: &'a [Display], which: &str) -> Result<&'a Display, String> {
+    let ordered = in_reading_order(screens);
+    let found = match which.parse::<usize>() {
+        Ok(n) => ordered.get(n.wrapping_sub(1)).copied(),
+        Err(_) => ordered.iter().copied().enumerate().find_map(|(i, d)| {
+            let name = crate::status::screen_name(d, i);
+            (d.key.eq_ignore_ascii_case(which) || name.eq_ignore_ascii_case(which)).then_some(d)
+        }),
+    };
+    let screen = found.ok_or_else(|| match ordered.len() {
+        0 => "no screens are connected".to_string(),
+        1 => format!("there is no screen \"{which}\": only screen 1 is connected"),
+        n => format!("there is no screen \"{which}\": use 1 to {n}, or a name from \"focal status\""),
+    })?;
+    if screen.key.is_empty() {
+        return Err("this screen can't be told apart from the others, so it can't be chosen".into());
+    }
+    Ok(screen)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +185,12 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["check-updates"] => Request::Command(Command::CheckForUpdates),
         ["auto-updates", s] => Request::Edit(Edit::CheckForUpdates(switch(s)?)),
         ["phone", s] => Request::Edit(Edit::PhoneRemote(switch(s)?)),
+        ["screens", "all"] => Request::Edit(Edit::BlurOn(BlurOn::All)),
+        ["screens", "active" | "in-use"] => Request::Edit(Edit::BlurOn(BlurOn::Active)),
+        ["screens", "chosen" | "choose"] => Request::Edit(Edit::BlurOn(BlurOn::Chosen)),
+        ["screens", b] => return Err(format!("\"{b}\" is not a choice: use all, active or chosen")),
+        // A screen's name keeps its case for the reply; matching ignores it.
+        ["screen", _, s] => Request::Edit(Edit::Screen(parts[1].to_string(), switch(s)?)),
         ["quit"] => Request::Command(Command::Quit),
         ["ignore"] => Request::IgnoreFrontmost(Switch::On),
         ["unignore"] => Request::IgnoreFrontmost(Switch::Off),
@@ -316,6 +361,12 @@ With no command, Focal starts. With one, it is sent to the running Focal.
                              (also: reveal-all)
   app-strip on|off|toggle    list the apps behind the blur in a strip on
                              it; click one to switch to it (also: strip)
+  screens all|active|chosen  which screens to blur: all of them (the
+                             default), the one in use, or the ones you
+                             choose
+  screen <n|name> on|off|toggle
+                             blur a screen or leave it alone: its number
+                             from the left, or its name in status
   peek <seconds>             see behind the blur for a moment
   corner <corner|off>        Corner Peek: top-left, top-right, bottom-left
                              or bottom-right
@@ -412,6 +463,12 @@ mod tests {
     #[test]
     fn parses_focal_paths() {
         assert_eq!(parse("status"), Ok(Request::Status));
+        assert_eq!(parse("screens/all"), Ok(Request::Edit(Edit::BlurOn(BlurOn::All))));
+        assert_eq!(parse("focal://screens/in-use"), Ok(Request::Edit(Edit::BlurOn(BlurOn::Active))));
+        assert_eq!(parse("screens/chosen"), Ok(Request::Edit(Edit::BlurOn(BlurOn::Chosen))));
+        assert!(parse("screens/some").is_err());
+        assert_eq!(parse("screen/2/off"), Ok(Request::Edit(Edit::Screen("2".into(), Switch::Off))));
+        assert_eq!(parse("screen/DELL U2720Q/toggle"), Ok(Request::Edit(Edit::Screen("DELL U2720Q".into(), Switch::Toggle))));
         assert_eq!(edit("blurfree/on"), Edit::BlurFree(Switch::On));
         assert_eq!(edit("texture/frost/70"), Edit::Texture(Texture::Frost, Some(70)));
         assert_eq!(edit("gradient/top"), Edit::Gradient(Edge::Top));
@@ -449,21 +506,48 @@ mod tests {
         let mut s = Settings::default();
         s.effect.monochrome = 0;
         s.gradient.edge = Edge::None;
-        Edit::Monochrome(Switch::Toggle).apply(&mut s, last);
+        Edit::Monochrome(Switch::Toggle).apply(&mut s, last, &[]).unwrap();
         assert_eq!(s.effect.monochrome, 70, "back to the last level");
-        Edit::Monochrome(Switch::On).apply(&mut s, last);
+        Edit::Monochrome(Switch::On).apply(&mut s, last, &[]).unwrap();
         assert_eq!(s.effect.monochrome, 70, "on stays at its level");
-        Edit::Monochrome(Switch::Off).apply(&mut s, last);
+        Edit::Monochrome(Switch::Off).apply(&mut s, last, &[]).unwrap();
         assert_eq!(s.effect.monochrome, 0);
-        Edit::Ambient(Switch::Toggle).apply(&mut s, last);
+        Edit::Ambient(Switch::Toggle).apply(&mut s, last, &[]).unwrap();
         assert_eq!(s.gradient.edge, Edge::Left);
-        Edit::Ambient(Switch::Off).apply(&mut s, last);
+        Edit::Ambient(Switch::Off).apply(&mut s, last, &[]).unwrap();
         assert_eq!(s.gradient.edge, Edge::None);
-        Edit::Grain(30).apply(&mut s, last);
+        Edit::Grain(30).apply(&mut s, last, &[]).unwrap();
         assert_eq!((s.effect.texture, s.effect.texture_strength), (Texture::Grain, 30));
-        Edit::Grain(0).apply(&mut s, last);
+        Edit::Grain(0).apply(&mut s, last, &[]).unwrap();
         assert_eq!(s.effect.texture, Texture::None);
-        Edit::BlurFree(Switch::Toggle).apply(&mut s, last);
+        Edit::BlurFree(Switch::Toggle).apply(&mut s, last, &[]).unwrap();
         assert!(s.effect.blur_free);
+    }
+
+    #[test]
+    fn choosing_a_screen() {
+        use crate::geometry::Rect;
+        let mut screens = vec![
+            Display::new(7, Rect::new(1710.0, 0.0, 1920.0, 1080.0)),
+            Display::new(3, Rect::new(0.0, 0.0, 1710.0, 1112.0)),
+        ];
+        screens[0].key = "10ac-a0c4-1".into();
+        screens[0].name = "DELL U2720Q".into();
+        screens[1].key = "builtin".into();
+        let last = Last { edge: Edge::Bottom, monochrome: 100 };
+        // Screen 1 is the left one (the built-in), whatever the system's order.
+        let mut s = Settings::default();
+        Edit::Screen("1".into(), Switch::Off).apply(&mut s, last, &screens).unwrap();
+        assert_eq!(s.displays.blur_on, BlurOn::Chosen);
+        assert_eq!(s.displays.chosen, ["10ac-a0c4-1"], "from all screens, only the one asked for changes");
+        // By name, ignoring case; toggling turns it back on.
+        Edit::Screen("Screen 1".into(), Switch::Toggle).apply(&mut s, last, &screens).unwrap();
+        assert_eq!(s.displays.chosen, ["10ac-a0c4-1", "builtin"]);
+        Edit::Screen("dell u2720q".into(), Switch::Off).apply(&mut s, last, &screens).unwrap();
+        assert_eq!(s.displays.chosen, ["builtin"]);
+        // Unknown, or one that can't be told apart.
+        assert!(Edit::Screen("3".into(), Switch::On).apply(&mut s, last, &screens).unwrap_err().contains("use 1 to 2"));
+        screens[1].key.clear();
+        assert!(Edit::Screen("1".into(), Switch::On).apply(&mut s, last, &screens).is_err());
     }
 }

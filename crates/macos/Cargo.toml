@@ -13,7 +13,7 @@ block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", features = ["CFArray", "CFString", "CFCGTypes", "CFDictionary"] }
-objc2-core-graphics = { version = "0.3", features = ["CGPath", "CGAffineTransform", "CGWindow", "CGDirectDisplay", "CGColor", "CGColorSpace", "CGContext", "CGBitmapContext", "CGImage"] }
+objc2-core-graphics = { version = "0.3", features = ["CGPath", "CGAffineTransform", "CGWindow", "CGDirectDisplay", "CGDisplayConfiguration", "CGColor", "CGColorSpace", "CGContext", "CGBitmapContext", "CGImage"] }
 objc2-quartz-core = { version = "0.3", features = ["CALayer", "CAGradientLayer", "CAShapeLayer", "CATransaction", "objc2-core-graphics"] }
 libc = "0.2"
 objc2-system-configuration = { version = "0.3", default-features = false, features = ["std", "SCDynamicStore", "SCDynamicStoreCopySpecific"] }

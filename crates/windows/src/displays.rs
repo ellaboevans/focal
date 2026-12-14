@@ -42,5 +42,5 @@ pub fn to_rect(r: RECT) -> Rect {
 }
 
 pub fn as_displays(screens: &[Screen]) -> Vec<Display> {
-    screens.iter().map(|s| Display { id: s.id, frame: to_rect(s.rect) }).collect()
+    screens.iter().map(|s| Display::new(s.id, to_rect(s.rect))).collect()
 }

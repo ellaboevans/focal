@@ -1610,6 +1610,15 @@ impl Controller {
             toggle_hint: self.engine.resolved().hotkeys.toggle.map(|h| h.to_string()),
             blur_unavailable: status.blur_unavailable,
             settings: s.clone(),
+            screens: focal_core::geometry::in_reading_order(&status.displays)
+                .into_iter()
+                .enumerate()
+                .map(|(i, d)| panel::ScreenRow {
+                    name: focal_core::status::screen_name(d, i),
+                    key: d.key.clone(),
+                    in_use: status.active_display == Some(d.id),
+                })
+                .collect(),
             phone: self.phone_panel(),
             lock: self.lock_panel(),
         }
@@ -1645,7 +1654,7 @@ impl Controller {
             }
             Request::Edit(edit) => {
                 // Remembers what to turn back on, as the panel does.
-                if let Some(s) = self.memory.apply_edit(&edit, &self.editable()) {
+                if let Some(s) = self.memory.apply_edit(&edit, &self.editable(), &self.engine.snapshot().displays)? {
                     self.change_settings(s);
                 }
             }
@@ -1870,6 +1879,15 @@ impl Controller {
                             _ => return,
                         }
                     }
+                    PanelAction::ChooseScreen(i, on) => {
+                        let status = self.engine.status();
+                        let Some(d) = focal_core::geometry::in_reading_order(&status.displays).get(i).copied() else { return };
+                        if d.key.is_empty() {
+                            return;
+                        }
+                        let connected: Vec<&str> = status.displays.iter().map(|d| d.key.as_str()).collect();
+                        s.displays.set_screen(&d.key, on, &connected);
+                    }
                     PanelAction::TintPreset(i) => {
                         if let Some(name) = panel::swatch_name(i) {
                             s.effect.tint = name;
@@ -1924,7 +1942,10 @@ impl Controller {
 
     /// Apply `view` (from `editable`, edited) now and save it to the file
     /// shortly.
-    fn change_settings(&mut self, view: settings::Settings) {
+    fn change_settings(&mut self, mut view: settings::Settings) {
+        let keys: Vec<String> = self.engine.snapshot().displays.iter().map(|d| d.key.clone()).filter(|k| !k.is_empty()).collect();
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        view.displays.start_choosing(self.engine.settings().displays.blur_on, &keys);
         let (s, r) = controller::from_view(&self.engine, view);
         self.gestures.configure(&s.gestures);
         self.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);

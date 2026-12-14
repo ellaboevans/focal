@@ -91,6 +91,9 @@
   .eye { font-size: .76rem; font-weight: 600; letter-spacing: .01em; }
   .foot { color: var(--ink2); font-size: .82rem; margin: 10px 4px 0; }
   .hint { color: var(--ink2); font-size: .88rem; padding: 14px 0; }
+  .contents { display: contents; }
+  .contents > .row:first-child { border-top: 1px solid var(--line); }
+  .contents > .hint { border-top: 1px solid var(--line); }
 
   /* ---- glass ---- */
   .glass { background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-rim), var(--glass-shadow); }
@@ -1296,7 +1299,23 @@ function buildLook(v) {
 const rules = () => S.settings.rules;
 const without = (arr, i) => arr.filter((_, j) => j !== i);
 function buildApps(v) {
+  // With "I choose": a switch for each connected screen.
+  const screens = h("div", { class: "contents" });
+  list(screens, () => [get("displays.blur_on"), get("displays.chosen"), S.status.screens], () => {
+    if (get("displays.blur_on") !== "chosen") return [];
+    const all = S.status.screens || [];
+    const rows = all.filter(sc => sc.key).map(sc => {
+      const chosen = () => get("displays.chosen").includes(sc.key);
+      const set = on => change("displays.chosen", on ? [...get("displays.chosen").filter(k => k !== sc.key), sc.key] : get("displays.chosen").filter(k => k !== sc.key));
+      return toggle(sc.name, { get: chosen, set, slot: "displays.chosen" }, sc.in_use ? "In use now" : "Screen " + sc.number);
+    });
+    if (!rows.length) rows.push(h("div", { class: "hint" }, "Focal can't tell these screens apart, so it blurs them all."));
+    else if (!all.some(sc => sc.key && get("displays.chosen").includes(sc.key))) rows.push(h("div", { class: "hint" }, "No screen is chosen, so nothing is blurred."));
+    return rows;
+  });
   v.append(card("Displays", [
+    segments("Blur on", P("displays.blur_on"), [["all", "All screens"], ["active", "Screen in use"], ["chosen", "I choose"]]),
+    screens,
     segments("What stays sharp", P("displays.mode"), [["per-screen", "One per display"], ["global", "Focused only"]]),
     toggle("Every window of the app in use", P("rules.app_wide"), "Not just its front window"),
     toggle("List the apps behind the blur", P("general.app_strip"), "Click one on the blur to switch to it"),
