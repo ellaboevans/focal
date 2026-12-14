@@ -1971,7 +1971,6 @@ impl More {
 
     /// Show `s`. Controls being dragged are left alone by AppKit.
     #[allow(clippy::too_many_arguments)] // the page's state, piece by piece
-    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         s: &Settings,
