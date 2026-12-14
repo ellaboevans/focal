@@ -11,7 +11,7 @@
 //! Nothing here is saved: a restart ends the lock, onto the login screen.
 
 use crate::command::{Command, Source};
-use crate::geometry::{DisplayId, Rect, Snapshot, WindowId};
+use crate::geometry::{DisplayId, Rect, Snapshot, Window, WindowId};
 use crate::hotkey::{Hotkey, Key};
 use crate::plan::EffectParams;
 use crate::remote::Request;
@@ -275,6 +275,15 @@ impl GuestLock {
     /// the locked windows that show, and never `obstacles` (the Dock's
     /// strip, see [`obstacles_on`]). Empty when not locked.
     pub fn cover(&self, snapshot: &Snapshot, obstacles: &[Rect]) -> Vec<Cover> {
+        self.cover_with(snapshot, obstacles, &[])
+    }
+
+    /// [`cover`](Self::cover), and `controls` caught too: the parts of a
+    /// locked window that aren't to be used, each with its window (a
+    /// browser's tabs and toolbar, see [`browser_controls`]). They are
+    /// still painted sharp. Only that window's hole loses them: a window in
+    /// front of it, pinned or locked, stays usable.
+    pub fn cover_with(&self, snapshot: &Snapshot, obstacles: &[Rect], controls: &[(WindowId, Rect)]) -> Vec<Cover> {
         if !self.locked() {
             return Vec::new();
         }
@@ -284,7 +293,7 @@ impl GuestLock {
             .iter()
             .map(|d| Cover {
                 display: d.id,
-                rects: cover_rects(snapshot, d.frame, &locked, &obstacles_on(snapshot, d.frame, &locked, obstacles)),
+                rects: cover_rects(snapshot, d.frame, &locked, &obstacles_on(snapshot, d.frame, &locked, obstacles), controls),
             })
             .collect()
     }
@@ -302,6 +311,28 @@ pub fn obstacles_on(snapshot: &Snapshot, display: Rect, locked: &[WindowId], obs
         return Vec::new();
     }
     obstacles.iter().filter_map(|o| intersection(o, &display)).collect()
+}
+
+/// What catches clicks in a locked browser `window`: everything in it
+/// outside the page, so a guest gets the page that is showing and nothing
+/// else in the browser (no new tab, no address bar, no other tab, no
+/// menu). `page` is where the page is, if the adapter could tell (macOS:
+/// Accessibility); its edges can leave a band on any side (tabs and
+/// toolbar on top, a sidebar or side panel). Without it, a band of
+/// `fallback` points along the top, where the browser has its controls.
+/// Nothing when the page fills the window, or when the window fills its
+/// display (full screen: the page fills it, or the controls only show on
+/// hover).
+pub fn browser_controls(snapshot: &Snapshot, window: &Window, page: Option<Rect>, fallback: Option<f64>) -> Vec<Rect> {
+    let f = window.frame;
+    if let Some(page) = page {
+        return subtract(&f, &page);
+    }
+    let full_screen = snapshot.displays.iter().any(|d| f.fills(&d.frame));
+    match fallback {
+        Some(h) if !full_screen && h > 0.0 => vec![Rect::new(f.x, f.y, f.w, h.min(f.h))],
+        _ => Vec::new(),
+    }
 }
 
 /// A browser, as Guest Lock warns about it: locking a window doesn't lock
@@ -369,7 +400,7 @@ const SLIVER: f64 = 0.5;
 /// front of a locked one takes its part out of the hole, so a sheet, a new
 /// window or another app's window over the locked window is covered and
 /// can't be clicked; so do `obstacles`.
-fn cover_rects(snapshot: &Snapshot, display: Rect, locked: &[WindowId], obstacles: &[Rect]) -> Vec<Rect> {
+fn cover_rects(snapshot: &Snapshot, display: Rect, locked: &[WindowId], obstacles: &[Rect], controls: &[(WindowId, Rect)]) -> Vec<Rect> {
     let mut cover = vec![display];
     // Front to back: each locked window's hole is what the windows in
     // front of it leave showing.
@@ -381,7 +412,8 @@ fn cover_rects(snapshot: &Snapshot, display: Rect, locked: &[WindowId], obstacle
             continue;
         };
         let mut hole = vec![on_display];
-        for above in snapshot.windows[..i].iter().map(|w| &w.frame).chain(obstacles) {
+        let own = controls.iter().filter(|(id, _)| *id == w.id).map(|(_, r)| r);
+        for above in snapshot.windows[..i].iter().map(|w| &w.frame).chain(obstacles).chain(own) {
             hole = hole
                 .iter()
                 .flat_map(|r| subtract(r, above))
@@ -456,6 +488,37 @@ pub fn mac_drops(s: &Hotkey) -> bool {
         Key::Char('d') => s.cmd && s.alt,
         // Mission Control and Show Desktop, with function keys as standard keys.
         Key::F(3 | 11) => true,
+        _ => false,
+    }
+}
+
+/// macOS, with a browser in front: the shortcuts that leave the page the
+/// guest was given (see [`browser_controls`]): the address bar and search,
+/// other tabs, back and forward, history, downloads, bookmarks, sidebars,
+/// saving, printing, the page's source and the developer tools. Find,
+/// zoom, reload, copy and paste and full screen stay. New tabs and windows
+/// are in [`mac_drops`] already.
+pub fn mac_browser_drops(s: &Hotkey) -> bool {
+    let cmd = s.cmd && !s.ctrl;
+    match s.key {
+        // Other tabs.
+        Key::Tab => s.ctrl,
+        // Cmd-1 to Cmd-9 pick a tab, whatever Cmd-Shift-3 does; Ctrl-Cmd-1
+        // to 3 open Safari's sidebars.
+        Key::Char('1'..='9') => s.cmd && !s.shift && !s.alt,
+        // Back and forward (Cmd-[ and ]), other tabs (with Shift).
+        Key::Char('[' | ']') => cmd && !s.alt,
+        Key::Left | Key::Right => cmd && s.alt,
+        // Safari's tab overview.
+        Key::Char('\\') => cmd && s.shift,
+        // Address bar, history, bookmark, save, print.
+        Key::Char('l' | 'y' | 'd' | 's' | 'p') => cmd,
+        // Downloads and developer tools; the bookmarks bar and bookmarks.
+        Key::Char('j' | 'b') => cmd && (s.shift || s.alt),
+        // Tab search.
+        Key::Char('a') => cmd && s.shift,
+        // Search, source, developer tools.
+        Key::Char('f' | 'u' | 'i' | 'c') => cmd && s.alt,
         _ => false,
     }
 }
@@ -850,6 +913,56 @@ mod tests {
         assert!(!covered(&covers, 150.0, 300.0), "the movie beside them");
         let showing = 400.0 * 300.0 - 200.0 * 150.0 - 50.0 * 50.0;
         assert_eq!(area(&covers), 1000.0 * 800.0 - showing);
+    }
+
+    #[test]
+    fn a_browsers_controls_are_caught_but_not_a_window_in_front_of_them() {
+        let browser = Window { id: 7, pid: 42, frame: Rect::new(100.0, 100.0, 600.0, 400.0) };
+        // A pinned window over the toolbar's right end, in front.
+        let pinned = Rect::new(600.0, 50.0, 300.0, 200.0);
+        let snap = snapshot(&[(9, 50, pinned), (7, 42, browser.frame)]);
+        // The page starts 80 points down and 50 in (a side panel).
+        let page = Rect::new(150.0, 180.0, 550.0, 320.0);
+        let controls: Vec<(WindowId, Rect)> = browser_controls(&snap, &browser, Some(page), None).into_iter().map(|r| (7, r)).collect();
+        let covers = locked().cover_with(&snap, &[], &controls);
+        assert!(covered(&covers, 300.0, 120.0), "the tabs");
+        assert!(covered(&covers, 120.0, 300.0), "the side panel");
+        assert!(!covered(&covers, 400.0, 300.0), "the page");
+        // The pinned window isn't locked: it is covered anyway, as before.
+        // With it locked too, its part over the toolbar is usable.
+        let mut both = GuestLock::default();
+        both.start(&[MOVIE, (9, 50)], Strength::Basic, None, 0.0).unwrap();
+        let covers = both.cover_with(&snap, &[], &controls);
+        assert!(!covered(&covers, 650.0, 120.0), "the window in front of the toolbar");
+        assert!(covered(&covers, 300.0, 120.0), "the toolbar beside it");
+    }
+
+    #[test]
+    fn without_the_page_a_band_along_the_top_unless_full_screen() {
+        let snap = snapshot(&[]);
+        let w = Window { id: 7, pid: 42, frame: Rect::new(100.0, 100.0, 600.0, 400.0) };
+        assert_eq!(browser_controls(&snap, &w, None, Some(90.0)), vec![Rect::new(100.0, 100.0, 600.0, 90.0)]);
+        assert_eq!(browser_controls(&snap, &w, None, None), vec![]);
+        // The page fills the window: nothing.
+        assert_eq!(browser_controls(&snap, &w, Some(w.frame), Some(90.0)), vec![]);
+        // Full screen, page unknown: nothing.
+        let full = Window { id: 7, pid: 42, frame: DISPLAY };
+        assert_eq!(browser_controls(&snap, &full, None, Some(90.0)), vec![]);
+    }
+
+    #[test]
+    fn a_browser_in_front_on_the_mac_keeps_the_guest_on_the_page() {
+        let drops = |text: &str| mac_browser_drops(&crate::hotkey::parse_hotkey(text).unwrap().unwrap());
+        for left in [
+            "cmd+l", "cmd+alt+f", "ctrl+tab", "ctrl+shift+tab", "cmd+shift+[", "cmd+shift+]", "cmd+alt+left", "cmd+alt+right",
+            "cmd+1", "cmd+3", "cmd+9", "cmd+[", "cmd+]", "cmd+y", "cmd+shift+j", "cmd+d", "cmd+shift+b", "cmd+alt+b", "cmd+s",
+            "cmd+p", "cmd+alt+u", "cmd+alt+i", "cmd+alt+j", "cmd+alt+c", "ctrl+cmd+1", "cmd+shift+\\",
+        ] {
+            assert!(drops(left), "{left}");
+        }
+        for kept in ["cmd+f", "cmd+g", "cmd+shift+g", "cmd+=", "cmd+-", "cmd+0", "cmd+r", "cmd+shift+r", "cmd+c", "cmd+v", "cmd+x", "cmd+a", "cmd+z", "ctrl+cmd+f", "cmd+shift+3", "cmd+e"] {
+            assert!(!drops(kept), "{kept}");
+        }
     }
 
     #[test]

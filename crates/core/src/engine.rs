@@ -79,6 +79,8 @@ pub struct Engine {
     /// During a lock: what stays locked even inside a locked window's hole
     /// (the Dock's strip). From the adapter.
     lock_obstacles: Vec<crate::geometry::Rect>,
+    /// Parts of locked windows caught though they show (`set_lock_controls`).
+    lock_controls: Vec<(WindowId, crate::geometry::Rect)>,
     /// During a lock: processes the adapter has just told to hide. Their
     /// windows are on their way off the screen, so the blur isn't painted
     /// over the locked windows for them. They still can't be clicked.
@@ -102,6 +104,7 @@ impl Engine {
             strict_available: false,
             now: 0.0,
             lock_obstacles: Vec::new(),
+            lock_controls: Vec::new(),
             lock_leaving: Vec::new(),
         }
     }
@@ -130,6 +133,12 @@ impl Engine {
         self.lock_obstacles = obstacles;
     }
 
+    /// The parts of locked windows that catch clicks though they are
+    /// painted sharp: a browser's tabs and toolbar (`lock::browser_controls`).
+    pub fn set_lock_controls(&mut self, controls: Vec<(WindowId, crate::geometry::Rect)>) {
+        self.lock_controls = controls;
+    }
+
     /// The processes whose windows are leaving the screen (just told to
     /// hide): see `lock_leaving`.
     pub fn set_lock_leaving(&mut self, pids: Vec<i32>) {
@@ -139,7 +148,7 @@ impl Engine {
     /// What catches clicks during a lock, display by display. Every window
     /// counts, leaving or not: a click never reaches one that isn't locked.
     pub fn lock_cover(&self) -> Vec<crate::lock::Cover> {
-        self.lock.cover(&self.snapshot, &self.lock_obstacles)
+        self.lock.cover_with(&self.snapshot, &self.lock_obstacles, &self.lock_controls)
     }
 
     /// Where the Dock is dimmed during a lock: its strip on each display,

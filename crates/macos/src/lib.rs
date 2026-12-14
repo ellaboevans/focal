@@ -12,6 +12,7 @@ mod keyfilter;
 pub mod keycodes;
 mod login;
 mod overlay;
+mod page;
 mod owner;
 mod phone;
 mod panel;

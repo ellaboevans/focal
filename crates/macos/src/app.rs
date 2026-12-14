@@ -41,6 +41,7 @@ use crate::displays::{self, Screen};
 use crate::guard::{self, Guard};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::overlay::{self, DisplaySpaces};
+use crate::page;
 use crate::panel::{self, AppStrip, Panel, PanelAction, PanelState, StripEntry};
 use crate::windowlist::Hit;
 use crate::remote;
@@ -194,6 +195,9 @@ struct Controller {
     /// locked app has been asked forward, and when last.
     bringing_back: Option<(u32, f64)>,
     intruder: Option<Intruder>,
+    /// During a lock: where the page is in each locked browser window, as
+    /// last looked up (see `lock_controls`).
+    pages: std::collections::HashMap<u64, PageSeen>,
     /// The helper that locks the Mac if Focal stops during a lock.
     guard: Option<Guard>,
     /// During a lock: the window server last said the lock screen was up.
@@ -220,6 +224,19 @@ struct PendingGuest {
 
 /// How long a browser gets to show the Guest window asked for (s).
 const GUEST_WAIT: f64 = 15.0;
+
+/// Where a locked browser window's page was found (`page::page`), for a
+/// window of `size`: relative to the window's top-left, so moving the
+/// window needs no new look. A resize (full screen, say) looks again.
+struct PageSeen {
+    size: (f64, f64),
+    offset: Option<focal_core::Rect>,
+    at: f64,
+}
+
+/// When the page couldn't be found, look again this often (s): a browser
+/// can be slow to answer just after it opens.
+const PAGE_RETRY: f64 = 2.0;
 
 /// An app that came forward during a guest lock.
 struct Intruder {
@@ -1087,6 +1104,8 @@ impl Controller {
         }
         let now = self.now();
         let front = frontmost_app();
+        // A browser in front loses its own shortcuts off the page (Strict).
+        keyfilter::set_browser_in_front(front.as_ref().and_then(|a| a.id.as_deref()).is_some_and(|id| focal_core::lock::browser(id).is_some()));
         let Some(app) = self.intruding_app(front.as_ref().map(|a| a.pid)) else {
             // Names are logged at debug level only (ADR-038).
             if let Some(i) = self.intruder.take() {
@@ -1126,6 +1145,51 @@ impl Controller {
             // Nothing if the prompt is up already: its answer decides.
             self.handle(Command::Unlock, Source::System);
         }
+    }
+
+    /// A lock holds a browser to its page (ADR-038): in each locked
+    /// browser window, everything outside the page catches clicks, though
+    /// it stays sharp: its tabs, toolbar and any sidebar.
+    fn lock_controls(&mut self) {
+        let now = self.now();
+        let snapshot = self.engine.snapshot().clone();
+        let locked = self.engine.lock().windows().to_vec();
+        let mut controls = Vec::new();
+        for (id, pid) in &locked {
+            let Some(window) = snapshot.windows.iter().find(|w| w.id == *id) else { continue };
+            let Some(app_id) = snapshot.app_id(*pid) else { continue };
+            if focal_core::lock::browser(app_id).is_none() {
+                continue;
+            }
+            let page = self.page_of(window, now);
+            let band = page::fallback_band(app_id);
+            controls.extend(focal_core::lock::browser_controls(&snapshot, window, page, band).into_iter().map(|r| (*id, r)));
+        }
+        self.pages.retain(|id, _| locked.iter().any(|(l, _)| l == id));
+        self.engine.set_lock_controls(controls);
+    }
+
+    /// Where the page is in `window`: looked up when the window is new or
+    /// resized, else moved with it.
+    fn page_of(&mut self, window: &focal_core::Window, now: f64) -> Option<focal_core::Rect> {
+        let f = window.frame;
+        let size = (f.w, f.h);
+        let fresh = self.pages.get(&window.id).is_some_and(|p| p.size == size && (p.offset.is_some() || now - p.at < PAGE_RETRY));
+        if !fresh {
+            let offset = page::page(window.pid, f).map(|p| focal_core::Rect::new(p.x - f.x, p.y - f.y, p.w, p.h));
+            match offset {
+                Some(o) => log::debug!(
+                    "guest lock: a locked browser's page is {:.0} down, {:.0} in, {:.0} from the right, {:.0} from the bottom",
+                    o.y,
+                    o.x,
+                    f.w - o.x - o.w,
+                    f.h - o.y - o.h
+                ),
+                None => log::debug!("guest lock: a locked browser's page wasn't found; a band along the top stands in"),
+            }
+            self.pages.insert(window.id, PageSeen { size, offset, at: now });
+        }
+        self.pages.get(&window.id)?.offset.map(|o| focal_core::Rect::new(f.x + o.x, f.y + o.y, o.w, o.h))
     }
 
     /// The app in front, if it is one a lock sends away: an ordinary app
@@ -1358,6 +1422,8 @@ impl Controller {
             }
         }
         self.engine.set_lock_leaving(Vec::new());
+        self.engine.set_lock_controls(Vec::new());
+        self.pages.clear();
         self.bringing_back = None;
         // The owner unlocked on the way to another app: go there.
         if let Some(app) = self.reached_for.take().and_then(NSRunningApplication::runningApplicationWithProcessIdentifier) {
@@ -2090,6 +2156,7 @@ impl Controller {
                         let now = c.now();
                         c.engine.set_lock_leaving(c.hidden_apps.iter().filter(|(_, at)| now - at < HIDE_SETTLE).map(|(pid, _)| *pid).collect());
                         c.watch_desktop();
+                        c.lock_controls();
                     }
                     let guest_shown = c.adopt_guest_window();
                     if (c.lock_choice.len() != chosen_before || guest_shown) && c.panel.is_open() {
@@ -2606,6 +2673,7 @@ pub fn run() {
         lock_started_at: f64::NEG_INFINITY,
         bringing_back: None,
         intruder: None,
+        pages: std::collections::HashMap::new(),
         guard: None,
         screen_was_locked: false,
         expiry_announced: false,
