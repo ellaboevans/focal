@@ -108,8 +108,12 @@ hand-written files, and CI checks they're up to date. When a page's text
 changes, change its `.md` too. `vercel.json` serves them as UTF-8 text.
 
 The home page's "Ask an AI" section opens ChatGPT, Claude, Perplexity, Gemini
-or Grok with a question that points at `llms.txt` (in each link's `q`
-parameter), and copies the question too, for assistants that don't fill it
-in. The logos are from [LobeHub Icons](https://github.com/lobehub/lobe-icons)
+or Grok with a question (in each link's `q` parameter), and copies the
+question too, for assistants that don't fill it in. The question carries the
+key facts itself and points at `llms.txt` for the rest, because an assistant
+may not open links: ChatGPT only browses with search on (its link adds
+`hints=search`), and others answer from their search index, which may not
+have the file yet. When the key facts in `llms.txt` change, change the
+question to match. The logos are from [LobeHub Icons](https://github.com/lobehub/lobe-icons)
 (MIT). `robots.txt` allows everyone and points at `sitemap.xml`; add new pages
 to the sitemap.
