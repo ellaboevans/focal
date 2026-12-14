@@ -105,6 +105,9 @@ struct Controller {
     settings_rx: Receiver<String>,
     screens: Vec<Screen>,
     overlays: Vec<DisplayOverlays>,
+    /// During a lock: where each display's blur takes clicks, as last set
+    /// (see `update_click_area`).
+    click_area: Vec<focal_core::lock::Cover>,
     clock: Instant,
     no_window: NoWindowGrace,
     grace_pending: bool,
@@ -449,7 +452,25 @@ impl Controller {
         }
         self.update_strip(&plan);
         self.draw(true);
+        self.update_click_area();
         self.update_status();
+    }
+
+    /// During a lock the blur takes clicks only where no locked window
+    /// shows (the core's `lock_cover`), so a pinned window behind the
+    /// locked one can be used. Outside a lock, the whole window again.
+    fn update_click_area(&mut self) {
+        let want = self.engine.lock_cover();
+        if want == self.click_area {
+            return;
+        }
+        let locked = self.engine.lock().locked();
+        for d in &self.overlays {
+            let Some(screen) = self.screens.iter().find(|s| s.id == d.display) else { continue };
+            let rects = want.iter().find(|c| c.display == d.display).map(|c| c.rects.as_slice());
+            d.set_click_area((screen.rect.left, screen.rect.top), if locked { Some(rects.unwrap_or(&[])) } else { None });
+        }
+        self.click_area = want;
     }
 
     /// Show the apps behind the blur, or hide the strip: it is off, there
@@ -810,6 +831,7 @@ impl Controller {
             guard.end();
         }
         overlay::set_locked(&self.overlays, false);
+        self.update_click_area();
         guest::take_down_taskbars();
         owner::done();
         let watch = std::mem::take(&mut self.guard);
@@ -1050,6 +1072,8 @@ impl Controller {
         self.strip_below = None;
         self.screens = displays::screens();
         self.overlays = build_overlays(&self.compositor, self.instance, &self.screens);
+        // New windows: set their click area afresh.
+        self.click_area.clear();
         log::info!("overlays rebuilt for {} display(s)", self.screens.len());
         if self.engine.lock().locked() {
             overlay::set_locked(&self.overlays, true);
@@ -1732,6 +1756,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
         settings_rx,
         screens,
         overlays,
+        click_area: Vec::new(),
         clock: Instant::now(),
         no_window: NoWindowGrace::default(),
         grace_pending: false,
