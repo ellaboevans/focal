@@ -16,9 +16,9 @@ use std::rc::Rc;
 
 use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
-use focal_core::settings::{ClickAction, DisplayMode, Edge, Group, Reveal, ScreenCorner, Settings, Texture};
+use focal_core::settings::{BlurOn, ClickAction, DisplayMode, Edge, Group, Reveal, ScreenCorner, Settings, Texture};
 
-use super::{BrowserNote, Content, LockPanel, Palette, PhonePanel, Pinned, Section, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
+use super::{BrowserNote, Content, LockPanel, Palette, PhonePanel, Pinned, ScreenRow, Section, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
 
 /// A setting with a switch, slider or segmented control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +34,7 @@ pub enum Field {
     Softness,
     Texture,
     TextureStrength,
+    BlurOn,
     FocusedOnly,
     AppWide,
     AppStrip,
@@ -64,6 +65,7 @@ struct Row {
     kind: Kind,
 }
 
+const BLUR_ON: [BlurOn; 3] = [BlurOn::All, BlurOn::Active, BlurOn::Chosen];
 const EDGES: [Edge; 5] = [Edge::None, Edge::Top, Edge::Bottom, Edge::Left, Edge::Right];
 const TEXTURES: [Texture; 4] = [Texture::None, Texture::Grain, Texture::Frost, Texture::Mist];
 const CORNERS: [ScreenCorner; 5] =
@@ -100,7 +102,7 @@ fn seconds(v: i64) -> String {
 }
 
 /// Every row, by tag: a control's tag is its index here.
-const ROWS: [Row; 25] = [
+const ROWS: [Row; 26] = [
     Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
     Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
@@ -112,6 +114,12 @@ const ROWS: [Row; 25] = [
     Row { field: Field::Softness, title: "Softness", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Texture, title: "Surface", detail: None, kind: Kind::Segments(&["None", "Grain", "Frost", "Mist"]) },
     Row { field: Field::TextureStrength, title: "Strength", detail: None, kind: Kind::Slider(0, 100, percent) },
+    Row {
+        field: Field::BlurOn,
+        title: "Blur on",
+        detail: None,
+        kind: Kind::Segments(&["All screens", "Screen in use", "I choose"]),
+    },
     Row {
         field: Field::FocusedOnly,
         title: "What stays sharp",
@@ -173,9 +181,9 @@ const SECTIONS: [(&str, std::ops::Range<usize>); 6] = [
     ("LOOK", 0..6),
     ("GRADIENT", 6..9),
     ("TEXTURE", 9..11),
-    ("DISPLAYS", 11..14),
-    ("GESTURES", 14..20),
-    ("GENERAL", 20..25),
+    ("DISPLAYS", 11..15),
+    ("GESTURES", 15..21),
+    ("GENERAL", 21..26),
 ];
 
 pub fn field(tag: isize) -> Option<Field> {
@@ -197,6 +205,7 @@ pub fn value(s: &Settings, f: Field) -> i64 {
         Field::Softness => s.gradient.softness,
         Field::Texture => TEXTURES.iter().position(|t| *t == s.effect.texture).unwrap_or(0) as i64,
         Field::TextureStrength => s.effect.texture_strength,
+        Field::BlurOn => BLUR_ON.iter().position(|o| *o == s.displays.blur_on).unwrap_or(0) as i64,
         Field::FocusedOnly => b(s.displays.mode == DisplayMode::Global),
         Field::AppWide => b(s.rules.app_wide),
         Field::AppStrip => b(s.general.app_strip),
@@ -230,6 +239,7 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
         Field::Softness => s.gradient.softness = v,
         Field::Texture => s.effect.texture = TEXTURES[pick(TEXTURES.len())],
         Field::TextureStrength => s.effect.texture_strength = v,
+        Field::BlurOn => s.displays.blur_on = BLUR_ON[pick(BLUR_ON.len())],
         Field::FocusedOnly => s.displays.mode = if on { DisplayMode::Global } else { DisplayMode::PerScreen },
         Field::AppWide => s.rules.app_wide = on,
         Field::AppStrip => s.general.app_strip = on,
@@ -591,6 +601,17 @@ pub struct More {
     ignored_card: Card,
     ignored_shown: Option<Vec<String>>,
     ignored_rows: Vec<Retained<NSView>>,
+    /// "I choose": the connected screens, each with a switch, in a list
+    /// that opens inside Displays right under "Blur on".
+    screens_well: Retained<NSView>,
+    screens_shape: Retained<objc2_quartz_core::CAShapeLayer>,
+    screens_shown: Option<(Vec<ScreenRow>, Vec<String>, bool)>,
+    screen_rows: Vec<Retained<NSView>>,
+    /// Displays as built: its height, where the list opens (down from the
+    /// card's top), and the frames of what sits above that.
+    displays_h: CGFloat,
+    screens_slot: CGFloat,
+    displays_above: Vec<(Retained<NSView>, NSRect)>,
     add_app: Retained<NSPopUpButton>,
     /// Bundle IDs behind the "Add a running app" items, after the title.
     pub running: Vec<String>,
@@ -726,6 +747,18 @@ impl More {
         let hex = NSTextField::initWithFrame(mtm.alloc(), rect(0.0, 0.0, 96.0, 24.0));
         hex.setAccessibilityLabel(Some(ns_string!("Custom tint colour, as a hex code")));
         let mut resets = Vec::new();
+        // The "I choose" list: filled in `show_screens`, placed in Displays.
+        let screens_well = NSView::initWithFrame(mtm.alloc(), rect(0.0, 0.0, ROW_W, 10.0));
+        screens_well.setWantsLayer(true);
+        let screens_shape = objc2_quartz_core::CAShapeLayer::new();
+        if let Some(layer) = screens_well.layer() {
+            layer.addSublayer(&screens_shape);
+        }
+        screens_well.setHidden(true);
+        screens_well.setAccessibilityElement(true);
+        unsafe { screens_well.setAccessibilityRole(Some(objc2_app_kit::NSAccessibilityGroupRole)) };
+        screens_well.setAccessibilityLabel(Some(ns_string!("Screens to blur")));
+        let (mut displays_h, mut screens_slot, mut displays_above) = (0.0, 0.0, Vec::new());
         for (ci, (title, range)) in SECTIONS.into_iter().enumerate() {
             let card = new_card(title);
             if ci < RESETTABLE {
@@ -879,14 +912,32 @@ impl More {
                         controls.push(Control::Segments(seg));
                     }
                 }
+                if row.field == Field::BlurOn {
+                    screens_slot = y;
+                }
             }
             let height = y - 10.0 + CARD_PAD;
             card.view.setFrameSize(objc2_foundation::NSSize::new(CARD_W, height));
+            let displays = title == "DISPLAYS";
+            let mut well_added = false;
             for (top, items) in placed {
-                for (v, f) in items {
-                    v.setFrame(rect(CARD_PAD + f.origin.x, height - top - f.origin.y - f.size.height, f.size.width, f.size.height));
-                    card.view.addSubview(&v);
+                // The list goes between "Blur on" and the rows below it,
+                // which is also where VoiceOver reads it.
+                if displays && !well_added && top >= screens_slot {
+                    card.view.addSubview(&screens_well);
+                    well_added = true;
                 }
+                for (v, f) in items {
+                    let frame = rect(CARD_PAD + f.origin.x, height - top - f.origin.y - f.size.height, f.size.width, f.size.height);
+                    v.setFrame(frame);
+                    card.view.addSubview(&v);
+                    if displays && top < screens_slot {
+                        displays_above.push((v.clone(), frame));
+                    }
+                }
+            }
+            if displays {
+                displays_h = height;
             }
             subs.push(card.title.clone());
             cards.push(card);
@@ -1031,6 +1082,13 @@ impl More {
             ignored_card,
             ignored_shown: None,
             ignored_rows: Vec::new(),
+            screens_well,
+            screens_shape,
+            screens_shown: None,
+            screen_rows: Vec::new(),
+            displays_h,
+            screens_slot,
+            displays_above,
             add_app,
             running: Vec::new(),
             groups_card,
@@ -1069,7 +1127,8 @@ impl More {
         // little taller than the heading.
         let mut y = 10.0;
         let lists = [&self.ignored_card, &self.groups_card, &self.pins_card, &self.lock_card, &self.phone_card];
-        for c in self.cards.iter().take(6).chain(lists).chain(self.cards.iter().skip(6)) {
+        let order = self.cards.iter().take(6).chain(lists).chain(self.cards.iter().skip(6));
+        for c in order {
             c.title.setFrame(rect(PAD + 14.0, y, CARD_W - 28.0, 15.0));
             if let Some((t, _)) = self.cards.iter().position(|k| std::ptr::eq(k, c)).and_then(|i| self.resets.get(i)) {
                 t.setFrame(rect(PAD + CARD_W - 6.0 - 64.0, y - 5.0, 64.0, 22.0));
@@ -1566,7 +1625,135 @@ impl More {
         self.layout();
     }
 
-    /// Rebuild the ignored-apps card for `ids`.
+    /// Open or close the "I choose" list under "Blur on": the connected
+    /// screens, each with a switch, in a well that points up at the
+    /// choice. Displays grows to make room, and the rows below move down.
+    fn show_screens(&mut self, screens: &[ScreenRow], chosen: &[String], visible: bool, p: &Palette) {
+        use objc2_core_graphics::CGMutablePath;
+        const ROW: CGFloat = 46.0;
+        const NOTCH: CGFloat = 7.0;
+        const IN: CGFloat = 12.0;
+        const ICON: CGFloat = 22.0;
+        for v in self.screen_rows.drain(..) {
+            v.removeFromSuperview();
+        }
+        let mtm = self.mtm;
+        let well = self.screens_well.clone();
+        well.setHidden(!visible);
+        let mut extra = 0.0;
+        if visible {
+            let usable: Vec<(usize, &ScreenRow)> = screens.iter().enumerate().filter(|(_, r)| !r.key.is_empty()).collect();
+            let note = if usable.is_empty() {
+                Some("Focal can't tell these screens apart, so it blurs them all.")
+            } else if !usable.iter().any(|(_, r)| chosen.contains(&r.key)) {
+                Some("No screen is chosen, so nothing is blurred.")
+            } else {
+                None
+            };
+            let note = note.map(|text| {
+                let l = label(mtm, text, 12.0, unsafe { NSFontWeightRegular });
+                l.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByWordWrapping);
+                l.setMaximumNumberOfLines(3);
+                l.setTextColor(Some(&p.sub));
+                let w = ROW_W - 2.0 * IN;
+                l.setPreferredMaxLayoutWidth(w);
+                let h = l.sizeThatFits(objc2_foundation::NSSize::new(w, 200.0)).height.ceil().max(16.0);
+                (l, h)
+            });
+            let note_h = note.as_ref().map_or(0.0, |(_, h)| h + 22.0);
+            let body = usable.len() as CGFloat * ROW + note_h;
+            let h = body + NOTCH;
+            well.setFrameSize(objc2_foundation::NSSize::new(ROW_W, h));
+
+            // The well, with a notch under "I choose", the third choice.
+            let path = CGMutablePath::new();
+            let cx = ROW_W * 5.0 / 6.0;
+            unsafe {
+                let none = std::ptr::null();
+                CGMutablePath::add_rounded_rect(Some(&path), none, rect(0.0, 0.0, ROW_W, body), 12.0, 12.0);
+                CGMutablePath::move_to_point(Some(&path), none, cx - 8.0, body - 0.5);
+                CGMutablePath::add_line_to_point(Some(&path), none, cx, body + NOTCH);
+                CGMutablePath::add_line_to_point(Some(&path), none, cx + 8.0, body - 0.5);
+            }
+            CGMutablePath::close_subpath(Some(&path));
+            self.screens_shape.setFrame(rect(0.0, 0.0, ROW_W, h));
+            self.screens_shape.setPath(Some(&path));
+            self.screens_shape.setFillColor(Some(&p.track));
+
+            let hairline = |y: CGFloat, x: CGFloat| {
+                let v = NSView::initWithFrame(mtm.alloc(), rect(x, y, ROW_W - x - IN, 1.0));
+                v.setWantsLayer(true);
+                if let Some(layer) = v.layer() {
+                    layer.setBackgroundColor(Some(&p.tile_edge));
+                }
+                v
+            };
+            for (row, (i, r)) in usable.iter().enumerate() {
+                // Bottom of this row: the well is not flipped.
+                let rb = body - (row as CGFloat + 1.0) * ROW;
+                let icon = symbol(mtm, if r.key == "builtin" { "laptopcomputer" } else { "display" }, 15.0);
+                icon.setFrame(rect(IN, rb + (ROW - ICON) / 2.0, ICON, ICON));
+                icon.setContentTintColor(Some(&p.ink));
+                let sw = NSSwitch::initWithFrame(mtm.alloc(), rect(0.0, 0.0, 40.0, 24.0));
+                sw.setControlSize(objc2_app_kit::NSControlSize::Small);
+                let fit = sw.fittingSize();
+                let (sw_w, sw_h) = (fit.width.max(26.0), fit.height.max(16.0));
+                sw.setFrame(rect(ROW_W - IN - sw_w, rb + ((ROW - sw_h) / 2.0).round(), sw_w, sw_h));
+                sw.setTag(*i as isize);
+                sw.setState(if chosen.contains(&r.key) { NSControlStateValueOn } else { NSControlStateValueOff });
+                unsafe {
+                    sw.setTarget(Some(&self.target));
+                    sw.setAction(Some(sel!(chooseScreen:)));
+                }
+                let detail = if r.in_use { "In use now".to_string() } else { format!("Screen {}", i + 1) };
+                sw.setAccessibilityLabel(Some(&NSString::from_str(&format!("Blur {}", r.name))));
+                sw.setAccessibilityHelp(Some(&NSString::from_str(&detail)));
+                let text_x = IN + ICON + 10.0;
+                let text_w = ROW_W - text_x - IN - sw_w - 8.0;
+                let l = label(mtm, &r.name, 13.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+                l.setFrame(rect(text_x, rb + 23.0, text_w, 17.0));
+                l.setTextColor(Some(&p.ink));
+                ax::decorative(&l);
+                let d = label(mtm, &detail, 11.0, unsafe { NSFontWeightRegular });
+                d.setFrame(rect(text_x, rb + 7.0, text_w, 15.0));
+                d.setTextColor(Some(&p.sub));
+                ax::decorative(&d);
+                add(&well, &[&icon, &l, &d, &sw]);
+                self.screen_rows.extend([as_view(&icon), as_view(&l), as_view(&d), as_view(&sw)]);
+                if row > 0 {
+                    let line = hairline(rb + ROW - 0.5, text_x);
+                    well.addSubview(&line);
+                    self.screen_rows.push(line);
+                }
+            }
+            if let Some((l, lh)) = note {
+                if !usable.is_empty() {
+                    let line = hairline(note_h - 0.5, IN);
+                    well.addSubview(&line);
+                    self.screen_rows.push(line);
+                }
+                l.setFrame(rect(IN, 11.0, ROW_W - 2.0 * IN, lh));
+                well.addSubview(&l);
+                self.screen_rows.push(as_view(&l));
+            }
+            // 4 above the notch's tip, 12 below the well.
+            extra = h + 6.0;
+        }
+        let card_h = self.displays_h + extra;
+        if let Some(card) = self.cards.get(3) {
+            card.view.setFrameSize(objc2_foundation::NSSize::new(CARD_W, card_h));
+        }
+        for (v, f) in &self.displays_above {
+            v.setFrame(rect(f.origin.x, f.origin.y + extra, f.size.width, f.size.height));
+        }
+        if visible {
+            let top = self.screens_slot - 6.0;
+            let h = well.frame().size.height;
+            well.setFrameOrigin(objc2_foundation::NSPoint::new(CARD_PAD, card_h - top - h));
+        }
+        self.layout();
+    }
+
     fn show_ignored(&mut self, ids: &[String], p: &Palette) {
         for v in self.ignored_rows.drain(..) {
             v.removeFromSuperview();
@@ -1784,7 +1971,17 @@ impl More {
 
     /// Show `s`. Controls being dragged are left alone by AppKit.
     #[allow(clippy::too_many_arguments)] // the page's state, piece by piece
-    pub fn update(&mut self, s: &Settings, blur_unavailable: bool, pinned: &[Pinned], phone: &PhonePanel, lock: &LockPanel, look: (bool, bool), p: &Palette) {
+    pub fn update(
+        &mut self,
+        s: &Settings,
+        blur_unavailable: bool,
+        pinned: &[Pinned],
+        screens: &[ScreenRow],
+        phone: &PhonePanel,
+        lock: &LockPanel,
+        look: (bool, bool),
+        p: &Palette,
+    ) {
         let recolour = self.palette_look != Some(look);
         if recolour {
             for l in &self.inks {
@@ -1820,6 +2017,7 @@ impl More {
                 l.setTextColor(Some(&p.ink));
             }
             self.ignored_shown = None;
+            self.screens_shown = None;
             self.groups_shown = None;
             self.pins_shown = None;
             self.lock_shown = None;
@@ -1913,6 +2111,11 @@ impl More {
             l.setStringValue(&NSString::from_str(&text));
             let spoken = if self.recording == Some(i) { "waiting for a shortcut".to_string() } else { ax::spoken_shortcut(&text) };
             ax::describe_value(t, &spoken);
+        }
+        let shown = (screens.to_vec(), s.displays.chosen.clone(), s.displays.blur_on == BlurOn::Chosen);
+        if self.screens_shown.as_ref() != Some(&shown) {
+            self.show_screens(screens, &s.displays.chosen, shown.2, p);
+            self.screens_shown = Some(shown);
         }
         if self.ignored_shown.as_deref() != Some(s.rules.ignored_apps.as_slice()) {
             self.show_ignored(&s.rules.ignored_apps.clone(), p);

@@ -560,8 +560,7 @@ impl Controller {
         if windowlist::elevated(HWND(model.below as *mut _)) {
             return None;
         }
-        let screen = *self.screens.iter().find(|s| s.id == model.display)?;
-        let area = displays::to_rect(screen.work);
+        let area = displays::to_rect(self.screens.iter().find(|s| s.id == model.display)?.work);
         let strip = self.strip.as_mut()?;
         let (w, h) = strip.prepare(&entries, look);
         let Some(frame) = focal_core::strip::place(area, w, h, &model.clear, self.strip_bottom) else {
@@ -1066,7 +1065,10 @@ impl Controller {
     }
 
     /// Apply edited settings now; save them once they stop changing.
-    fn change_settings(&mut self, view: settings::Settings) {
+    fn change_settings(&mut self, mut view: settings::Settings) {
+        let keys: Vec<String> = self.engine.snapshot().displays.iter().map(|d| d.key.clone()).filter(|k| !k.is_empty()).collect();
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        view.displays.start_choosing(self.engine.settings().displays.blur_on, &keys);
         let (s, r) = controller::from_view(&self.engine, view);
         self.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
         unsafe { SetTimer(Some(self.main), TIMER_SAVE, (SAVE_DELAY * 1000.0) as u32, None) };
@@ -1088,7 +1090,7 @@ impl Controller {
                 }
             }
             Request::Edit(edit) => {
-                if let Some(s) = self.memory.apply_edit(&edit, &self.editable()) {
+                if let Some(s) = self.memory.apply_edit(&edit, &self.editable(), &self.engine.snapshot().displays)? {
                     self.change_settings(s);
                 }
             }

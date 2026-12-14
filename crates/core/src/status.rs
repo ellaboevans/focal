@@ -37,6 +37,7 @@ pub fn describe(status: &Status) -> String {
         Some(Bypass::NoFocusedWindow) => format!("Paused: {} has no window", app_name(status)),
         Some(Bypass::NoFrontmostApp) => "Paused: no app in front".into(),
         Some(Bypass::Desktop) => "Paused: showing the desktop".into(),
+        Some(Bypass::NoScreenChosen) => "Paused: no connected screen is chosen to blur".into(),
     }
 }
 
@@ -122,6 +123,7 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         Bypass::NoFocusedWindow => "no-focused-window",
         Bypass::NoFrontmostApp => "no-frontmost-app",
         Bypass::Desktop => "desktop",
+        Bypass::NoScreenChosen => "no-screen-chosen",
     });
     let suspended: Vec<&str> = status
         .suspended
@@ -167,7 +169,33 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         "app_strip": settings.general.app_strip,
         "check_for_updates": settings.general.check_for_updates,
         "phone_remote": settings.general.phone_remote,
+        "blur_on": crate::settings::blur_on_name(settings.displays.blur_on),
+        "screens": screens(status, settings),
     })
+}
+
+/// The connected screens in reading order, numbered from 1 as `focal
+/// screen <n>` counts them, and whether Focal blurs each.
+pub fn screens(status: &Status, settings: &Settings) -> Vec<Value> {
+    crate::geometry::in_reading_order(&status.displays)
+        .into_iter()
+        .enumerate()
+        .map(|(i, d)| {
+            json!({
+                "number": i + 1,
+                "name": screen_name(d, i),
+                "key": d.key,
+                "in_use": status.active_display == Some(d.id),
+                "blurred": settings.displays.blurs(d, status.active_display),
+            })
+        })
+        .collect()
+}
+
+/// What to call screen `i` (from 0, in reading order): its own name, or
+/// "Screen 2" when the system gives none.
+pub fn screen_name(d: &crate::geometry::Display, i: usize) -> String {
+    if d.name.trim().is_empty() { format!("Screen {}", i + 1) } else { d.name.trim().to_string() }
 }
 
 #[cfg(test)]
@@ -185,6 +213,8 @@ mod tests {
             focused_pinned: false,
             pins: 0,
             locked: false,
+            displays: Vec::new(),
+            active_display: None,
         }
     }
 

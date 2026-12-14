@@ -198,6 +198,8 @@ const PATHS: &[&str] = &[
     "gradient.reach",
     "gradient.softness",
     "displays.mode",
+    "displays.blur_on",
+    "displays.chosen",
     "gestures.shake_toggle",
     "gestures.shake_peek",
     "gestures.sensitivity",
@@ -254,6 +256,12 @@ pub fn apply_set(view: &Settings, path: &str, value: &Value) -> Result<Settings,
                 return Err("that time limit is out of range".into());
             }
         }
+        "displays" if key == "chosen" => {
+            let c = &s.displays.chosen;
+            if c.len() > MAX_LIST || c.iter().any(|k| k.len() > MAX_TEXT) {
+                return Err("that list is too long".into());
+            }
+        }
         "rules" => {
             let r = &s.rules;
             let long = |t: &String| t.len() > MAX_TEXT;
@@ -293,6 +301,7 @@ pub fn state(status: &Value, view: &Settings, mac: Value) -> Value {
             "blur_unavailable": status["blur_unavailable"],
             "frontmost": frontmost,
             "focused_pinned": status["focused_pinned"],
+            "screens": status["screens"],
         },
         "settings": view,
         "mac": mac,

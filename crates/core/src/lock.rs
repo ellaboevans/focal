@@ -495,10 +495,7 @@ mod tests {
     /// One display; windows front to back.
     fn snapshot(windows: &[(WindowId, i32, Rect)]) -> Snapshot {
         Snapshot {
-            displays: vec![Display {
-                id: 1,
-                frame: DISPLAY,
-            }],
+            displays: vec![Display::new(1, DISPLAY)],
             windows: windows
                 .iter()
                 .map(|&(id, pid, frame)| Window { id, pid, frame })
@@ -864,10 +861,7 @@ mod tests {
             (8, 43, Rect::new(400.0, 300.0, 700.0, 200.0)),
             (7, 42, Rect::new(100.0, 100.0, 400.0, 300.0)),
         ]);
-        snap.displays.push(Display {
-            id: 2,
-            frame: Rect::new(1000.0, 0.0, 800.0, 600.0),
-        });
+        snap.displays.push(Display::new(2, Rect::new(1000.0, 0.0, 800.0, 600.0)));
         let covers = l.cover(&snap, &[]);
         assert_eq!(covers.iter().map(|c| c.display).collect::<Vec<_>>(), [1, 2]);
         for (x, y) in [

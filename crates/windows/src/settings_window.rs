@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
-use focal_core::settings::{self, ClickAction, DisplayMode, Edge, Reveal, ScreenCorner, Settings, SettingsFile, Texture};
+use focal_core::settings::{self, BlurOn, ClickAction, DisplayMode, Edge, Reveal, ScreenCorner, Settings, SettingsFile, Texture};
 use slint::platform::Key;
 use slint::{Model, ModelRc, SharedString, VecModel};
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -44,6 +44,13 @@ slint::slint! {
         open: bool,
         // "Add an app…", then the running apps not in it.
         choices: [string],
+    }
+
+    // A connected screen as the "I choose" list shows it.
+    export struct ScreenView {
+        name: string,
+        detail: string,
+        on: bool,
     }
 
     // A paired phone as the Phone page lists it.
@@ -269,6 +276,12 @@ slint::slint! {
         in-out property <int> texture;
         in-out property <float> texture-strength;
         // DISPLAYS
+        // 0: all screens, 1: the screen in use, 2: the ones chosen.
+        in-out property <int> blur-on;
+        // The connected screens with a key, in reading order (ADR-039).
+        in property <[ScreenView]> screens;
+        // Under the list: why nothing, or everything, is blurred ("" for none).
+        in property <string> screens-note;
         in-out property <int> display-mode;
         in-out property <bool> app-wide;
         in-out property <bool> app-strip;
@@ -347,6 +360,8 @@ slint::slint! {
         callback open-network-settings();
         callback lock-shown();
         callback open-sign-in-options();
+        callback displays-shown();
+        callback choose-screen(int, bool);
 
         property <[string]> pages: ["Look", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Apps", "General", "Phone", "Guest Lock", "About"];
 
@@ -377,6 +392,7 @@ slint::slint! {
                         chosen => {
                             root.page = i;
                             root.recording = -1;
+                            if i == 2 { root.displays-shown(); }
                             if i == 5 { root.refresh-running(); }
                             if i == 7 { root.phone-shown(); }
                             if i == 8 { root.lock-shown(); }
@@ -456,6 +472,30 @@ slint::slint! {
 
                     if root.page == 2: Page {
                         heading: "Displays";
+                        Card {
+                            title: "SCREENS";
+                            ChoiceRow {
+                                title: "Blur on";
+                                choices: ["All screens", "Screen in use", "I choose"];
+                                index <=> root.blur-on;
+                                edited => { root.edited(); }
+                            }
+                            if root.blur-on == 2: VerticalLayout {
+                                padding-left: 16px;
+                                for screen[i] in root.screens: SwitchRow {
+                                    title: screen.name;
+                                    detail: screen.detail;
+                                    checked: screen.on;
+                                    edited => { root.choose-screen(i, self.checked); }
+                                }
+                                if root.screens-note != "": Text {
+                                    text: root.screens-note;
+                                    font-size: 12px;
+                                    opacity: 0.7;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
                         Card {
                             title: "WHAT STAYS SHARP";
                             ChoiceRow {
@@ -903,6 +943,10 @@ struct State {
     /// that changed are replaced, so a name being typed keeps its field.
     groups: Rc<VecModel<GroupView>>,
     shown_groups: Vec<GroupRow>,
+    /// The connected screens, as the "I choose" list shows them: looked
+    /// at again while the Displays page is open.
+    screens: Vec<focal_core::Display>,
+    polls: u32,
 }
 
 /// What a group row shows.
@@ -974,6 +1018,8 @@ fn show() -> Result<(), slint::PlatformError> {
         group_choices: Vec::new(),
         groups: Rc::new(VecModel::default()),
         shown_groups: Vec::new(),
+        screens: connected_screens(),
+        polls: 0,
     }));
     ui.set_groups(ModelRc::from(state.borrow().groups.clone()));
     push(&ui, &state.borrow());
@@ -1004,8 +1050,28 @@ fn connect(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         if ui.get_dark_look() != next.general.dark_look {
             next.set_dark_look(ui.get_dark_look());
         }
+        next.displays.start_choosing(s.current.displays.blur_on, &keys(&s.screens));
         drop(s);
         commit(&ui, &st, next);
+    });
+
+    let weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_choose_screen(move |i, on| {
+        let Some(ui) = weak.upgrade() else { return };
+        let s = st.borrow();
+        let Some(key) = s.screens.iter().filter(|d| !d.key.is_empty()).nth(i.max(0) as usize).map(|d| d.key.clone()) else { return };
+        let mut next = s.current.clone();
+        next.displays.set_screen(&key, on, &keys(&s.screens));
+        drop(s);
+        commit(&ui, &st, next);
+    });
+
+    let weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_displays_shown(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        refresh_screens(&ui, &mut st.borrow_mut());
     });
 
     let weak = ui.as_weak();
@@ -1168,6 +1234,53 @@ fn external_changes(ui: &SettingsWindow, state: &Rc<RefCell<State>>, rx: &Receiv
         push(ui, &s);
         show_running(ui, &mut s);
     }
+    // Screens plugged in or out while Displays is open: about once a second.
+    s.polls = s.polls.wrapping_add(1);
+    if ui.get_page() == 2 && s.polls.is_multiple_of(3) {
+        refresh_screens(ui, &mut s);
+    }
+}
+
+/// The connected screens, in reading order (the order `focal screen
+/// <number>` counts in).
+fn connected_screens() -> Vec<focal_core::Display> {
+    let all = crate::displays::as_displays(&crate::displays::screens());
+    focal_core::geometry::in_reading_order(&all).into_iter().cloned().collect()
+}
+
+fn keys(screens: &[focal_core::Display]) -> Vec<&str> {
+    screens.iter().map(|d| d.key.as_str()).filter(|k| !k.is_empty()).collect()
+}
+
+fn refresh_screens(ui: &SettingsWindow, s: &mut State) {
+    let now = connected_screens();
+    if now != s.screens {
+        s.screens = now;
+        push(ui, s);
+    }
+}
+
+/// The "I choose" list: each screen Focal can tell apart, with its switch,
+/// and a note when none can be told apart or none is chosen.
+fn screen_rows(screens: &[focal_core::Display], chosen: &[String]) -> (Vec<ScreenView>, &'static str) {
+    let rows: Vec<ScreenView> = screens
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| !d.key.is_empty())
+        .map(|(i, d)| {
+            let name = focal_core::status::screen_name(d, i);
+            let number = format!("Screen {}", i + 1);
+            ScreenView { detail: if name == number { SharedString::new() } else { number.into() }, name: name.into(), on: chosen.contains(&d.key) }
+        })
+        .collect();
+    let note = if rows.is_empty() {
+        "Focal can't tell these screens apart, so it blurs them all."
+    } else if !rows.iter().any(|r| r.on) {
+        "No screen is chosen, so nothing is blurred."
+    } else {
+        ""
+    };
+    (rows, note)
 }
 
 /// Show the settings in every control.
@@ -1200,6 +1313,10 @@ fn push(ui: &SettingsWindow, s: &State) {
     ui.set_softness(view.gradient.softness as f32);
     ui.set_texture(TEXTURES.iter().position(|x| *x == e.texture).unwrap_or(0) as i32);
     ui.set_texture_strength(e.texture_strength as f32);
+    ui.set_blur_on(BLUR_ON.iter().position(|b| *b == view.displays.blur_on).unwrap_or(0) as i32);
+    let (rows, note) = screen_rows(&s.screens, &view.displays.chosen);
+    ui.set_screens(ModelRc::new(VecModel::from(rows)));
+    ui.set_screens_note(note.into());
     ui.set_display_mode((view.displays.mode == DisplayMode::Global) as i32);
     ui.set_app_wide(view.rules.app_wide);
     ui.set_app_strip(view.general.app_strip);
@@ -1228,6 +1345,9 @@ fn push(ui: &SettingsWindow, s: &State) {
     ui.set_lock_time_choices(ModelRc::new(VecModel::from(choices)));
     ui.set_lock_time(index as i32);
 }
+
+/// The "Blur on" choices, in order.
+const BLUR_ON: [BlurOn; 3] = [BlurOn::All, BlurOn::Active, BlurOn::Chosen];
 
 /// The Guest Lock card's time limits, in minutes (0: none), as on the Mac.
 const TIME_LIMITS: [i64; 4] = [0, 30, 60, 120];
@@ -1275,6 +1395,7 @@ fn read(ui: &SettingsWindow, view: &mut Settings) {
     view.gradient.edge = EDGES.get(ui.get_edge().max(0) as usize).copied().unwrap_or(Edge::None);
     view.gradient.reach = round(ui.get_reach());
     view.gradient.softness = round(ui.get_softness());
+    view.displays.blur_on = BLUR_ON.get(ui.get_blur_on().max(0) as usize).copied().unwrap_or(BlurOn::All);
     view.displays.mode = if ui.get_display_mode() == 1 { DisplayMode::Global } else { DisplayMode::PerScreen };
     view.rules.app_wide = ui.get_app_wide();
     view.general.app_strip = ui.get_app_strip();
@@ -1625,6 +1746,24 @@ fn shell_open(link: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_screen_list_numbers_screens_as_the_command_line_does() {
+        let screen = |id, x: f64, key: &str, name: &str| focal_core::Display {
+            id,
+            frame: focal_core::Rect::new(x, 0.0, 100.0, 100.0),
+            key: key.into(),
+            name: name.into(),
+        };
+        let screens = [screen(0, 0.0, "builtin", "Built-in display"), screen(1, 100.0, "", ""), screen(2, 200.0, "10ac-a0c4-0", "")];
+        let (rows, note) = screen_rows(&screens, &["10ac-a0c4-0".into()]);
+        let shown: Vec<(&str, &str, bool)> = rows.iter().map(|r| (r.name.as_str(), r.detail.as_str(), r.on)).collect();
+        // The one Focal can't tell apart is left out, but still counted.
+        assert_eq!(shown, [("Built-in display", "Screen 1", false), ("Screen 3", "", true)]);
+        assert_eq!(note, "");
+        assert_eq!(screen_rows(&screens, &[]).1, "No screen is chosen, so nothing is blurred.");
+        assert_eq!(screen_rows(&screens[1..2], &[]).1, "Focal can't tell these screens apart, so it blurs them all.");
+    }
 
     #[test]
     fn tints_round_trip_through_the_choices() {

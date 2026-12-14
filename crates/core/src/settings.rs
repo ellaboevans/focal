@@ -158,10 +158,65 @@ pub enum DisplayMode {
     Global,
 }
 
+/// Which screens Focal blurs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BlurOn {
+    /// Every connected screen.
+    #[default]
+    All,
+    /// Only the screen with the window in use; the others are left alone.
+    Active,
+    /// Only the screens in `Displays::chosen`.
+    Chosen,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Displays {
     pub mode: DisplayMode,
+    pub blur_on: BlurOn,
+    /// With `BlurOn::Chosen`: the screens to blur, by `Display::key`. A
+    /// screen that isn't connected stays on the list for when it's back.
+    pub chosen: Vec<String>,
+}
+
+impl Displays {
+    /// Blur `key`'s screen or leave it alone, switching to "Screens I
+    /// choose". From "All screens" or "Screen in use", the list starts
+    /// with every `connected` screen, so only the one asked for changes.
+    pub fn set_screen(&mut self, key: &str, on: bool, connected: &[&str]) {
+        if self.blur_on != BlurOn::Chosen {
+            self.chosen = connected.iter().map(|k| (*k).to_string()).collect();
+            self.blur_on = BlurOn::Chosen;
+        }
+        self.chosen.retain(|k| k != key);
+        if on {
+            self.chosen.push(key.to_string());
+        }
+    }
+
+    /// Moving to "I choose" from another choice, with none of the
+    /// `connected` screens chosen yet: start with all of them, so the blur
+    /// carries on until a screen is switched off.
+    pub fn start_choosing(&mut self, before: BlurOn, connected: &[&str]) {
+        let none_chosen = !self.chosen.iter().any(|k| connected.contains(&k.as_str()));
+        if before != BlurOn::Chosen && self.blur_on == BlurOn::Chosen && !connected.is_empty() && none_chosen {
+            self.chosen = connected.iter().map(|k| (*k).to_string()).collect();
+        }
+    }
+
+    /// Whether Focal blurs `display` now. `active`: the screen with the
+    /// window in use, if any.
+    pub fn blurs(&self, display: &crate::geometry::Display, active: Option<crate::geometry::DisplayId>) -> bool {
+        match self.blur_on {
+            BlurOn::All => true,
+            // A window on no screen (being dragged between them, say):
+            // blur them all rather than none.
+            BlurOn::Active => active.is_none_or(|a| a == display.id),
+            BlurOn::Chosen => !display.key.is_empty() && self.chosen.iter().any(|k| k == &display.key),
+        }
+    }
 }
 
 /// Pointer shakes (ADR-010, ADR-022).
@@ -309,7 +364,7 @@ impl Default for Gradient {
 
 impl Default for Displays {
     fn default() -> Self {
-        Self { mode: DisplayMode::PerScreen }
+        Self { mode: DisplayMode::PerScreen, blur_on: BlurOn::All, chosen: Vec::new() }
     }
 }
 
@@ -391,6 +446,8 @@ impl Settings {
             }
         }
         self.rules.ignored_apps.retain(|a| !a.trim().is_empty());
+        let mut seen = std::collections::HashSet::new();
+        self.displays.chosen.retain(|k| !k.trim().is_empty() && seen.insert(k.clone()));
         for g in &mut self.rules.groups {
             let mut seen = std::collections::HashSet::new();
             g.apps.retain(|a| !a.trim().is_empty() && seen.insert(a.to_ascii_lowercase()));
@@ -518,6 +575,8 @@ softness = 70               # 0–100: 0 = a hard line, 100 = fades over the who
 
 [displays]
 mode = "per-screen"         # "per-screen": each display keeps its front window sharp; "global": only the focused window
+blur_on = "all"             # which screens to blur: "all", "active" (only the one with the window in use) or "chosen"
+chosen = []                 # with "chosen": the screens to blur, as listed by `focal status` (Settings › Displays fills it in)
 
 [gestures]
 shake_toggle = true         # shake the pointer to turn the blur on or off
@@ -764,6 +823,14 @@ pub fn corner_name(c: ScreenCorner) -> &'static str {
     }
 }
 
+pub fn blur_on_name(b: BlurOn) -> &'static str {
+    match b {
+        BlurOn::All => "all",
+        BlurOn::Active => "active",
+        BlurOn::Chosen => "chosen",
+    }
+}
+
 fn mode_name(m: DisplayMode) -> &'static str {
     match m {
         DisplayMode::PerScreen => "per-screen",
@@ -815,6 +882,12 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("gradient", "reach", g.reach.into())?;
     set("gradient", "softness", g.softness.into())?;
     set("displays", "mode", mode_name(s.displays.mode).into())?;
+    set("displays", "blur_on", blur_on_name(s.displays.blur_on).into())?;
+    let mut chosen = toml_edit::Array::new();
+    for k in &s.displays.chosen {
+        chosen.push(k.as_str());
+    }
+    set("displays", "chosen", Value::Array(chosen))?;
     set("gestures", "shake_toggle", s.gestures.shake_toggle.into())?;
     set("gestures", "shake_peek", s.gestures.shake_peek.into())?;
     set("gestures", "sensitivity", s.gestures.sensitivity.into())?;
@@ -1072,6 +1145,44 @@ mod tests {
         let old = "[general]\nstart_enabled = true\n";
         let out = set_all(old, &changed).unwrap();
         assert_eq!(parse(&out).unwrap().0.guest_lock.strict, cfg!(any(target_os = "macos", windows)));
+    }
+
+    #[test]
+    fn choosing_starts_with_every_connected_screen() {
+        let mut d = Displays { blur_on: BlurOn::Chosen, ..Displays::default() };
+        d.start_choosing(BlurOn::All, &["builtin", "a-b-c"]);
+        assert_eq!(d.chosen, ["builtin", "a-b-c"]);
+        // Already choosing: switching every screen off stays off.
+        d.chosen.clear();
+        d.start_choosing(BlurOn::Chosen, &["builtin", "a-b-c"]);
+        assert!(d.chosen.is_empty());
+        // A screen chosen earlier and still connected is kept as it was.
+        d.chosen = vec!["a-b-c".into()];
+        d.start_choosing(BlurOn::Active, &["builtin", "a-b-c"]);
+        assert_eq!(d.chosen, ["a-b-c"]);
+        // Other choices leave the list alone.
+        let mut d = Displays::default();
+        d.start_choosing(BlurOn::Chosen, &["builtin"]);
+        assert!(d.chosen.is_empty());
+    }
+
+    #[test]
+    fn blur_on_and_chosen_screens_round_trip() {
+        let (s, _, warnings) = parse(DEFAULT_FILE).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!((s.displays.blur_on, s.displays.chosen.len()), (BlurOn::All, 0), "the file written on first run agrees");
+        // A file from before has no keys: all screens, as before.
+        assert_eq!(parse("[displays]\nmode = \"global\"\n").unwrap().0.displays.blur_on, BlurOn::All);
+        let mut s = Settings::default();
+        s.displays.blur_on = BlurOn::Chosen;
+        s.displays.chosen = vec!["builtin".into(), "10ac-a0c4-1#2".into()];
+        let text = set_all(DEFAULT_FILE, &s).unwrap();
+        assert!(text.contains("blur_on = \"chosen\""), "{text}");
+        assert_eq!(parse(&text).unwrap().0.displays, s.displays);
+        assert!(parse("[displays]\nblur_on = \"some\"\n").is_err(), "an unknown choice is refused, like any other");
+        // Blank and repeated keys are dropped.
+        let (s, _, _) = parse("[displays]\nblur_on = \"chosen\"\nchosen = [\"a\", \"\", \"a\", \"b\"]\n").unwrap();
+        assert_eq!(s.displays.chosen, ["a", "b"]);
     }
 
     #[test]

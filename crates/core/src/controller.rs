@@ -52,17 +52,18 @@ impl Memory {
     }
 
     /// Apply a URL or command-line edit to `current` (the editable view),
-    /// remembering what it turned off. `None`: nothing changed.
-    pub fn apply_edit(&mut self, edit: &Edit, current: &Settings) -> Option<Settings> {
+    /// remembering what it turned off. `screens`: the connected screens.
+    /// `None`: nothing changed.
+    pub fn apply_edit(&mut self, edit: &Edit, current: &Settings, screens: &[crate::geometry::Display]) -> Result<Option<Settings>, String> {
         let mut s = current.clone();
-        edit.apply(&mut s, self.last());
+        edit.apply(&mut s, self.last(), screens)?;
         if current.gradient.edge != Edge::None && s.gradient.edge == Edge::None {
             self.edge = current.gradient.edge;
         }
         if current.effect.monochrome > 0 && s.effect.monochrome == 0 {
             self.mono = current.effect.monochrome;
         }
-        (s != *current).then_some(s)
+        Ok((s != *current).then_some(s))
     }
 
     /// The panel's monochrome switch: off remembers a partial value for
@@ -249,6 +250,8 @@ mod tests {
             focused_pinned: false,
             pins: 0,
             locked: false,
+            displays: Vec::new(),
+            active_display: None,
         }
     }
 
@@ -269,17 +272,17 @@ mod tests {
         s.gradient.edge = Edge::Top;
         s.effect.monochrome = 60;
         let mut m = Memory::new(&s);
-        let off = m.apply_edit(&Edit::Ambient(Switch::Off), &s).unwrap();
+        let off = m.apply_edit(&Edit::Ambient(Switch::Off), &s, &[]).unwrap().unwrap();
         assert_eq!(off.gradient.edge, Edge::None);
-        let off = m.apply_edit(&Edit::Monochrome(Switch::Off), &off).unwrap();
+        let off = m.apply_edit(&Edit::Monochrome(Switch::Off), &off, &[]).unwrap().unwrap();
         assert_eq!(off.effect.monochrome, 0);
         assert_eq!(m, Memory { edge: Edge::Top, mono: 60 });
-        let on = m.apply_edit(&Edit::Ambient(Switch::On), &off).unwrap();
+        let on = m.apply_edit(&Edit::Ambient(Switch::On), &off, &[]).unwrap().unwrap();
         assert_eq!(on.gradient.edge, Edge::Top);
-        let on = m.apply_edit(&Edit::Monochrome(Switch::Toggle), &on).unwrap();
+        let on = m.apply_edit(&Edit::Monochrome(Switch::Toggle), &on, &[]).unwrap().unwrap();
         assert_eq!(on.effect.monochrome, 60);
-        assert_eq!(m.apply_edit(&Edit::Ambient(Switch::On), &on), None, "no change");
-        let grain = m.apply_edit(&Edit::Grain(30), &on).unwrap();
+        assert_eq!(m.apply_edit(&Edit::Ambient(Switch::On), &on, &[]), Ok(None), "no change");
+        let grain = m.apply_edit(&Edit::Grain(30), &on, &[]).unwrap().unwrap();
         assert_eq!(grain.effect.texture, Texture::Grain);
     }
 
