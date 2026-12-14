@@ -539,6 +539,30 @@ pub fn windows_drops(s: &Hotkey) -> bool {
     }
 }
 
+/// Windows, with a browser in front: the shortcuts that leave the page
+/// the guest was given (ADR-038: a lock holds a browser to its page, as on
+/// the Mac). The address bar, other tabs, the menu, history, downloads,
+/// bookmarks, saving, printing, the page's source and the developer tools.
+/// Find, zoom, reload and full screen stay.
+pub fn windows_browser_drops(s: &Hotkey) -> bool {
+    let ctrl = s.ctrl && !s.alt;
+    let alt = s.alt && !s.ctrl;
+    match s.key {
+        // Other tabs.
+        Key::Tab => s.ctrl,
+        Key::Char('1'..='9') => (s.ctrl || s.alt) && !s.shift,
+        // Back and forward.
+        Key::Left | Key::Right => alt,
+        // Address bar, search, history, downloads, bookmark, save, print, source.
+        Key::Char('l' | 'k' | 'e' | 'h' | 'j' | 'd' | 's' | 'p' | 'u') if ctrl => true,
+        // Bookmarks bar and manager, developer tools, tab search.
+        Key::Char('b' | 'o' | 'i' | 'c' | 'a') if ctrl => s.shift,
+        // The address bar, and the menu (Alt+F, Alt+E).
+        Key::Char('d' | 'f' | 'e') => alt,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -761,6 +785,17 @@ mod tests {
         l.window_closed(7);
         l.window_closed(8);
         assert_eq!(l.intruder(Some(50)), None);
+    }
+
+    #[test]
+    fn a_browser_in_front_keeps_the_guest_on_the_page() {
+        let drops = |text: &str| windows_browser_drops(&parse_hotkey(text).unwrap().unwrap());
+        for left in ["ctrl+l", "alt+d", "ctrl+k", "ctrl+tab", "ctrl+shift+tab", "ctrl+3", "alt+f", "alt+left", "ctrl+h", "ctrl+j", "ctrl+s", "ctrl+shift+i", "ctrl+shift+o"] {
+            assert!(drops(left), "{left}");
+        }
+        for kept in ["ctrl+f", "ctrl+=", "ctrl+-", "ctrl+r", "ctrl+c", "ctrl+v", "ctrl+a", "ctrl+z", "alt+shift+3"] {
+            assert!(!drops(kept), "{kept}");
+        }
     }
 
     #[test]

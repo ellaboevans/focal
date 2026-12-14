@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, 
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::PWSTR;
+use windows::core::{BOOL, PWSTR};
 
 use crate::displays::to_rect;
 
@@ -67,6 +67,32 @@ pub fn frame(hwnd: HWND) -> RECT {
 
 /// Hidden by DWM though "visible": on another virtual desktop, or a
 /// suspended Store app.
+/// Where a Chromium browser's page starts (Chrome, Edge, Brave): the top
+/// of its largest page view, a child window of its own. Everything above
+/// it is the tab strip and toolbar. `None` for other windows, or when the
+/// page fills the window (full screen).
+pub fn page_top(window: HWND) -> Option<i32> {
+    unsafe extern "system" fn each(child: HWND, data: LPARAM) -> BOOL {
+        let best = unsafe { &mut *(data.0 as *mut Option<(i64, RECT)>) };
+        if unsafe { IsWindowVisible(child) }.as_bool() && class_name(child) == "Chrome_RenderWidgetHostHWND" {
+            let mut r = RECT::default();
+            if unsafe { GetWindowRect(child, &mut r) }.is_ok() {
+                let area = i64::from(r.right - r.left) * i64::from(r.bottom - r.top);
+                if best.is_none_or(|(a, _)| area > a) {
+                    *best = Some((area, r));
+                }
+            }
+        }
+        true.into()
+    }
+    let mut best: Option<(i64, RECT)> = None;
+    unsafe {
+        let _ = EnumChildWindows(Some(window), Some(each), LPARAM(&mut best as *mut _ as isize));
+    }
+    let (_, page) = best?;
+    (page.top > frame(window).top + 2).then_some(page.top)
+}
+
 pub fn cloaked(hwnd: HWND) -> bool {
     let mut c = 0u32;
     unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut c as *mut _ as *mut _, size_of::<u32>() as u32) }.is_ok() && c != 0
