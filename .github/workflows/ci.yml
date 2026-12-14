@@ -49,3 +49,13 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+
+  site:
+    name: Site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The Markdown changelog and llms-full.txt are built from the site's
+      # pages; fail if a change to them wasn't followed by a rebuild.
+      - name: Files for AI assistants are up to date
+        run: python3 scripts/build-llms.py --check

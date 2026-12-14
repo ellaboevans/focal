@@ -95,3 +95,21 @@ with the page's line below it. They're drawn in `site-src/og/` (`home.html`,
 `changelog.html`, `windows.html`); run `site-src/og/render.sh` after changing
 one, then bump the `?v=` on that page's `og:image` and `twitter:image` tags so
 social sites fetch the new picture.
+
+**For AI assistants and agents.** `llms.txt` (the [llms.txt](https://llmstxt.org)
+format) introduces Focal and links to a Markdown version of each page:
+`index.md`, `guide.md` (every feature, shortcut, command and setting, which
+has no HTML page), `windows.md` and `support.md`, all written by hand, and
+`changelog.md`. `llms-full.txt` holds all of them in one file. Each HTML page
+points at its Markdown version with `<link rel="alternate" type="text/markdown">`.
+`changelog.md` and `llms-full.txt` are generated: run
+`python3 scripts/build-llms.py` after changing the changelog or any of the
+hand-written files, and CI checks they're up to date. When a page's text
+changes, change its `.md` too. `vercel.json` serves them as UTF-8 text.
+
+The home page's "Ask an AI" section opens ChatGPT, Claude, Perplexity, Gemini
+or Grok with a question that points at `llms.txt` (in each link's `q`
+parameter), and copies the question too, for assistants that don't fill it
+in. The logos are from [LobeHub Icons](https://github.com/lobehub/lobe-icons)
+(MIT). `robots.txt` allows everyone and points at `sitemap.xml`; add new pages
+to the sitemap.
