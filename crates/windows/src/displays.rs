@@ -123,10 +123,11 @@ fn monitors() -> HashMap<String, (String, String)> {
         let built_in = [DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED]
             .contains(&target.outputTechnology);
         let path = text(&target.monitorDevicePath);
+        let edid = if built_in { None } else { edid(&path) };
         let key = if built_in {
             "builtin".to_string()
-        } else if let Some(edid) = edid(&path) {
-            key_from_edid(&edid)
+        } else if let Some(edid) = &edid {
+            key_from_edid(edid)
         } else if target.edidManufactureId != 0 {
             // Windows gives the maker's id with its bytes swapped.
             format!("{:x}-{:x}-0", target.edidManufactureId.swap_bytes(), target.edidProductCodeId)
@@ -134,7 +135,12 @@ fn monitors() -> HashMap<String, (String, String)> {
             String::new()
         };
         // A built-in panel's own name is a part number ("MNG007DA8-1").
-        let name = if built_in { "Built-in display".to_string() } else { text(&target.monitorFriendlyDeviceName) };
+        // Some monitors give Windows no name; their EDID may still have one.
+        let name = if built_in {
+            "Built-in display".to_string()
+        } else {
+            Some(text(&target.monitorFriendlyDeviceName)).filter(|n| !n.is_empty()).or_else(|| edid.as_deref().and_then(name_from_edid)).unwrap_or_default()
+        };
         out.insert(device, (key, name));
     }
     out
@@ -173,6 +179,15 @@ fn key_from_edid(edid: &[u8]) -> String {
     format!("{maker:x}-{model:x}-{serial:x}")
 }
 
+/// The model name in a monitor's EDID: the descriptor tagged 0xFC among
+/// the four at bytes 54–125, up to 13 characters ended by a line feed.
+fn name_from_edid(edid: &[u8]) -> Option<String> {
+    edid.get(54..126)?.as_chunks::<18>().0.iter().find(|d| d[..3] == [0, 0, 0] && d[3] == 0xFC).map(|d| {
+        let end = d[5..].iter().position(|b| *b == b'\n').unwrap_or(13);
+        String::from_utf8_lossy(&d[5..5 + end]).trim().to_string()
+    }).filter(|n| !n.is_empty())
+}
+
 fn text(chars: &[u16]) -> String {
     let end = chars.iter().position(|c| *c == 0).unwrap_or(chars.len());
     String::from_utf16_lossy(&chars[..end]).trim().to_string()
@@ -209,5 +224,10 @@ mod tests {
         edid[..8].copy_from_slice(&[0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0]);
         edid[8..16].copy_from_slice(&[0x10, 0xac, 0xc4, 0xa0, 0x41, 0x5a, 0x4b, 0x4c]);
         assert_eq!(key_from_edid(&edid), "10ac-a0c4-4c4b5a41");
+        assert_eq!(name_from_edid(&edid), None);
+        // The second descriptor names it.
+        edid[72..77].copy_from_slice(&[0, 0, 0, 0xFC, 0]);
+        edid[77..90].copy_from_slice(b"DELL U2720Q\n ");
+        assert_eq!(name_from_edid(&edid).as_deref(), Some("DELL U2720Q"));
     }
 }
