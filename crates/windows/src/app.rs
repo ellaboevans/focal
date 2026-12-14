@@ -560,8 +560,7 @@ impl Controller {
         if windowlist::elevated(HWND(model.below as *mut _)) {
             return None;
         }
-        let screen = *self.screens.iter().find(|s| s.id == model.display)?;
-        let area = displays::to_rect(screen.work);
+        let area = displays::to_rect(self.screens.iter().find(|s| s.id == model.display)?.work);
         let strip = self.strip.as_mut()?;
         let (w, h) = strip.prepare(&entries, look);
         let Some(frame) = focal_core::strip::place(area, w, h, &model.clear, self.strip_bottom) else {

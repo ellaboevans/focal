@@ -117,6 +117,7 @@ How it differs from the Mac version:
 - **File Explorer** is ignored by default, like Finder on the Mac.
 - **Hiding while dragging** works for any drag that shows an image, not only files.
 - Windows' own taskbar, Start, Alt-Tab and always-on-top windows stay above the blur.
+- **Blur on** is in Settings › Displays. A laptop's own screen is listed as **Built-in display**.
 - **Apps behind the blur** (Settings › Displays, on by default) works as on the Mac. A click raises that app's front window behind the blur, not all of its windows.
 - **Guest Lock** locks the PC to the window in front and your pinned windows: press Ctrl+Alt+Shift+L, or choose **Lock to This Window** in the tray menu. The blur sits under the locked window, so it stays whole and sharp; everything else, the taskbar included, can't be clicked. A click elsewhere, an app that comes forward (it's minimised), or a swipe to another desktop asks for Windows Hello, and Cancel goes back. To unlock, press Ctrl+Alt+Shift+L again and confirm with Windows Hello; Win+L and signing back in also ends it. Focal won't lock until Windows Hello (a PIN, fingerprint or face) is set up, or when the window in front runs as administrator. Settings › Guest Lock has:
   - **Strict**, which also blocks Alt+Tab, the Windows key and its shortcuts, Ctrl+Shift+Esc, Alt+F4 and the app's new-window and close shortcuts. It needs no permission on Windows. Ctrl+Alt+Del still works, as Windows requires.

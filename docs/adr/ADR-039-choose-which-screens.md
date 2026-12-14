@@ -1,6 +1,6 @@
 # ADR-039: Choose which screens Focal blurs
 
-- **Status**: Proposed (macOS built and tested by the owner; Windows to follow).
+- **Status**: Proposed (macOS built and tested by the owner; Windows built, tested on one screen).
 - **Date**: 2026-12-14
 
 ## Context
@@ -26,8 +26,7 @@ Option 2. `[displays] blur_on = "all" | "active" | "chosen"`, and `chosen`, a li
 - Nothing changes for anyone who doesn't open the setting.
 - A screen whose maker, model and serial all read 0 still gets a key, but two such screens can swap keys if they swap places.
 - Focal can't tell which screen a call app is sharing: the system doesn't tell other apps. People choose it themselves.
-- Windows lists screens with no key until its adapter fills them in, so "I choose" can't pick a screen there yet. The command says so, and the phone says the screens can't be told apart.
+- On Windows the key comes from the monitor's EDID, which Windows keeps in the registry under the device `QueryDisplayConfig` names: the same maker, model and serial the Mac reads, so the keys look alike. If the EDID can't be read, the maker and model from `DisplayConfigGetDeviceInfo` are used with serial 0. A screen Windows says is built in (internal or embedded DisplayPort) is `builtin`, named "Built-in display", since Windows' own name for it is a part number.
 
 ## Revisit when
-- Windows fills in keys (the monitor's device ID from `QueryDisplayConfig`) and names, and its settings window shows the choice.
 - People ask for per-screen rules beyond on and off.
