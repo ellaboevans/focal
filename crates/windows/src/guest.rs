@@ -4,6 +4,8 @@
 //! a lock (`overlay::set_locked`); this module has the rest:
 //! - **taskbar catchers**: a clear window over each taskbar, so it shows
 //!   but can't be used, and a click on it asks for the owner;
+//! - **toolbar catchers**: the same over a locked browser's tab strip and
+//!   toolbar, so the guest stays on the page (as on the Mac);
 //! - **bringing the locked window back**, from the background;
 //! - **closing Task View**, which the shell won't give the foreground back from;
 //! - which windows a lock leaves alone (Windows' own prompts);
@@ -42,6 +44,8 @@ const SYSTEM: [&str; 5] = ["CredentialUIBroker.exe", "LockApp.exe", "LogonUI.exe
 thread_local! {
     static MAIN: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static CATCHERS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
+    /// Toolbar catchers: each browser window's, and where it is.
+    static TOOLBARS: RefCell<Vec<(HWND, HWND, RECT)>> = const { RefCell::new(Vec::new()) };
     static INSTANCE: Cell<HINSTANCE> = const { Cell::new(HINSTANCE(std::ptr::null_mut())) };
 }
 
@@ -88,19 +92,14 @@ unsafe extern "system" fn catcher_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
 /// when a lock starts and when the displays change.
 pub fn cover_taskbars(screens: &[Screen]) {
     take_down_taskbars();
-    let instance = INSTANCE.get();
     let mut made = Vec::new();
     for s in screens.iter().filter(|s| s.work != s.rect) {
         let r = s.rect;
-        let (w, h) = (r.right - r.left, r.bottom - r.top);
-        let ex = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
-        let Ok(hwnd) = (unsafe { CreateWindowExW(ex, CLASS, w!("Focal lock"), WS_POPUP, r.left, r.top, w, h, None, None, Some(instance), None) }) else {
+        let Some(hwnd) = catcher(WS_EX_TOPMOST, r) else {
             log::warn!("guest lock: the taskbar catcher could not be made; the taskbar stays usable");
             continue;
         };
         unsafe {
-            // Alpha 1, not 0: a fully clear layered window isn't hit-tested (S12).
-            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA);
             let at = |q: RECT| CreateRectRgn(q.left - r.left, q.top - r.top, q.right - r.left, q.bottom - r.top);
             let bar = at(r);
             let work = at(s.work);
@@ -125,6 +124,68 @@ pub fn take_down_taskbars() {
 
 pub fn catchers() -> Vec<HWND> {
     CATCHERS.with_borrow(Clone::clone)
+}
+
+/// A clear window that takes clicks: alpha 1, not 0, as a fully clear
+/// layered window isn't hit-tested (S12).
+fn catcher(ex: WINDOW_EX_STYLE, r: RECT) -> Option<HWND> {
+    let ex = ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let hwnd = unsafe { CreateWindowExW(ex, CLASS, w!("Focal lock"), WS_POPUP, r.left, r.top, w, h, None, None, Some(INSTANCE.get()), None) }.ok()?;
+    unsafe {
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA);
+    }
+    Some(hwnd)
+}
+
+/// Cover each locked browser window's tab strip and toolbar (`bands`:
+/// the window, and the part above its page). The catcher sits just above
+/// its window, not on top of everything, so a pinned window in front of
+/// the browser stays usable. A click on one asks for the owner. Called
+/// on each look during a lock; an empty list takes them all down.
+pub fn cover_toolbars(bands: &[(HWND, RECT)]) {
+    TOOLBARS.with_borrow_mut(|shown| {
+        shown.retain(|&(browser, catcher, _)| {
+            let keep = bands.iter().any(|(b, _)| *b == browser);
+            if !keep {
+                unsafe {
+                    let _ = DestroyWindow(catcher);
+                }
+            }
+            keep
+        });
+        for &(browser, band) in bands {
+            let at = match shown.iter().position(|(b, _, _)| *b == browser) {
+                Some(i) => i,
+                None => {
+                    let Some(c) = catcher(WINDOW_EX_STYLE(0), band) else {
+                        log::warn!("guest lock: the browser's toolbar catcher could not be made; its toolbar stays usable");
+                        continue;
+                    };
+                    shown.push((browser, c, RECT::default()));
+                    shown.len() - 1
+                }
+            };
+            let (_, c, was) = &mut shown[at];
+            let c = *c;
+            let above = unsafe { GetWindow(browser, GW_HWNDPREV) }.ok().filter(|w| !w.is_invalid());
+            let in_place = above == Some(c);
+            if in_place && *was == band {
+                continue;
+            }
+            *was = band;
+            let (x, y, w, h) = (band.left, band.top, band.right - band.left, band.bottom - band.top);
+            let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | if in_place { SWP_NOZORDER } else { SET_WINDOW_POS_FLAGS(0) };
+            unsafe {
+                // Below the window above the browser: just above the browser.
+                let _ = SetWindowPos(c, Some(above.unwrap_or(HWND_TOP)), x, y, w, h, flags);
+            }
+        }
+    });
+}
+
+pub fn toolbar_catchers() -> Vec<HWND> {
+    TOOLBARS.with_borrow(|t| t.iter().map(|(_, c, _)| *c).collect())
 }
 
 /// The taskbar comes above the catchers now and then (S12, during

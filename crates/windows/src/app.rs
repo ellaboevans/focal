@@ -374,7 +374,7 @@ impl Controller {
     }
 
     fn ours(&self) -> Vec<HWND> {
-        self.overlays.iter().flat_map(DisplayOverlays::hwnds).chain(self.strip.as_ref().map(|s| s.hwnd)).collect()
+        self.overlays.iter().flat_map(DisplayOverlays::hwnds).chain(self.strip.as_ref().map(|s| s.hwnd)).chain(guest::toolbar_catchers()).collect()
     }
 
     /// Read the screen into the engine and draw the plan.
@@ -812,6 +812,7 @@ impl Controller {
         }
         overlay::set_locked(&self.overlays, false);
         guest::take_down_taskbars();
+        guest::cover_toolbars(&[]);
         owner::done();
         let watch = std::mem::take(&mut self.guard);
         for w in &watch.sent_away {
@@ -866,6 +867,7 @@ impl Controller {
         }
         guest::keep_above_taskbar();
         let front = unsafe { GetForegroundWindow() };
+        self.watch_browsers(front);
         let ours = self.ours();
         let away = self.engine.lock().away(self.engine.snapshot());
         if !front.is_invalid() && !ours.contains(&front) && windowlist::pid_of(front) != self.own_pid && !guest::system_window(front) {
@@ -891,10 +893,52 @@ impl Controller {
         self.watch_desktop(away);
     }
 
-    /// Another app's window in front during a lock.
+    /// Whether process `pid` is a browser (Chrome, Edge, Brave).
+    fn is_browser(&mut self, pid: i32) -> bool {
+        let id = self.app_ids.entry(pid).or_insert_with(|| windowlist::exe_name(pid));
+        id.as_deref().and_then(focal_core::lock::browser).is_some()
+    }
+
+    /// A lock holds a browser to its page, as on the Mac (ADR-038): its
+    /// tab strip and toolbar can't be clicked (the toolbar catchers), and
+    /// with Strict the keys that leave the page are dropped while it is in
+    /// front. On each look, as the window moves, or its toolbar comes and
+    /// goes (full screen).
+    fn watch_browsers(&mut self, front: HWND) {
+        let locked: Vec<(u64, i32)> = self.engine.lock().windows().to_vec();
+        let mut bands = Vec::new();
+        for (id, pid) in locked {
+            let hwnd = HWND(id as *mut _);
+            let showing = unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() } && !windowlist::cloaked(hwnd);
+            if !showing || !self.is_browser(pid) {
+                continue;
+            }
+            if let Some(page) = windowlist::page_top(hwnd) {
+                let f = windowlist::frame(hwnd);
+                bands.push((hwnd, RECT { left: f.left, top: f.top, right: f.right, bottom: page }));
+            }
+        }
+        guest::cover_toolbars(&bands);
+        let browser_in_front = !front.is_invalid() && self.is_browser(windowlist::pid_of(front));
+        keyfilter::set_browser(browser_in_front);
+    }
+
+    /// A new window of a locked browser (a link opened in a new window):
+    /// not locked, so outside the lock like another app's. Its menus and
+    /// prompts belong to the locked window, and are left alone.
+    fn stray_browser_window(&mut self, front: HWND, pid: i32) -> bool {
+        let id = front.0 as u64;
+        let locked = self.engine.lock().windows().iter().any(|(w, _)| *w == id);
+        let owned = unsafe { GetWindow(front, GW_OWNER) }.is_ok_and(|o| !o.is_invalid());
+        let app_window = self.engine.snapshot().windows.iter().any(|w| w.id == id);
+        !locked && !owned && app_window && self.is_browser(pid)
+    }
+
+    /// Another app's window in front during a lock, or a new window of a
+    /// locked browser.
     fn watch_front(&mut self, front: HWND, now: f64) {
         let pid = windowlist::pid_of(front);
-        if self.engine.lock().intruder(Some(pid)).is_none() {
+        if !self.stray_browser_window(front, pid) && self.engine.lock().intruder(Some(pid)).is_none() {
             // Names are logged at debug level only (ADR-038).
             if let Some(i) = self.guard.intruder.take() {
                 log::debug!("guest lock: pid {} left the front {:.2}s after it came forward", i.pid, now - i.since);
@@ -917,7 +961,7 @@ impl Controller {
         if !i.asked {
             i.asked = true;
             self.guard.reached_for = Some(front);
-            log::info!("guest lock: another app came forward; asking for the owner");
+            log::info!("guest lock: a window outside the lock came forward; asking for the owner");
             // Nothing if the prompt is up already: its answer decides.
             self.handle(Command::Unlock, Source::System);
         }
