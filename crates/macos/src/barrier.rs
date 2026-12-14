@@ -33,6 +33,18 @@ const VEIL_ALPHA: f64 = 0.45;
 /// to see over the blur.
 const ALPHA: f64 = 0.01;
 
+/// The part of `r` below `top` (CoreGraphics coordinates): the bottom of
+/// the menu bar. macOS moves a window that reaches under the menu bar down
+/// by the menu bar's height, so a catcher along the top of a screen would
+/// land on the top of the windows below it (a browser's tabs, say): sharp,
+/// yet asking for the owner when clicked. The menu bar is above the
+/// catchers anyway, and stays usable.
+fn below(r: Rect, top: f64) -> Option<Rect> {
+    let y = r.y.max(top);
+    let h = r.y + r.h - y;
+    (h >= 0.5).then(|| Rect::new(r.x, y, r.w, h))
+}
+
 pub struct Barrier {
     /// A pool: as many as the cover needs are on screen.
     tiles: Vec<Retained<NSWindow>>,
@@ -129,7 +141,10 @@ impl Barrier {
         let placed: Vec<NSRect> = covers
             .iter()
             .filter_map(|c| screens.iter().find(|s| s.id == c.display).map(|s| (s, c)))
-            .flat_map(|(s, c)| c.rects.iter().map(|r: &Rect| displays::to_cocoa(s, *r)))
+            .flat_map(|(s, c)| {
+                let top = displays::usable(mtm, s).map_or(s.cg_frame.y, |u| u.y);
+                c.rects.iter().filter_map(move |r| below(*r, top)).map(move |r| displays::to_cocoa(s, r))
+            })
             .collect();
         if placed.is_empty() {
             self.take_down();
@@ -166,5 +181,22 @@ impl Barrier {
         }
         self.shown.clear();
         self.veiled.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catchers_stop_at_the_menu_bar() {
+        // The strip over the windows, from the screen's top (-61) to a
+        // window's top (10), under a 30-point menu bar.
+        assert_eq!(below(Rect::new(1710.0, -61.0, 1920.0, 71.0), -31.0), Some(Rect::new(1710.0, -31.0, 1920.0, 41.0)));
+        // Wholly under the menu bar: nothing.
+        assert_eq!(below(Rect::new(0.0, 0.0, 100.0, 30.0), 38.0), None);
+        // Wholly below it: as it was.
+        let r = Rect::new(0.0, 137.0, 189.0, 911.0);
+        assert_eq!(below(r, 38.0), Some(r));
     }
 }
