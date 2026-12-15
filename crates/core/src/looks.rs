@@ -686,8 +686,8 @@ mod tests {
         assert_eq!(names(&s), ["Mine"], "never among the saved looks, so never in the file");
 
         // It can have a shortcut, kept with the others in [hotkeys].
-        run_with(&built_in, &mut s, &Op::Shortcut("presenter".into(), "ctrl+alt+cmd+9".into())).unwrap();
-        assert_eq!(entries_with(&built_in, &s, None)[0].shortcut.as_deref(), Some("ctrl+alt+cmd+9"));
+        run_with(&built_in, &mut s, &Op::Shortcut("presenter".into(), "ctrl+alt+shift+9".into())).unwrap();
+        assert_eq!(entries_with(&built_in, &s, None)[0].shortcut.as_deref(), Some("ctrl+alt+shift+9"));
         let mut w = Vec::new();
         assert_eq!(resolve_shortcuts_with(&built_in, &mut s, &mut w).len(), 1);
         assert!(w.is_empty(), "{w:?}");
@@ -709,19 +709,21 @@ mod tests {
         run(&mut s, &Op::Save("Film".into())).unwrap();
         assert!(entries(&s, None).iter().all(|e| e.shortcut.is_none()), "none by default");
         let set = |s: &mut Settings, name: &str, spec: &str| run(s, &Op::Shortcut(name.into(), spec.into()));
-        set(&mut s, "reading", "Ctrl+Alt+Cmd+1").unwrap();
-        assert_eq!(shortcut_of(&s, "Reading"), Some(format!("ctrl+alt+{}+1", crate::platform::CMD_MODIFIER).as_str()));
+        // Free on every platform: the Windows (Super) key is never free
+        // off the Mac, so these tests leave it out.
+        set(&mut s, "reading", "Ctrl+Alt+Shift+1").unwrap();
+        assert_eq!(shortcut_of(&s, "Reading"), Some("ctrl+alt+shift+1"));
         // Focal's own, the fixed lock shortcut, another look's.
         for taken in crate::platform::DEFAULT_HOTKEYS.iter().chain([&crate::platform::LOCK_HOTKEY]) {
             assert!(set(&mut s, "Film", taken).unwrap_err().contains("already"), "{taken}");
         }
-        assert!(set(&mut s, "Film", "ctrl+alt+cmd+1").unwrap_err().contains("shortcut for \"Reading\""));
+        assert!(set(&mut s, "Film", "ctrl+alt+shift+1").unwrap_err().contains("shortcut for \"Reading\""));
         assert!(set(&mut s, "Film", "ctrl+alt+hyper+1").is_err(), "not a shortcut");
-        assert!(set(&mut s, "Nope", "ctrl+alt+cmd+2").is_err());
+        assert!(set(&mut s, "Nope", "ctrl+alt+shift+2").is_err());
         assert_eq!(shortcut_of(&s, "Film"), None, "a refused shortcut leaves none");
         // Its own shortcut again is fine; "" clears it.
-        set(&mut s, "Reading", "ctrl+alt+cmd+1").unwrap();
-        set(&mut s, "Film", "ctrl+alt+cmd+2").unwrap();
+        set(&mut s, "Reading", "ctrl+alt+shift+1").unwrap();
+        set(&mut s, "Film", "ctrl+alt+shift+2").unwrap();
         set(&mut s, "Film", "").unwrap();
         assert_eq!(shortcut_of(&s, "Film"), None);
 
@@ -750,18 +752,15 @@ mod tests {
 
     #[test]
     fn shortcuts_in_the_file_are_checked_and_focals_own_come_first() {
-        let cmd = crate::platform::CMD_MODIFIER;
-        let text = format!(
-            "[hotkeys]\ntoggle = \"ctrl+alt+{cmd}+1\"\nlooks = {{ reading = \"ctrl+alt+{cmd}+1\", Film = \"ctrl+alt+{cmd}+2\", \"Gone\" = \"ctrl+alt+{cmd}+3\", Night = \"ctrl+alt+nope\" }}\n\n[[looks]]\nname = \"Reading\"\n[[looks]]\nname = \"Film\"\n[[looks]]\nname = \"Night\"\n"
-        );
-        let (s, r, w) = parse(&text).unwrap();
+        let text = "[hotkeys]\ntoggle = \"ctrl+alt+shift+1\"\nlooks = { reading = \"ctrl+alt+shift+1\", Film = \"ctrl+alt+shift+2\", \"Gone\" = \"ctrl+alt+shift+3\", Night = \"ctrl+alt+nope\" }\n\n[[looks]]\nname = \"Reading\"\n[[looks]]\nname = \"Film\"\n[[looks]]\nname = \"Night\"\n";
+        let (s, r, w) = parse(text).unwrap();
         assert_eq!(r.hotkeys.looks.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Film"]);
         assert_eq!(s.hotkeys.looks.keys().collect::<Vec<_>>(), ["Film"], "the ones that can't work are taken out");
         assert_eq!(w.len(), 3, "{w:?}");
         assert!(w.iter().any(|m| m.contains("\"Reading\"") && m.contains("already turns the blur on or off")), "{w:?}");
         assert!(r.hotkeys.toggle.is_some(), "Focal's own stays");
         // `[hotkeys.looks]` reads the same.
-        let (_, r, w) = parse(&format!("[hotkeys.looks]\nFilm = \"ctrl+alt+{cmd}+2\"\n\n[[looks]]\nname = \"Film\"\n")).unwrap();
+        let (_, r, w) = parse("[hotkeys.looks]\nFilm = \"ctrl+alt+shift+2\"\n\n[[looks]]\nname = \"Film\"\n").unwrap();
         assert!(w.is_empty() && r.hotkeys.looks.len() == 1, "{w:?}");
     }
 
@@ -789,7 +788,7 @@ mod tests {
         s.displays.blur_on = BlurOn::Chosen;
         s.displays.chosen = vec!["builtin".into(), "10ac-a0c4-1#2".into()];
         run(&mut s, &Op::Save("Desk \"two\"".into())).unwrap();
-        run(&mut s, &Op::Shortcut("Movie night".into(), "ctrl+alt+cmd+1".into())).unwrap();
+        run(&mut s, &Op::Shortcut("Movie night".into(), "ctrl+alt+shift+1".into())).unwrap();
         let text = set_all(crate::settings::DEFAULT_FILE, &s).unwrap();
         assert!(text.find("[guest_lock]").unwrap() < text.find("[[looks]]").unwrap(), "the looks come last:\n{text}");
         assert_eq!(text.matches("[[looks]]").count(), 2, "{text}");
@@ -906,7 +905,7 @@ blur = 20                   # light
         }
         let mut s = warm();
         run(&mut s, &Op::Save("Film".into())).unwrap();
-        run(&mut s, &Op::Shortcut("Film".into(), "ctrl+alt+cmd+1".into())).unwrap();
+        run(&mut s, &Op::Shortcut("Film".into(), "ctrl+alt+shift+1".into())).unwrap();
         let text = set_all(crate::settings::DEFAULT_FILE, &s).unwrap();
         let old: Old = toml::from_str(&text).expect("an older Focal still reads the file");
         assert_eq!((old.version, old.effect.blur, old.hotkeys.toggle.as_str()), (crate::settings::VERSION, 80, crate::platform::DEFAULT_HOTKEYS[0]));

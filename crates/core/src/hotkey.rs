@@ -269,6 +269,29 @@ mod tests {
     }
 
     #[test]
+    fn knows_the_systems_own_shortcuts_on_every_platform() {
+        let key = |text: &str| parse_hotkey(text).unwrap().unwrap();
+        // macOS: by exact modifiers. Focal's own style of shortcut is free.
+        for taken in ["cmd+space", "cmd+tab", "shift+cmd+4", "ctrl+left", "cmd+h", "alt+cmd+h", "ctrl+cmd+q", "alt+cmd+escape", "f11"] {
+            assert!(mac_reserved(&key(taken)).is_some(), "{taken}");
+        }
+        for free in ["ctrl+alt+cmd+h", "ctrl+alt+cmd+1", "ctrl+alt+shift+1", "f13"] {
+            assert!(mac_reserved(&key(free)).is_none(), "{free}");
+        }
+        // Windows and Linux: every Windows (Super) key shortcut, and the
+        // ones that switch and close windows.
+        for taken in ["win+d", "ctrl+alt+win+1", "alt+tab", "alt+f4", "ctrl+escape", "ctrl+alt+delete", "ctrl+c"] {
+            assert!(windows_reserved(&key(taken)).is_some(), "{taken}");
+        }
+        for taken in ["super+l", "ctrl+alt+super+1", "alt+tab", "alt+f4", "ctrl+alt+delete", "ctrl+q"] {
+            assert!(linux_reserved(&key(taken)).is_some(), "{taken}");
+        }
+        for free in ["ctrl+alt+shift+1", "ctrl+alt+shift+h", "ctrl+alt+r", "f13"] {
+            assert!(windows_reserved(&key(free)).is_none() && linux_reserved(&key(free)).is_none(), "{free}");
+        }
+    }
+
+    #[test]
     fn spec_round_trips() {
         for text in ["ctrl+alt+cmd+f", "ctrl+alt+cmd+comma", "shift+cmd+f13", "alt+cmd+space", "ctrl+cmd+;"] {
             let hk = parse_hotkey(text).unwrap().unwrap();
