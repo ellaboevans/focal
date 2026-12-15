@@ -31,6 +31,7 @@ pub const ID_PIN: u32 = 16;
 pub const ID_UNPIN_ALL: u32 = 17;
 pub const ID_LOCK: u32 = 18;
 pub const ID_CURTAIN: u32 = 19;
+pub const ID_SAVE_LOOK: u32 = 20;
 /// The first item of the Looks menu; the next look's is one more, and so on.
 pub const ID_LOOKS: u32 = 1000;
 
