@@ -10,6 +10,16 @@
     <description>New versions of Focal for the Mac</description>
     <language>en</language>
     <item>
+      <title>Focal 1.7.0</title>
+      <pubDate>Tue, 15 Dec 2026 15:31:41 GMT</pubDate>
+      <sparkle:version>252.1797347873</sparkle:version>
+      <sparkle:shortVersionString>1.7.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://tryfocal.elabo.me/changelog</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[<h2>Choose your screens, and a Guest Lock that holds the page</h2> <p>Blur only the screens you want, and lend a browser without lending the rest of it. On 1.5.0 or later, choose <b>Update to Focal 1.7.0…</b> in Focal's menu.</p> <h4>New</h4> <ul> <li><b>Choose which screens Focal blurs.</b> With more than one screen, <b>Blur on</b> in Settings › Displays (More settings on the Mac) offers <b>All screens</b>, as before; <b>Screen in use</b>, only the screen with the window you're using, so the blur follows you; or <b>I choose</b>, with a switch for each screen. Focal remembers your screens when you unplug them. Your phone's Displays card has the same choices, and so does the command line: <code>focal screens all</code>, <code>active</code> or <code>chosen</code>, and <code>focal screen 2 off</code>.</li> <li><b>Guest Lock keeps a browser on its page.</b> A locked browser's tabs and toolbar stay in view, but clicking a tab, <b>+</b>, the address bar or the menu asks for you. A link that opens a new window opens under the blur. <b>Strict</b> also blocks the shortcuts that leave the page: the address bar, other tabs, back and forward, history, downloads, bookmarks, saving, printing and developer tools. Find, zoom, reload, copy and paste and full screen still work.</li> <li><b>On the Mac,</b> this holds Chrome, Edge, Brave, Safari, Firefox, Opera, Vivaldi and Arc. When Focal has Accessibility (Strict asks for it), it finds exactly where the page starts, sidebars and vertical tabs included; without it, it covers a band along the top, tall enough for a bookmarks bar. The browser's menus in the menu bar still work.</li> </ul> <h4>Fixed</h4> <ul> <li><b>On the Mac,</b> during a Guest Lock, clicking the top of a locked window, such as a browser's tabs or the edge of a second locked window behind the first, asked for your password.</li> </ul>]]></description>
+      <enclosure url="https://github.com/ellaboevans/focal/releases/download/v1.7.0/Focal.dmg" length="7756935" type="application/octet-stream" sparkle:edSignature="i1W771GzzHk01/0c+ahcAoFru5YmQEWLsqsJIx1D76XDa7iYP7r7sRY4CM3X1UbSVcumQnvg/YJbbOblaEDDBg=="/>
+    </item>
+    <item>
       <title>Focal 1.6.0</title>
       <pubDate>Sat, 12 Dec 2026 18:35:59 GMT</pubDate>
       <sparkle:version>215.1797100091</sparkle:version>

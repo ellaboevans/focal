@@ -39,6 +39,7 @@ You can change every shortcut in Settings › Shortcuts.
 - **Hides while you drag a file.** The blur fades out when a drag starts, so you can see where to drop, and comes back when you let go. On Windows this works for any drag that shows an image.
 - **Two windows, sharp.** Put apps in an **app group** so their front windows stay sharp together, or **pin** one window so it stays sharp whatever app you use, until you unpin it or quit Focal.
 - **Ignored apps.** Apps that turn the blur off while they're in front. Finder (Mac) and File Explorer (Windows) are ignored by default.
+- **Which screens.** With more than one screen, **Blur on** in Settings › Displays (More settings on the Mac) chooses where the blur goes: **All screens** (the default), **Screen in use** (only the screen with the window you're using; the blur follows you), or **I choose**, with a switch for each screen. Focal remembers your screens when you unplug them. Guest Lock always covers every screen.
 - **Apps behind the blur.** A small glass strip on the blur lists each app with a window behind it; click one to bring it forward. It lists apps rather than window previews, because previews would need Screen Recording access. Turn it off in Settings › Displays or with `focal app-strip off`.
 - **Accessible.** VoiceOver and Narrator read every control. Focal follows Reduce Motion, and on the Mac switches to a tint when Reduce Transparency is on.
 
@@ -50,9 +51,10 @@ Hand your computer to someone for a film or a game and lock it to the windows yo
 
 - **Strict** also blocks the shortcuts and trackpad swipes that switch apps or open Mission Control or Spotlight. It needs Accessibility permission, which macOS asks for the first time; it's the only feature in Focal that needs a permission.
 - **Time limit:** when it runs out, the chosen windows are blurred too, until you unlock.
-- **Browsers:** for Chrome, Edge and Brave, **Open a Guest Window** opens one with none of your accounts, so a guest can't reach the sites you're signed in to.
+- **Browsers:** a locked browser window stays on its page. Its tabs, toolbar and any sidebar stay in view, but clicking them asks for Touch ID or your password; a link that opens a new window opens under the blur. This works for Chrome, Edge, Brave, Safari, Firefox, Opera, Vivaldi and Arc. With Accessibility on (Strict asks for it), Focal finds exactly where the page starts; without it, it covers a band along the top, tall enough for a bookmarks bar. Strict also blocks the shortcuts that leave the page (address bar, other tabs, back and forward, history, downloads, bookmarks, save, print, developer tools); find, zoom, reload, copy and paste and full screen still work. The browser's menus in the menu bar still work.
+- **Guest windows:** for Chrome, Edge and Brave, **Open a Guest Window** opens one with none of your accounts, so a guest can't reach the sites you're signed in to.
 
-**On Windows:** press Ctrl+Alt+Shift+L, or choose **Lock to This Window** in the tray menu. Unlock with Ctrl+Alt+Shift+L and Windows Hello (PIN, fingerprint or face); Focal won't lock until Windows Hello is set up, or to a window that runs as administrator. Win+L and signing back in also ends the lock. **Strict** blocks Alt+Tab, the Windows key and its shortcuts, Ctrl+Shift+Esc and Alt+F4, with no permission needed; Ctrl+Alt+Del always works. If Focal is ended during a lock, its helper, **Focal Guest Lock guard** in Task Manager, locks the PC. A four-finger swipe can show another desktop for about a second before the lock comes back. Choosing several windows, Guest windows for browsers and locking from a phone are Mac-only for now.
+**On Windows:** press Ctrl+Alt+Shift+L, or choose **Lock to This Window** in the tray menu. Unlock with Ctrl+Alt+Shift+L and Windows Hello (PIN, fingerprint or face); Focal won't lock until Windows Hello is set up, or to a window that runs as administrator. Win+L and signing back in also ends the lock. **Strict** blocks Alt+Tab, the Windows key and its shortcuts, Ctrl+Shift+Esc and Alt+F4, with no permission needed; Ctrl+Alt+Del always works. If Focal is ended during a lock, its helper, **Focal Guest Lock guard** in Task Manager, locks the PC. A locked Chrome, Edge or Brave window stays on its page, as on the Mac: clicking its tabs or toolbar asks for Windows Hello, a new window of it counts as outside the lock, and Strict also blocks the shortcuts that leave the page. A four-finger swipe can show another desktop for about a second before the lock comes back. Choosing several windows, Guest windows for browsers and locking from a phone are Mac-only for now.
 
 ## Control from your phone (beta)
 
@@ -82,6 +84,8 @@ focal mode deep               # ambient (gradient) or deep (everywhere)
 focal peek 3                  # see behind the blur for 3 seconds
 focal app-wide on             # every window of the app in use stays sharp
 focal app-strip on            # list the apps behind the blur
+focal screens active          # blur all screens, the screen in use, or the chosen ones
+focal screen 2 off            # choose a screen by number, name or key (on, off, toggle)
 focal pin                     # keep the window in front sharp (unpin, pin toggle, unpin all)
 focal lock                    # Guest Lock to the window in front and the pinned windows
 focal phone on                # turn on control from your phone
