@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
+use focal_core::looks;
 use focal_core::settings::{self, BlurOn, ClickAction, DisplayMode, Edge, Reveal, ScreenCorner, Settings, SettingsFile, Texture};
 use slint::platform::Key;
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -51,6 +52,18 @@ slint::slint! {
         name: string,
         detail: string,
         on: bool,
+    }
+
+    // A saved look as the Saved looks page lists it.
+    export struct LookView {
+        name: string,
+        // In use, and its shortcut, as words ("" for neither).
+        detail: string,
+        active: bool,
+        // One of Focal's own: it can be applied, not changed.
+        built-in: bool,
+        // Its shortcut as the button shows it ("None" for none).
+        shortcut: string,
     }
 
     // A paired phone as the Phone page lists it.
@@ -316,6 +329,14 @@ slint::slint! {
         in property <[PhoneDevice]> phone-devices;
         in property <bool> phone-rule-left;
         in property <bool> phone-busy;
+        // SAVED LOOKS: every look; the one whose options are open, the one
+        // being renamed (-1: none), whether a new one is being named, and
+        // what the last change did or why it couldn't.
+        in property <[LookView]> looks;
+        in-out property <int> look-open: -1;
+        in-out property <int> look-renaming: -1;
+        in-out property <bool> look-naming;
+        in property <string> looks-note;
         // SHORTCUTS: the five in order, and which one is listening (-1: none).
         in property <[string]> shortcuts;
         in-out property <int> recording: -1;
@@ -362,8 +383,11 @@ slint::slint! {
         callback open-sign-in-options();
         callback displays-shown();
         callback choose-screen(int, bool);
+        // "apply", "update", "delete", "rename", "save" or "clear-shortcut";
+        // the look's place in the list (-1 for a new one); a name.
+        callback look-op(string, int, string);
 
-        property <[string]> pages: ["Look", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Apps", "General", "Phone", "Guest Lock", "About"];
+        property <[string]> pages: ["Look", "Saved looks", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Apps", "General", "Phone", "Guest Lock", "About"];
 
         keys := FocusScope {
             key-pressed(event) => {
@@ -392,10 +416,10 @@ slint::slint! {
                         chosen => {
                             root.page = i;
                             root.recording = -1;
-                            if i == 2 { root.displays-shown(); }
-                            if i == 5 { root.refresh-running(); }
-                            if i == 7 { root.phone-shown(); }
-                            if i == 8 { root.lock-shown(); }
+                            if i == 3 { root.displays-shown(); }
+                            if i == 6 { root.refresh-running(); }
+                            if i == 8 { root.phone-shown(); }
+                            if i == 9 { root.lock-shown(); }
                         }
                     }
                     Rectangle {}
@@ -450,6 +474,134 @@ slint::slint! {
                     }
 
                     if root.page == 1: Page {
+                        heading: "Saved looks";
+                        Card {
+                            title: "SAVED LOOKS";
+                            note: root.looks-note;
+                            Text {
+                                text: "A look keeps the blur, tint, texture and dark mode look, the gradient, which screens are blurred, app-wide focus and the app strip under one name, to switch to in one click. Ignored apps, groups, pins, shortcuts and Guest Lock stay as they are.";
+                                font-size: 12px;
+                                opacity: 0.7;
+                                wrap: word-wrap;
+                            }
+                            if root.looks.length == 0: Text {
+                                text: "No saved looks yet. Set Focal up as you like it, then save it here.";
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                            for look[i] in root.looks: VerticalLayout {
+                                if root.look-renaming != i: Row {
+                                    title: (look.active ? "✓  " : "") + look.name;
+                                    detail: look.detail;
+                                    Button {
+                                        text: "Apply";
+                                        enabled: !look.active;
+                                        accessible-label: look.active ? "Apply the look " + look.name + ", in use now" : "Apply the look " + look.name;
+                                        clicked => { root.look-op("apply", i, ""); }
+                                    }
+                                    Button {
+                                        text: root.look-open == i ? "Fewer" : "More";
+                                        accessible-label: (root.look-open == i ? "Fewer options for the look " : "More options for the look ") + look.name;
+                                        clicked => {
+                                            root.look-open = root.look-open == i ? -1 : i;
+                                            root.look-renaming = -1;
+                                            root.recording = -1;
+                                        }
+                                    }
+                                }
+                                if root.look-renaming == i: Row {
+                                    title: "Rename " + look.name;
+                                    rename := LineEdit {
+                                        width: 220px;
+                                        text: look.name;
+                                        accessible-label: "New name for the look " + look.name;
+                                        init => { self.focus(); self.select-all(); }
+                                        accepted => { root.look-op("rename", i, self.text); }
+                                    }
+                                    Button {
+                                        text: "Save";
+                                        accessible-label: "Save the new name";
+                                        clicked => { root.look-op("rename", i, rename.text); }
+                                    }
+                                    Button {
+                                        text: "Cancel";
+                                        accessible-label: "Cancel renaming " + look.name;
+                                        clicked => { root.look-renaming = -1; }
+                                    }
+                                }
+                                if root.look-open == i: VerticalLayout {
+                                    padding-left: 20px;
+                                    padding-bottom: 6px;
+                                    ShortcutRow {
+                                        title: "Switch to " + look.name;
+                                        detail: "Shortcut";
+                                        shortcut: look.shortcut;
+                                        recording: root.recording == 100 + i;
+                                        record => {
+                                            root.recording = root.recording == 100 + i ? -1 : 100 + i;
+                                            keys.focus();
+                                        }
+                                        clear => {
+                                            root.recording = -1;
+                                            root.look-op("clear-shortcut", i, "");
+                                        }
+                                    }
+                                    if !look.built-in: HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: end;
+                                        Button {
+                                            text: "Update";
+                                            accessible-label: "Update the look " + look.name;
+                                            accessible-description: "Saves the settings in use now into this look";
+                                            clicked => { root.look-op("update", i, ""); }
+                                        }
+                                        Button {
+                                            text: "Rename";
+                                            accessible-label: "Rename the look " + look.name;
+                                            clicked => { root.look-renaming = i; }
+                                        }
+                                        Button {
+                                            text: "Delete";
+                                            accessible-label: "Delete the look " + look.name;
+                                            clicked => { root.look-op("delete", i, ""); }
+                                        }
+                                    }
+                                }
+                            }
+                            if !root.look-naming: HorizontalLayout {
+                                alignment: start;
+                                padding-top: 8px;
+                                Button {
+                                    text: "Save Current Look…";
+                                    accessible-description: "Asks for a name, then saves the settings in use now as a look";
+                                    clicked => { root.look-naming = true; }
+                                }
+                            }
+                            if root.look-naming: Row {
+                                title: "Name";
+                                name-field := LineEdit {
+                                    width: 220px;
+                                    placeholder-text: "Name this look";
+                                    accessible-label: "Name of the new look";
+                                    init => { self.focus(); }
+                                    accepted => { root.look-op("save", -1, self.text); }
+                                }
+                                Button {
+                                    text: "Save";
+                                    primary: true;
+                                    accessible-label: "Save the look";
+                                    clicked => { root.look-op("save", -1, name-field.text); }
+                                }
+                                Button {
+                                    text: "Cancel";
+                                    accessible-label: "Cancel saving a look";
+                                    clicked => { root.look-naming = false; }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.page == 2: Page {
                         heading: "Gradient and texture";
                         Card {
                             title: "GRADIENT";
@@ -470,7 +622,7 @@ slint::slint! {
                         }
                     }
 
-                    if root.page == 2: Page {
+                    if root.page == 3: Page {
                         heading: "Displays";
                         Card {
                             title: "SCREENS";
@@ -522,7 +674,7 @@ slint::slint! {
                         }
                     }
 
-                    if root.page == 3: Page {
+                    if root.page == 4: Page {
                         heading: "Gestures";
                         Card {
                             title: "THE DESKTOP";
@@ -552,7 +704,7 @@ slint::slint! {
                         }
                     }
 
-                    if root.page == 4: Page {
+                    if root.page == 5: Page {
                         heading: "Shortcuts";
                         Card {
                             title: "SHORTCUTS";
@@ -579,7 +731,7 @@ slint::slint! {
                         }
                     }
 
-                    if root.page == 5: Page {
+                    if root.page == 6: Page {
                         heading: "Apps";
                         Card {
                             title: "IGNORED APPS";
@@ -682,7 +834,7 @@ slint::slint! {
                         }
                     }
 
-                    if root.page == 6: Page {
+                    if root.page == 7: Page {
                         heading: "General";
                         Card {
                             title: "GENERAL";
@@ -704,7 +856,7 @@ slint::slint! {
                         }
                     }
 
-                    if root.page == 7: Page {
+                    if root.page == 8: Page {
                         heading: "Phone";
                         Card {
                             title: "CONTROL FROM YOUR PHONE";
@@ -830,7 +982,7 @@ slint::slint! {
                         }
                     }
 
-                    if root.page == 8: Page {
+                    if root.page == 9: Page {
                         heading: "Guest Lock";
                         Card {
                             title: "GUEST LOCK";
@@ -881,7 +1033,7 @@ slint::slint! {
                         }
                     }
 
-                    if root.page == 9: Page {
+                    if root.page == 10: Page {
                         heading: "About";
                         Card {
                             title: "FOCAL";
@@ -916,6 +1068,12 @@ const DARK_LOOK_LIGHT: &str = "Editing the light mode look";
 const RESET_WAIT: Duration = Duration::from_secs(3);
 /// Changes are written this long after the last one, so a slider drag
 /// writes the file a few times a second rather than at every step.
+/// The Saved looks and Displays pages' places in the list.
+const PAGE_LOOKS: i32 = 1;
+const PAGE_DISPLAYS: i32 = 3;
+/// A look's shortcut is recorded as `LOOK_SHORTCUTS` plus its place in
+/// the list, so it can't be mistaken for one of Focal's own five.
+const LOOK_SHORTCUTS: i32 = 100;
 const WRITE_DELAY: Duration = Duration::from_millis(120);
 const POLL: Duration = Duration::from_millis(300);
 const CARDS: [&str; 3] = ["look", "gradient", "texture"];
@@ -974,8 +1132,9 @@ impl GroupRow {
     }
 }
 
-/// Open the settings window, or bring the open one to the front.
-pub fn run() {
+/// Open the settings window, or bring the open one to the front. `page`:
+/// "looks" opens a new one on the Saved looks page.
+pub fn run(page: Option<&str>) {
     if let Ok(open) = unsafe { FindWindowW(None, WINDOW_TITLE) } {
         unsafe {
             if IsIconic(open).as_bool() {
@@ -985,18 +1144,21 @@ pub fn run() {
         }
         return;
     }
-    if let Err(e) = show() {
+    if let Err(e) = show(page) {
         log::error!("the settings window could not open: {e}");
     }
 }
 
-fn show() -> Result<(), slint::PlatformError> {
+fn show(page: Option<&str>) -> Result<(), slint::PlatformError> {
     let file = SettingsFile::new(settings::default_path());
     let (current, _) = focal_core::controller::load(&file);
     let prefs = Preferences::new();
     let dark = prefs.environment().dark;
     let ui = SettingsWindow::new()?;
     ui.set_version(env!("CARGO_PKG_VERSION").into());
+    if page == Some("looks") {
+        ui.set_page(PAGE_LOOKS);
+    }
     let mut tints: Vec<SharedString> = vec!["Accent colour".into()];
     tints.extend(PRESETS.iter().map(|(name, _)| SharedString::from(capitalise(name))));
     tints.push("Custom".into());
@@ -1053,6 +1215,25 @@ fn connect(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         next.displays.start_choosing(s.current.displays.blur_on, &keys(&s.screens));
         drop(s);
         commit(&ui, &st, next);
+    });
+
+    let weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_look_op(move |op: SharedString, index: i32, text: SharedString| {
+        let Some(ui) = weak.upgrade() else { return };
+        let name = || look_name(&st.borrow().current, index);
+        let op = match op.as_str() {
+            "save" => Some(looks::Op::Save(text.to_string())),
+            "apply" => name().map(looks::Op::Apply),
+            "update" => name().map(looks::Op::Update),
+            "delete" => name().map(looks::Op::Delete),
+            "rename" => name().map(|from| looks::Op::Rename(from, text.to_string())),
+            "clear-shortcut" => name().map(|n| looks::Op::Shortcut(n, "none".into())),
+            _ => None,
+        };
+        if let Some(op) = op {
+            run_look(&ui, &st, &op);
+        }
     });
 
     let weak = ui.as_weak();
@@ -1114,9 +1295,18 @@ fn connect(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
                 ui.set_shortcut_error("".into());
                 true
             }
+            Captured::Invalid(why) if index >= LOOK_SHORTCUTS => {
+                ui.set_looks_note(why.into());
+                false
+            }
             Captured::Invalid(why) => {
                 ui.set_shortcut_error(why.into());
                 false
+            }
+            Captured::Spec(spec) if index >= LOOK_SHORTCUTS => {
+                let Some(name) = look_name(&st.borrow().current, index - LOOK_SHORTCUTS) else { return true };
+                // Refused (another shortcut has it): keep listening.
+                run_look(&ui, &st, &looks::Op::Shortcut(name, spec))
             }
             Captured::Spec(spec) => {
                 ui.set_shortcut_error("".into());
@@ -1236,7 +1426,7 @@ fn external_changes(ui: &SettingsWindow, state: &Rc<RefCell<State>>, rx: &Receiv
     }
     // Screens plugged in or out while Displays is open: about once a second.
     s.polls = s.polls.wrapping_add(1);
-    if ui.get_page() == 2 && s.polls.is_multiple_of(3) {
+    if ui.get_page() == PAGE_DISPLAYS && s.polls.is_multiple_of(3) {
         refresh_screens(ui, &mut s);
     }
 }
@@ -1284,7 +1474,56 @@ fn screen_rows(screens: &[focal_core::Display], chosen: &[String]) -> (Vec<Scree
 }
 
 /// Show the settings in every control.
+/// The looks as the Saved looks page lists them, the one in use ticked.
+fn look_rows(current: &Settings) -> Vec<LookView> {
+    let active = looks::active(current);
+    looks::entries(current, active.as_deref())
+        .into_iter()
+        .map(|l| {
+            let shortcut = l.shortcut.as_deref().map(shortcut_text).filter(|t| t != "None");
+            let detail = [l.active.then(|| "In use".to_string()), l.built_in.then(|| "Built in".to_string()), shortcut.clone()];
+            LookView {
+                name: l.name.into(),
+                detail: detail.into_iter().flatten().collect::<Vec<_>>().join(" · ").into(),
+                active: l.active,
+                built_in: l.built_in,
+                shortcut: shortcut.unwrap_or_else(|| "None".into()).into(),
+            }
+        })
+        .collect()
+}
+
+/// The name of the look at `index` in the list.
+fn look_name(current: &Settings, index: i32) -> Option<String> {
+    let index = usize::try_from(index).ok()?;
+    looks::entries(current, None).into_iter().nth(index).map(|l| l.name)
+}
+
+/// Do `op` to the settings, as the panel's controls do: applied and saved
+/// at once. The note says what was done, or why not. `true`: it was done.
+fn run_look(ui: &SettingsWindow, state: &Rc<RefCell<State>>, op: &looks::Op) -> bool {
+    let mut next = state.borrow().current.clone();
+    match looks::run(&mut next, op) {
+        Ok(done) => {
+            log::info!("look: {done}");
+            ui.set_looks_note(done.into());
+            ui.set_look_naming(false);
+            ui.set_look_renaming(-1);
+            if matches!(op, looks::Op::Delete(_)) {
+                ui.set_look_open(-1);
+            }
+            commit(ui, state, next);
+            true
+        }
+        Err(why) => {
+            ui.set_looks_note(why.into());
+            false
+        }
+    }
+}
+
 fn push(ui: &SettingsWindow, s: &State) {
+    ui.set_looks(ModelRc::new(VecModel::from(look_rows(&s.current))));
     let view = s.current.editing_view(s.dark);
     let e = &view.effect;
     ui.set_blur(e.blur as f32);
@@ -1779,6 +2018,25 @@ mod tests {
         assert_eq!(time_limit_choices(60).1, 2);
         let (names, index) = time_limit_choices(45);
         assert_eq!((names.len(), index, names[4].as_str()), (5, 4, "45 minutes"));
+    }
+
+    #[test]
+    fn saved_looks_are_listed_with_the_one_in_use_ticked() {
+        let mut s = Settings::default();
+        assert!(look_rows(&s).is_empty(), "Focal ships with no looks");
+        looks::run(&mut s, &looks::Op::Save("Reading".into())).unwrap();
+        s.effect.blur = 20;
+        looks::run(&mut s, &looks::Op::Save("Film".into())).unwrap();
+        looks::run(&mut s, &looks::Op::Shortcut("Film".into(), "ctrl+alt+shift+1".into())).unwrap();
+        let rows = look_rows(&s);
+        assert_eq!(rows.iter().map(|r| r.name.to_string()).collect::<Vec<_>>(), ["Reading", "Film"]);
+        assert!(!rows[0].active && rows[1].active, "the settings match Film");
+        assert_eq!(rows[0].shortcut, "None");
+        assert_eq!(rows[0].detail, "");
+        assert_eq!(rows[1].detail.to_string(), format!("In use · {}", shortcut_text("ctrl+alt+shift+1")));
+        assert_eq!(look_name(&s, 1).as_deref(), Some("Film"));
+        assert_eq!(look_name(&s, 2), None);
+        assert_eq!(look_name(&s, -1), None);
     }
 
     #[test]

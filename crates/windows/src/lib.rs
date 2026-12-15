@@ -28,9 +28,10 @@ mod windowlist;
 
 pub use app::run;
 
-/// The settings window, run as `focal.exe --settings`.
-pub fn settings() {
-    settings_window::run();
+/// The settings window, run as `focal.exe --settings`, or `--settings
+/// looks` to open on the Saved looks page.
+pub fn settings(page: Option<&str>) {
+    settings_window::run(page);
 }
 
 /// `focal.exe --firewall add|remove`, which the Phone page runs with

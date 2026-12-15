@@ -21,9 +21,10 @@ fn main() {
         focal_macos::lock_guard();
     }
     #[cfg(windows)]
-    if args.len() == 1 && args[0] == "--settings" {
+    // `--settings looks` opens it on the Saved looks page.
+    if (1..=2).contains(&args.len()) && args[0] == "--settings" {
         logger::init();
-        focal_windows::settings();
+        focal_windows::settings(args.get(1).map(String::as_str));
         return;
     }
     // Run with administrator rights by the Phone page (ADR-037).

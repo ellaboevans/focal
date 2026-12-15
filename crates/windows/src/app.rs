@@ -349,16 +349,7 @@ impl Controller {
             Action::SetLaunchAtLogin(on) => login::set(on),
             // The window runs in a process of its own (settings_window.rs);
             // a second one only brings the first to the front.
-            Action::OpenSettings => {
-                // Let it come in front of whatever is in front now.
-                unsafe {
-                    let _ = AllowSetForegroundWindow(ASFW_ANY);
-                }
-                let opened = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("--settings").spawn());
-                if let Err(e) = opened {
-                    log::error!("could not open the settings window: {e}");
-                }
-            }
+            Action::OpenSettings => open_settings(None),
             Action::CheckForUpdates => crate::updater::check_now(),
             Action::LockStarted(strength) => self.lock_started(strength),
             Action::VerifyOwner => owner::verify(self.main, WM_OWNER),
@@ -721,9 +712,9 @@ impl Controller {
     }
 
     /// The tray menu's Looks: each look, ticked if the settings match it,
-    /// with its shortcut. (Saving one needs a name: `focal look save
-    /// <name>`, or a paired phone.) Not during a guest lock, which holds
-    /// the settings.
+    /// with its shortcut, then Save Current Look…, which opens Settings on
+    /// the Saved looks page to ask for a name. Not during a guest lock,
+    /// which holds the settings.
     fn looks_menu(&self, status: &focal_core::Status) -> Item {
         let looks = focal_core::looks::entries(self.engine.settings(), status.look.as_deref());
         let mut items: Vec<Item> = looks
@@ -745,6 +736,8 @@ impl Controller {
         if items.is_empty() {
             items.push(Item::Text("No Saved Looks".into()));
         }
+        items.push(Item::Separator);
+        items.push(Item::Action { id: tray::ID_SAVE_LOOK, label: "Save Current Look…".into(), enabled: true, checked: false });
         Item::Menu { label: "Looks".into(), items, enabled: !status.locked }
     }
 
@@ -761,6 +754,7 @@ impl Controller {
             tray::ID_PIN => self.handle(Command::TogglePinFocused, Source::Menu),
             tray::ID_UNPIN_ALL => self.handle(Command::UnpinAll, Source::Menu),
             tray::ID_LOCK => self.handle(Command::Lock, Source::Menu),
+            tray::ID_SAVE_LOOK => open_settings(Some("looks")),
             tray::ID_CURTAIN => self.handle(Command::Curtain(focal_core::remote::Switch::Toggle), Source::Menu),
             tray::ID_LOGIN => {
                 let next = !self.engine.settings().general.launch_at_login;
@@ -1983,5 +1977,19 @@ pub fn run(url: Option<String>) {
     log::info!("quit: done");
     unsafe {
         let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0);
+    }
+}
+
+/// Open the settings window, in a process of its own (settings_window.rs);
+/// a second one only brings the first to the front. `page`: "looks" opens
+/// it on the Saved looks page.
+fn open_settings(page: Option<&str>) {
+    // Let it come in front of whatever is in front now.
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    let opened = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("--settings").args(page).spawn());
+    if let Err(e) = opened {
+        log::error!("could not open the settings window: {e}");
     }
 }
