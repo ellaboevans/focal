@@ -371,6 +371,7 @@ impl Controller {
                 log::info!("quit");
                 crate::updater::stop();
                 self.phone.flush();
+                log::debug!("quit: updates stopped, phones saved");
                 unsafe { PostQuitMessage(0) };
             }
         }
@@ -1882,5 +1883,14 @@ pub fn run(url: Option<String>) {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+    }
+    // Everything of Focal's is saved and closed by now. Ending the process
+    // here skips the libraries' own shutdown (WinSparkle, WinRT), which
+    // runs under the loader lock: a quit once hung there with one thread
+    // left, still holding the shortcuts and the command pipe, so a new
+    // Focal started without them and an update couldn't replace focal.exe.
+    log::info!("quit: done");
+    unsafe {
+        let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0);
     }
 }

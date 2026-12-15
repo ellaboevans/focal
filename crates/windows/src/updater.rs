@@ -260,12 +260,23 @@ pub fn check_now() {
     }
 }
 
-/// Before Focal quits: let WinSparkle finish (it waits for its threads).
+/// Before Focal quits: let WinSparkle finish (it waits for its threads),
+/// for up to `STOP_WAIT`. A check or download still under way can keep it
+/// longer; quitting doesn't wait for that.
 pub fn stop() {
-    if let Some(s) = SPARKLE.get().and_then(Option::as_ref) {
-        unsafe { (s.cleanup)() };
+    let Some(s) = SPARKLE.get().and_then(Option::as_ref) else { return };
+    let cleanup = s.cleanup;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let started = std::thread::Builder::new().name("focal-updates-stop".into()).spawn(move || {
+        unsafe { cleanup() };
+        let _ = tx.send(());
+    });
+    if started.is_err() || rx.recv_timeout(STOP_WAIT).is_err() {
+        log::warn!("updates: WinSparkle didn't finish within {} s; quitting anyway", STOP_WAIT.as_secs());
     }
 }
+
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// GET `url` over HTTPS with Windows' own HTTP stack, as text. Small
 /// files only: the feed.
