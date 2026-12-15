@@ -57,6 +57,20 @@ pub fn locked() -> bool {
     LOCKED.get()
 }
 
+thread_local! {
+    /// The blur goes in front of every ordinary window when its plan says
+    /// `below: None`: during a guest lock, and under the privacy curtain
+    /// (`Plan::curtain`). Apart from `LOCKED`: the curtain lets clicks
+    /// through, as the blur normally does.
+    static ON_TOP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Put overlays with no window to go below in front of every ordinary
+/// window (`true`), or just above the desktop.
+pub fn set_on_top(on: bool) {
+    ON_TOP.set(on);
+}
+
 /// Guest Lock (ADR-038): during a lock the overlays take every click (and
 /// each asks for the owner) instead of letting it through. A layered
 /// window with `WS_EX_TRANSPARENT` passes clicks on whatever its hit test
@@ -381,6 +395,8 @@ pub struct Overlay {
     look: Cell<Option<Look>>,
     level: Cell<f32>,
     denied: Cell<bool>,
+    /// The effect last set, kept while it fades out.
+    kept: Cell<Option<(EffectParams, Rgb)>>,
 }
 
 impl Overlay {
@@ -485,10 +501,12 @@ impl Overlay {
             look: Cell::new(None),
             level: Cell::new(0.0),
             denied: Cell::new(false),
+            kept: Cell::new(None),
         })
     }
 
     pub fn set_effect(&self, e: &EffectParams, accent: Rgb) {
+        self.kept.set(Some((*e, accent)));
         let color = match e.tint {
             TintColor::Accent => accent,
             TintColor::Rgb(c) => c,
@@ -631,7 +649,7 @@ impl Overlay {
     /// (the app strip) may sit between the two.
     pub fn place(&self, below: Option<u64>, between: &[HWND]) -> Placed {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-        if below.is_none() && locked() {
+        if below.is_none() && ON_TOP.get() {
             return self.place_on_top(between);
         }
         let after = match below {
@@ -840,6 +858,14 @@ impl DisplayOverlays {
                 o.set_alpha(0.0);
                 continue;
             }
+            // A slot fading out keeps the look it had, as it keeps its
+            // holes: the curtain or a lock fades out as itself, not as the
+            // weaker blur that follows it.
+            let (effect, accent) = match o.kept.get() {
+                Some(look) if !v.tracks => look,
+                _ => (*effect, accent),
+            };
+            let effect = &effect;
             o.set_effect(effect, accent);
             if v.tracks {
                 o.set_holes(mask);

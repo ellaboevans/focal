@@ -1,11 +1,13 @@
 //! The parts of the app controller that are the same on every platform:
 //! timings, what the panel and commands remember to turn back on, how
-//! requests from URLs and the command line become commands, the no-window
-//! grace period, and loading and saving settings. The adapter keeps only
-//! what needs the OS: timers, windows, drawing and menus.
+//! requests from URLs and the command line become commands, how each
+//! display's change is animated, the no-window grace period, and loading
+//! and saving settings. The adapter keeps only what needs the OS: timers,
+//! windows, drawing and menus.
 
 use crate::command::{Command, Suspension};
 use crate::engine::{Engine, Status};
+use crate::plan::Plan;
 use crate::remote::{Edit, Last, Switch};
 use crate::settings::{self, Edge, Effect, Resolved, Settings, SettingsFile};
 
@@ -25,6 +27,39 @@ pub const FRAME: f64 = 1.0 / 120.0;
 pub const NO_WINDOW_GRACE: f64 = 0.3;
 /// The cursor reveal takes at least this long (s), so the sweep shows.
 pub const REVEAL_TIME: f64 = 0.55;
+/// While the privacy curtain is up, look at the windows this often (s). A
+/// window that comes forward (a click passes through the blur, an app
+/// opens one) lands in front of it; each look puts the curtain back on top.
+/// A look is a round trip to the window server off the main thread, 1 to
+/// 2 ms on the Mac (S2), as a guest lock's watch.
+pub const CURTAIN_WATCH: f64 = 0.1;
+
+/// How a display's overlay goes to its new target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transition {
+    /// How long a full change takes (s); 0: at once.
+    pub seconds: f64,
+    /// Grow or shrink from the pointer (the cursor reveal) instead of fading.
+    pub sweep: bool,
+}
+
+/// How a display's overlay changes for `plan`, on every platform.
+/// `cursor`: the reveal from the pointer is chosen (and motion isn't
+/// reduced). `shows_or_hides`: the overlay appears or goes, rather than
+/// moving between windows.
+///
+/// The privacy curtain comes up at once, under about a frame: no fade and
+/// no sweep, whatever the settings say. Taking it down is the plan after
+/// it, which changes as the blur always does: a fade, or with the cursor
+/// reveal a sweep (taking at least `REVEAL_TIME`, so it can be seen) where
+/// the blur goes away entirely.
+pub fn transition(plan: &Plan, cursor: bool, shows_or_hides: bool) -> Transition {
+    if plan.curtain {
+        return Transition { seconds: 0.0, sweep: false };
+    }
+    let fade = f64::from(plan.effect.fade_ms) / 1000.0;
+    if cursor && shows_or_hides { Transition { seconds: fade.max(REVEAL_TIME), sweep: true } } else { Transition { seconds: fade, sweep: false } }
+}
 
 /// The gradient edge and monochrome amount to restore when the panel or a
 /// command turns them back on.
@@ -107,6 +142,9 @@ pub fn ignore_frontmost(status: &Status, settings: &Settings, switch: Switch) ->
 /// A peek asked for by URL or command line: the command to start it. The
 /// adapter ends it after the requested time with `Resume(Peek)`.
 pub fn start_peek(engine: &Engine) -> Result<Command, String> {
+    if engine.curtain() {
+        return Err("everything is hidden; take the curtain down to see what's behind it".into());
+    }
     if !engine.enabled() {
         return Err("the blur is off, so there is nothing to peek behind".into());
     }
@@ -250,6 +288,7 @@ mod tests {
             focused_pinned: false,
             pins: 0,
             locked: false,
+            curtain: false,
             displays: Vec::new(),
             active_display: None,
         }
@@ -364,5 +403,29 @@ mod tests {
         assert_eq!(start_peek(&engine), Ok(Command::Suspend(Suspension::Peek)));
         engine.handle(Command::Off, crate::command::Source::Cli);
         assert!(start_peek(&engine).is_err());
+        engine.handle(Command::On, crate::command::Source::Cli);
+        engine.handle(Command::Curtain(Switch::On), crate::command::Source::Cli);
+        assert!(start_peek(&engine).unwrap_err().contains("curtain"), "nothing to peek behind the curtain");
+    }
+
+    #[test]
+    fn the_curtain_comes_up_at_once_and_goes_as_the_blur_does() {
+        let (s, r, _) = settings::parse("[effect]\nfade_ms = 400\n").unwrap();
+        let mut engine = Engine::new(s, r);
+        engine.observe(crate::geometry::Snapshot {
+            displays: vec![crate::geometry::Display::new(1, crate::geometry::Rect::new(0.0, 0.0, 800.0, 600.0))],
+            ..Default::default()
+        });
+        let fade = Transition { seconds: 0.4, sweep: false };
+        assert_eq!(transition(&engine.plan(), false, true), fade);
+        assert_eq!(transition(&engine.plan(), true, true), Transition { seconds: REVEAL_TIME, sweep: true }, "the cursor reveal");
+        assert_eq!(transition(&engine.plan(), true, false), fade, "between windows it always fades");
+        engine.handle(Command::Curtain(Switch::On), crate::command::Source::Hotkey);
+        let up = engine.plan();
+        for (cursor, shows) in [(false, true), (true, true), (true, false)] {
+            assert_eq!(transition(&up, cursor, shows), Transition { seconds: 0.0, sweep: false }, "no fade, no sweep");
+        }
+        engine.handle(Command::Curtain(Switch::Off), crate::command::Source::Hotkey);
+        assert_eq!(transition(&engine.plan(), false, false), fade, "down: the usual fade");
     }
 }

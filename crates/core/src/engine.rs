@@ -1,13 +1,15 @@
 //! The state machine (docs/08 §8.5): Off, On, Suspended (peeking is a
-//! suspension). No modes yet. The adapter feeds it commands and screen
-//! observations, carries out the actions it returns, and renders `plan()`.
+//! suspension). Over all of them, two states that cover the screen: a guest
+//! lock (ADR-038) and the privacy curtain. The adapter feeds it commands
+//! and screen observations, carries out the actions it returns, and
+//! renders `plan()`.
 
 use std::collections::BTreeSet;
 
 use crate::command::{Command, Source, Suspension};
 use crate::geometry::{App, Snapshot, WindowId};
 use crate::lock::{GuestLock, Strength, Summary};
-use crate::plan::{Bypass, Environment, Plan, plan_locked, plan_locked_under, plan_with_pins};
+use crate::plan::{Bypass, Environment, Plan, plan_curtain, plan_locked, plan_locked_under, plan_with_pins};
 use crate::settings::{Resolved, ResolvedHotkeys, Settings};
 
 /// Side effects the adapter must carry out.
@@ -29,6 +31,10 @@ pub enum Action {
     LockStarted(Strength),
     /// The guest lock ended: take the barrier down.
     LockEnded(Summary),
+    /// The privacy curtain went up (`true`) or came down: the plan says
+    /// what to draw; this is for what goes with it (close the panel, keep
+    /// the blur in front of new windows, tell VoiceOver).
+    Curtain(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +52,8 @@ pub struct Status {
     pub pins: usize,
     /// Locked to chosen windows (Guest Lock, ADR-038).
     pub locked: bool,
+    /// The privacy curtain is up: every display is covered.
+    pub curtain: bool,
     /// The connected screens, and the one with the window in use.
     pub displays: Vec<crate::geometry::Display>,
     pub active_display: Option<crate::geometry::DisplayId>,
@@ -64,6 +72,9 @@ pub struct Engine {
     pins: Vec<(WindowId, i32)>,
     /// Guest Lock (ADR-038). Never saved.
     lock: GuestLock,
+    /// The privacy curtain is up (`plan_curtain`). Never saved: a restart
+    /// starts with it down.
+    curtain: bool,
     /// The adapter can put up a barrier and verify the owner. Without
     /// both, a lock would refuse every command and stop nothing.
     can_lock: bool,
@@ -99,6 +110,7 @@ impl Engine {
             environment: Environment::default(),
             pins: Vec::new(),
             lock: GuestLock::default(),
+            curtain: false,
             can_lock: false,
             lock_under: false,
             strict_available: false,
@@ -201,6 +213,11 @@ impl Engine {
         self.enabled && self.suspensions.is_empty()
     }
 
+    /// Whether the privacy curtain is up.
+    pub fn curtain(&self) -> bool {
+        self.curtain
+    }
+
     pub fn observe(&mut self, snapshot: Snapshot) {
         self.snapshot = snapshot;
     }
@@ -263,6 +280,13 @@ impl Engine {
             };
             p.effect = crate::lock::effect(p.effect);
             p
+        } else if self.curtain {
+            // The privacy curtain: every display, whatever is in front and
+            // whatever the blur was doing. Peeks, file drags and Mission
+            // Control don't open it. Displays changing don't either: the
+            // overlays already up keep covering until the new ones are.
+            let paused = self.suspensions.iter().any(|s| matches!(s, Suspension::Sleep | Suspension::SessionInactive));
+            plan_curtain(settings, resolved, &self.snapshot, !paused)
         } else {
             let pins: Vec<WindowId> = self.pins.iter().map(|(id, _)| *id).collect();
             plan_with_pins(settings, resolved, &self.snapshot, &pins, self.active())
@@ -281,6 +305,7 @@ impl Engine {
             focused_pinned: self.snapshot.focused_window().is_some_and(|w| self.is_pinned(w.id)),
             pins: self.pins.len(),
             locked: self.lock.locked(),
+            curtain: self.curtain,
             displays: self.snapshot.displays.clone(),
             active_display: self.snapshot.focused_window().and_then(|w| self.snapshot.display_of(w)),
         }
@@ -318,6 +343,20 @@ impl Engine {
             Command::OwnerAnswered(proof) => return self.lock.answer(proof).map(Action::LockEnded).into_iter().collect(),
             Command::SystemLocked => self.lock.system_locked(),
             Command::OwnerSignedIn => return self.lock.owner_signed_in().map(Action::LockEnded).into_iter().collect(),
+            Command::Curtain(switch) => {
+                let up = switch.resolve(self.curtain);
+                // A lock refuses the command before this (`check_command`),
+                // and covers what it should already.
+                if up == self.curtain || (up && self.lock.locked()) {
+                    return Vec::new();
+                }
+                self.curtain = up;
+                log::info!("privacy curtain {}", if up { "up" } else { "down" });
+                // Nothing to peek behind, and none left over for after.
+                self.suspensions.remove(&Suspension::Peek);
+                self.suspensions.remove(&Suspension::CornerPeek);
+                return vec![Action::Curtain(up)];
+            }
             // Turning the blur on or off ends a peek.
             Command::Toggle => {
                 self.enabled = !self.enabled;
@@ -373,8 +412,9 @@ impl Engine {
                 self.resolved = resolved;
                 return actions;
             }
-            // Peeking only makes sense while the blur is on.
-            Command::Suspend(Suspension::Peek | Suspension::CornerPeek) if !self.enabled => {}
+            // Peeking only makes sense while the blur is on, and never
+            // behind the curtain.
+            Command::Suspend(Suspension::Peek | Suspension::CornerPeek) if !self.enabled || self.curtain => {}
             Command::Suspend(reason) => {
                 self.suspensions.insert(reason);
             }
@@ -394,6 +434,12 @@ impl Engine {
     fn start_lock(&mut self, windows: &[(WindowId, i32)]) -> Vec<Action> {
         if !self.can_lock {
             log::info!("lock: not available on this platform yet");
+            return Vec::new();
+        }
+        // A lock shows the window in front: under the curtain that would
+        // be a hole the owner didn't ask for.
+        if self.curtain {
+            log::info!("lock: the privacy curtain is up; take it down first");
             return Vec::new();
         }
         let wanted = &self.settings.guest_lock;
@@ -780,6 +826,85 @@ mod tests {
         e.observe(snap);
         assert!(e.handle(Command::Lock, Source::Menu).is_empty());
         assert!(!e.status().locked);
+    }
+
+    #[test]
+    fn the_curtain_covers_everything_and_the_same_command_lifts_it() {
+        use crate::remote::Switch;
+        let mut e = engine();
+        // The editor's window is pinned, and its app is ignored: normally
+        // nothing is blurred at all.
+        e.handle(Command::TogglePinFocused, Source::Hotkey);
+        e.handle(Command::ToggleIgnoreFrontmost, Source::Hotkey);
+        assert!(e.plan().overlays.iter().all(|o| !o.visible));
+        assert_eq!(e.handle(Command::Curtain(Switch::Toggle), Source::Hotkey), vec![Action::Curtain(true)]);
+        let p = e.plan();
+        assert!(p.curtain && p.bypass.is_none());
+        assert_eq!(p.overlays[0], crate::plan::OverlayPlan { display: 1, visible: true, below: None, mask: vec![] });
+        assert!(e.status().curtain && !e.status().locked, "a curtain, not a lock");
+        assert!(e.handle(Command::Curtain(Switch::On), Source::Cli).is_empty(), "already up");
+        // The blur's own switch changes nothing under it.
+        e.handle(Command::Off, Source::Menu);
+        assert!(e.plan().overlays[0].visible);
+        // The same key lifts it, with nothing to verify.
+        assert_eq!(e.handle(Command::Curtain(Switch::Toggle), Source::Hotkey), vec![Action::Curtain(false)]);
+        assert!(!e.status().curtain && !e.plan().curtain);
+        assert!(!e.plan().overlays[0].visible, "back to what the blur says: off");
+        assert!(e.handle(Command::Curtain(Switch::Off), Source::Url).is_empty(), "already down");
+    }
+
+    #[test]
+    fn nothing_opens_the_curtain_but_lifting_it() {
+        use crate::remote::Switch;
+        let mut e = engine();
+        e.handle(Command::Suspend(Suspension::Peek), Source::Gesture);
+        e.handle(Command::Curtain(Switch::On), Source::Hotkey);
+        assert!(e.status().suspended.is_empty(), "a peek in progress ends");
+        // Peeks are refused; the system's pauses don't open it either.
+        for s in [Suspension::Peek, Suspension::CornerPeek] {
+            e.handle(Command::Suspend(s), Source::Gesture);
+        }
+        assert!(e.status().suspended.is_empty());
+        for s in [Suspension::FileDrag, Suspension::MissionControl, Suspension::DisplayRebuild] {
+            e.handle(Command::Suspend(s), Source::System);
+            assert!(e.plan().overlays[0].visible, "{s:?}");
+            e.handle(Command::Resume(s), Source::System);
+        }
+        // A clicked desktop doesn't.
+        let mut snap = e.snapshot().clone();
+        snap.desktop_focus = Some(crate::desktop::DesktopFocus::new(42, Some(7), 0.0));
+        e.observe(snap);
+        assert!(e.plan().overlays[0].visible);
+        // Asleep: nothing to draw on, and it is still up on waking.
+        e.handle(Command::Suspend(Suspension::Sleep), Source::System);
+        assert!(!e.plan().overlays[0].visible);
+        e.handle(Command::Resume(Suspension::Sleep), Source::System);
+        assert!(e.plan().overlays[0].visible && e.status().curtain);
+        e.handle(Command::Curtain(Switch::Off), Source::Hotkey);
+        e.handle(Command::Suspend(Suspension::Peek), Source::Gesture);
+        assert_eq!(e.status().suspended, vec![Suspension::Peek], "peeking works again");
+    }
+
+    #[test]
+    fn the_curtain_and_a_guest_lock_never_overlap() {
+        use crate::remote::Switch;
+        let mut e = engine();
+        e.allow_guest_lock();
+        // Under the curtain a lock would show the window in front.
+        e.handle(Command::Curtain(Switch::On), Source::Hotkey);
+        assert!(e.handle(Command::Lock, Source::Hotkey).is_empty());
+        assert!(e.handle(Command::LockWindows(vec![(7, 42)]), Source::Menu).is_empty());
+        assert!(!e.status().locked);
+        e.handle(Command::Curtain(Switch::Off), Source::Hotkey);
+        // During a lock the curtain isn't offered: the lock covers enough.
+        e.handle(Command::Lock, Source::Hotkey);
+        for source in [Source::Hotkey, Source::Menu, Source::Url, Source::Cli, Source::Phone] {
+            assert!(e.handle(Command::Curtain(Switch::Toggle), source).is_empty(), "{source:?}");
+        }
+        assert!(!e.status().curtain && !e.plan().curtain);
+        e.handle(Command::SystemLocked, Source::System);
+        e.handle(Command::OwnerSignedIn, Source::System);
+        assert_eq!(e.handle(Command::Curtain(Switch::Toggle), Source::Hotkey), vec![Action::Curtain(true)]);
     }
 
     #[test]

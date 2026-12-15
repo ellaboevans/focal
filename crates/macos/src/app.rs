@@ -30,8 +30,8 @@ use focal_core::color::Rgb;
 use focal_core::corner::{self, CornerPeek};
 use focal_core::desktop::DesktopFocus;
 use focal_core::plan::Environment;
-use focal_core::controller::{self, FRAME, Memory, NoWindowGrace, REBUILD_DELAY, REVEAL_TIME, SAVE_DELAY, SaveEcho, TICK};
-use focal_core::remote::Request;
+use focal_core::controller::{self, CURTAIN_WATCH, FRAME, Memory, NoWindowGrace, REBUILD_DELAY, SAVE_DELAY, SaveEcho, TICK};
+use focal_core::remote::{Request, Switch};
 use focal_core::settings::{self, Edge, Reveal, ScreenCorner, SettingsFile, Texture};
 use focal_core::shake::{Gestures, Sample};
 use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
@@ -189,6 +189,9 @@ struct Controller {
     /// During a lock without the keyboard filter: looks at the windows ten
     /// times a second.
     watch_timer: Option<Retained<NSTimer>>,
+    /// While the privacy curtain is up: looks at the windows ten times a
+    /// second, so one that comes forward goes back under it at once.
+    curtain_timer: Option<Retained<NSTimer>>,
     /// When the lock started (the adapter's clock).
     lock_started_at: f64,
     /// After the owner wasn't verified on another desktop: how often the
@@ -326,6 +329,8 @@ pub fn hotkey_pressed(action: HotkeyAction) {
         HotkeyAction::IgnoreApp => Command::ToggleIgnoreFrontmost,
         HotkeyAction::Settings => Command::OpenSettings,
         HotkeyAction::Pin => Command::TogglePinFocused,
+        // One key up and down, with nothing to verify: it is not a lock.
+        HotkeyAction::Curtain => Command::Curtain(Switch::Toggle),
         // One key for both: the owner's way in and out. Busy: try again
         // on the next turn, so the press is never lost.
         HotkeyAction::Lock => match with(|c| c.engine.lock().locked()) {
@@ -579,6 +584,11 @@ fn mouse_down(left: bool) {
             c.follow_drag();
             return;
         }
+        // Under the curtain a click on the desktop reveals nothing, and a
+        // file drag shows no drop targets.
+        if c.engine.curtain() {
+            return;
+        }
         c.check_desktop_click();
         if left {
             c.watch_for_drag();
@@ -817,7 +827,9 @@ impl Controller {
                 }
                 self.handle(Command::LockWindows(self.lock_choice.clone()), Source::Phone);
                 if !self.engine.lock().locked() {
-                    let why = if !owner::can_verify() {
+                    let why = if self.engine.curtain() {
+                        "Everything is hidden. Show it again, then lock."
+                    } else if !owner::can_verify() {
                         "This Mac has no login password, so nothing could unlock it."
                     } else {
                         "None of the chosen windows is on the Mac's screen now."
@@ -954,6 +966,7 @@ impl Controller {
                     (HotkeyAction::IgnoreApp, h.ignore_app),
                     (HotkeyAction::Settings, h.settings),
                     (HotkeyAction::Pin, h.pin),
+                    (HotkeyAction::Curtain, h.curtain),
                     (HotkeyAction::Lock, self.lock_hotkey(&h)),
                 ]);
             }
@@ -974,6 +987,7 @@ impl Controller {
             Action::LockStarted(strength) => self.lock_started(strength),
             Action::VerifyOwner => owner::verify(owner_answered),
             Action::LockEnded(summary) => self.lock_ended(summary),
+            Action::Curtain(up) => self.curtain_changed(up),
             Action::Quit => {
                 self.barrier.take_down();
                 for d in &self.overlays {
@@ -993,7 +1007,7 @@ impl Controller {
     /// The lock hotkey, unless one of the person's own hotkeys is the same.
     fn lock_hotkey(&self, taken: &settings::ResolvedHotkeys) -> Option<focal_core::hotkey::Hotkey> {
         let lock = focal_core::hotkey::parse_hotkey(focal_core::platform::LOCK_HOTKEY).ok().flatten()?;
-        let free = ![taken.toggle, taken.ignore_app, taken.settings, taken.pin].contains(&Some(lock));
+        let free = !taken.all().contains(&Some(lock));
         if !free {
             log::warn!("hotkey: {lock} is in use by another Focal action, so it won't lock");
         }
@@ -1439,6 +1453,40 @@ impl Controller {
         panel::announce(self.mtm, "Unlocked.");
     }
 
+    /// The privacy curtain went up or came down. The plan draws it: up at
+    /// once over everything, down with the usual fade. This is the rest.
+    fn curtain_changed(&mut self, up: bool) {
+        if let Some(t) = self.curtain_timer.take() {
+            t.invalidate();
+        }
+        // Pairs on other desktops are below their own front windows, with
+        // holes (or, after the curtain, over everything): they go, and each
+        // desktop gets its pair again when visited.
+        let now = self.now();
+        for d in &mut self.overlays {
+            d.hide_others(now);
+        }
+        if !up {
+            panel::announce(self.mtm, "Everything shows again.");
+            return;
+        }
+        // Focal's own panel is above every ordinary window. (The strip goes
+        // with the plan: `update_strip`.)
+        self.panel.close();
+        // A click passes through the blur, and the window clicked comes
+        // forward, in front of it; so does a window an app opens. Looking
+        // often puts the curtain back in front of it at once.
+        let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+            with(Controller::request_observation);
+        });
+        self.curtain_timer = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(CURTAIN_WATCH, true, &block) });
+        let again = match self.engine.resolved().hotkeys.curtain {
+            Some(hk) => format!("{} shows it again.", panel::spoken_shortcut(&hk.to_string())),
+            None => "Hide Everything in Focal's menu shows it again.".to_string(),
+        };
+        panel::announce(self.mtm, &format!("Everything is hidden. {again}"));
+    }
+
     /// During a lock: catch clicks everywhere but the locked windows, or
     /// stop. (Mission Control hides them by itself: see `barrier`.)
     fn follow_lock(&mut self) {
@@ -1456,7 +1504,6 @@ impl Controller {
         let plan = self.engine.plan();
         self.follow_lock();
         let now = self.now();
-        let duration = f64::from(plan.effect.fade_ms) / 1000.0;
         if let Some(left) = self.no_window.wait(plan.bypass == Some(Bypass::NoFocusedWindow), now) {
             // Keep what is on screen; look again when the grace is over.
             if self.grace_timer.is_none() {
@@ -1470,22 +1517,21 @@ impl Controller {
             }
             return;
         }
+        // During a lock and under the curtain the blur goes in front of
+        // every window (`below` is `None`), not behind them all.
+        overlay::set_on_top(self.engine.lock().locked() || plan.curtain);
         let cursor = sweeps(self.engine.settings());
         let mut sweep_started = false;
         for op in &plan.overlays {
             let Some(d) = self.overlays.iter_mut().find(|d| d.display == op.display) else { continue };
             let d = d.current_mut();
             let target = if op.visible { Target::Below(op.below) } else { Target::Hidden };
-            // Showing or hiding (not moving between windows): with the
-            // cursor reveal, it sweeps from the pointer, and takes a moment
-            // longer than a fade so the sweep can be seen.
+            // Showing or hiding (not moving between windows) may sweep from
+            // the pointer; the curtain comes up at once (`transition`).
             let shows_or_hides = (d.fader.target() == Target::Hidden) != (target == Target::Hidden);
-            let duration = if cursor && shows_or_hides {
-                sweep_started = true;
-                duration.max(REVEAL_TIME)
-            } else {
-                duration
-            };
+            let transition = controller::transition(&plan, cursor, shows_or_hides);
+            sweep_started |= transition.sweep;
+            let duration = transition.seconds;
             if d.fader.target() != target {
                 let window = op.below.and_then(|id| self.engine.snapshot().windows.iter().find(|w| w.id == id).cloned());
                 log::debug!(
@@ -1510,9 +1556,9 @@ impl Controller {
             self.reveal_from = Some(((p.x, p.y), reach));
         }
         let accent = accent();
-        // During a lock the blur shows whether it was on or not, on the
-        // other desktops too.
-        let active = if self.engine.lock().locked() { plan.overlays.iter().any(|o| o.visible) } else { self.engine.active() };
+        // During a lock and under the curtain the blur shows whether it was
+        // on or not, on the other desktops too.
+        let active = if self.engine.lock().locked() || plan.curtain { plan.overlays.iter().any(|o| o.visible) } else { self.engine.active() };
         for d in &mut self.overlays {
             if !active {
                 d.hide_others(now);
@@ -1573,7 +1619,7 @@ impl Controller {
     fn update_strip(&mut self, plan: &focal_core::Plan) {
         // Not during a guest lock: it would sit under the barrier, and
         // switching apps is what the lock is there to stop (ADR-038).
-        let wanted = self.engine.settings().general.app_strip && !self.engine.lock().locked();
+        let wanted = self.engine.settings().general.app_strip && !self.engine.lock().locked() && !plan.curtain;
         let model = wanted.then(|| focal_core::strip::behind(self.engine.snapshot(), plan)).flatten();
         if model.is_none() || model != self.strip_shown || self.strip.look_changed() || self.strip.stale() {
             self.strip_below = model.as_ref().and_then(|m| self.lay_out_strip(m));
@@ -1674,6 +1720,8 @@ impl Controller {
             mono: s.effect.monochrome > 0,
             gradient: (s.gradient.edge != Edge::None).then_some(s.gradient.edge),
             toggle_hint: self.engine.resolved().hotkeys.toggle.map(|h| h.to_string()),
+            curtain: status.curtain,
+            curtain_hint: self.engine.resolved().hotkeys.curtain.map(|h| h.to_string()),
             blur_unavailable: status.blur_unavailable,
             settings: s.clone(),
             screens: focal_core::geometry::in_reading_order(&status.displays)
@@ -1706,7 +1754,13 @@ impl Controller {
             Request::Command(Command::Lock) => {
                 self.handle(Command::Lock, source);
                 if !self.engine.lock().locked() {
-                    let why = if owner::can_verify() { "there is no window in front" } else { "this Mac has no login password to unlock it with" };
+                    let why = if self.engine.curtain() {
+                        "everything is hidden; take the curtain down first"
+                    } else if owner::can_verify() {
+                        "there is no window in front"
+                    } else {
+                        "this Mac has no login password to unlock it with"
+                    };
                     return Err(format!("could not lock: {why}"));
                 }
             }
@@ -1753,6 +1807,7 @@ impl Controller {
     fn panel_action(&mut self, action: PanelAction) {
         match action {
             PanelAction::Power => self.handle(Command::Toggle, Source::Menu),
+            PanelAction::Curtain => self.handle(Command::Curtain(Switch::Toggle), Source::Menu),
             PanelAction::IgnoreFront => self.handle(Command::ToggleIgnoreFrontmost, Source::Menu),
             PanelAction::ShowPins | PanelAction::ShowGroups => {
                 let section = if action == PanelAction::ShowPins { panel::Section::Pins } else { panel::Section::Groups };
@@ -1817,7 +1872,9 @@ impl Controller {
                 }
                 self.handle(Command::LockWindows(self.lock_choice.clone()), Source::Menu);
                 if !self.engine.lock().locked() {
-                    let why = if !owner::can_verify() {
+                    let why = if self.engine.curtain() {
+                        "Everything is hidden. Show it again, then lock."
+                    } else if !owner::can_verify() {
                         "This Mac has no login password, so nothing could unlock it."
                     } else {
                         "None of the chosen windows is on this screen now."
@@ -2045,7 +2102,8 @@ impl Controller {
             log::info!("{}", key.0);
         }
         if force || self.status_cache.as_ref() != Some(&key) {
-            self.status.update(self.mtm, &status, login, hint);
+            let curtain = self.engine.resolved().hotkeys.curtain.map(|h| h.to_string());
+            self.status.update(self.mtm, &status, login, hint, curtain);
             self.status_cache = Some(key);
         }
     }
@@ -2115,7 +2173,7 @@ impl Controller {
                             if let Some(note) = d.follow_space(c.mtm, now, &obs.stack) {
                                 log::debug!("display {}: new Space, overlay {note}", d.display);
                             }
-                            if locked {
+                            if locked || c.engine.curtain() {
                                 d.blur_others();
                             }
                         }
@@ -2499,7 +2557,7 @@ impl Controller {
             self.handle(command, Source::Gesture);
         }
         let corner = self.engine.settings().gestures.corner_peek;
-        let command = if corner == ScreenCorner::Off || !self.engine.enabled() {
+        let command = if corner == ScreenCorner::Off || !self.engine.enabled() || self.engine.curtain() {
             self.corner.stop()
         } else {
             let displays: Vec<focal_core::Rect> = self.screens.iter().map(|s| s.cg_frame).collect();
@@ -2670,6 +2728,7 @@ pub fn run() {
         hidden_apps: Vec::new(),
         reached_for: None,
         watch_timer: None,
+        curtain_timer: None,
         lock_started_at: f64::NEG_INFINITY,
         bringing_back: None,
         intruder: None,

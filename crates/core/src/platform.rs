@@ -38,13 +38,13 @@ pub const DEFAULT_IGNORED_APPS: &[&str] = &["explorer.exe"];
 pub const DEFAULT_IGNORED_APPS: &[&str] = &[];
 
 /// The default hotkeys, in settings-file form: toggle, ignore app,
-/// settings, pin. On Windows and Linux the Windows (Super) key is avoided:
+/// settings, pin, curtain. On Windows and Linux the Windows (Super) key is avoided:
 /// the Windows shell reserves many Win combinations, and GNOME and KDE use
 /// many Super ones.
 #[cfg(target_os = "macos")]
-pub const DEFAULT_HOTKEYS: [&str; 4] = ["ctrl+alt+cmd+f", "ctrl+alt+cmd+e", "ctrl+alt+cmd+comma", "ctrl+alt+cmd+p"];
+pub const DEFAULT_HOTKEYS: [&str; 5] = ["ctrl+alt+cmd+f", "ctrl+alt+cmd+e", "ctrl+alt+cmd+comma", "ctrl+alt+cmd+p", "ctrl+alt+cmd+h"];
 #[cfg(not(target_os = "macos"))]
-pub const DEFAULT_HOTKEYS: [&str; 4] = ["ctrl+alt+shift+f", "ctrl+alt+shift+e", "ctrl+alt+shift+comma", "ctrl+alt+shift+p"];
+pub const DEFAULT_HOTKEYS: [&str; 5] = ["ctrl+alt+shift+f", "ctrl+alt+shift+e", "ctrl+alt+shift+comma", "ctrl+alt+shift+p", "ctrl+alt+shift+h"];
 
 /// The hotkey that locks to the window in front, and asks to unlock
 /// (Guest Lock, ADR-038). Fixed for now; not in the settings file.

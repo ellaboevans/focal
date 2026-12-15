@@ -54,7 +54,8 @@ pub struct Strip {
 /// it is already in front, and on macOS Focal cannot raise one window of
 /// an app.
 pub fn behind(snapshot: &Snapshot, plan: &Plan) -> Option<Strip> {
-    if plan.bypass.is_some() {
+    // Under the privacy curtain nothing shows, the strip neither.
+    if plan.bypass.is_some() || plan.curtain {
         return None;
     }
     let focused = snapshot.focused_window()?;
@@ -210,6 +211,9 @@ mod tests {
         let mut alone = snapshot();
         alone.windows.retain(|w| w.pid == 100);
         assert_eq!(behind(&alone, &plan(&s, &r, &alone, true)), None);
+        // Under the privacy curtain.
+        assert!(behind(&snap, &plan(&s, &r, &snap, true)).is_some());
+        assert_eq!(behind(&snap, &crate::plan::plan_curtain(&s, &r, &snap, true)), None);
     }
 
     #[test]

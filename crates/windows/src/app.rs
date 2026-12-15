@@ -8,7 +8,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use focal_core::color::Rgb;
-use focal_core::controller::{self, FRAME, Memory, NoWindowGrace, REBUILD_DELAY, REVEAL_TIME, SAVE_DELAY, SaveEcho, TICK};
+use focal_core::controller::{self, CURTAIN_WATCH, FRAME, Memory, NoWindowGrace, REBUILD_DELAY, SAVE_DELAY, SaveEcho, TICK};
 use focal_core::corner::{self, CornerPeek};
 use focal_core::remote::Request;
 use focal_core::settings::{Reveal, ScreenCorner};
@@ -60,6 +60,9 @@ const TIMER_STRIP_LIT: usize = 12;
 /// within a tenth of a second.
 const TIMER_LOCK_WATCH: usize = 13;
 const LOCK_WATCH_MS: u32 = 100;
+/// While the privacy curtain is up: look at the windows often, so one that
+/// comes forward goes back under it at once (`controller::CURTAIN_WATCH`).
+const TIMER_CURTAIN_WATCH: usize = 14;
 /// Windows Hello's answer (`owner::verify`), the `Proof` in `wParam`.
 const WM_OWNER: u32 = WM_APP + 41;
 /// An app that came forward during a lock is sent away (minimised) at most
@@ -280,7 +283,7 @@ impl Controller {
             self.handle(command, Source::Gesture);
         }
         let corner = self.engine.settings().gestures.corner_peek;
-        let command = if corner == ScreenCorner::Off || !self.engine.enabled() {
+        let command = if corner == ScreenCorner::Off || !self.engine.enabled() || self.engine.curtain() {
             self.corner.stop()
         } else {
             let displays: Vec<focal_core::Rect> = displays::as_displays(&self.screens).into_iter().map(|d| d.frame).collect();
@@ -360,6 +363,15 @@ impl Controller {
             Action::LockStarted(strength) => self.lock_started(strength),
             Action::VerifyOwner => owner::verify(self.main, WM_OWNER),
             Action::LockEnded(summary) => self.lock_ended(summary),
+            Action::Curtain(up) => {
+                unsafe {
+                    if up {
+                        SetTimer(Some(self.main), TIMER_CURTAIN_WATCH, (CURTAIN_WATCH * 1000.0) as u32, None);
+                    } else {
+                        let _ = KillTimer(Some(self.main), TIMER_CURTAIN_WATCH);
+                    }
+                }
+            }
             Action::Quit => {
                 self.tray.remove();
                 for d in &self.overlays {
@@ -427,22 +439,20 @@ impl Controller {
             }
             return;
         }
-        let duration = f64::from(plan.effect.fade_ms) / 1000.0;
+        // During a lock and under the curtain, an overlay with no window to
+        // go below goes in front of every window.
+        overlay::set_on_top(self.engine.lock().locked() || plan.curtain);
         let cursor = sweeps(self.engine.settings());
         let mut sweep_started = false;
         for op in &plan.overlays {
             let Some(d) = self.overlays.iter_mut().find(|d| d.display == op.display) else { continue };
             let target = if op.visible { Target::Below(op.below) } else { Target::Hidden };
-            // Showing or hiding (not moving between windows): with the
-            // reveal from the pointer, it grows from there, and takes a
-            // moment longer than a fade so it can be seen.
+            // Showing or hiding (not moving between windows) may grow from
+            // the pointer; the curtain comes up at once (`transition`).
             let shows_or_hides = (d.fader.target() == Target::Hidden) != (target == Target::Hidden);
-            let duration = if cursor && shows_or_hides {
-                sweep_started = true;
-                duration.max(REVEAL_TIME)
-            } else {
-                duration
-            };
+            let transition = controller::transition(&plan, cursor, shows_or_hides);
+            sweep_started |= transition.sweep;
+            let duration = transition.seconds;
             if d.fader.target() != target {
                 log::debug!("display {}: {:?} → {target:?}", d.display, d.fader.target());
             }
@@ -480,8 +490,9 @@ impl Controller {
         if self.strip.is_none() {
             return;
         }
-        // Switching apps is what a lock stops (ADR-038).
-        if self.engine.lock().locked() {
+        // Switching apps is what a lock stops (ADR-038); under the curtain
+        // nothing shows.
+        if self.engine.lock().locked() || plan.curtain {
             if self.strip_shown.is_some() || self.strip_below.is_some() {
                 self.strip_below = None;
                 self.strip_shown = None;
@@ -668,6 +679,14 @@ impl Controller {
             action(tray::ID_UNPIN_ALL, m.unpin_all, m.unpin_all_enabled),
             Item::Separator,
             action(
+                tray::ID_CURTAIN,
+                match self.engine.resolved().hotkeys.curtain {
+                    Some(hk) => format!("{}\t{hk}", m.curtain),
+                    None => m.curtain,
+                },
+                m.curtain_enabled,
+            ),
+            action(
                 tray::ID_LOCK,
                 match hotkeys::lock_hotkey(&self.engine.resolved().hotkeys) {
                     Some(hk) => format!("Lock to This Window\t{hk}"),
@@ -704,6 +723,7 @@ impl Controller {
             tray::ID_PIN => self.handle(Command::TogglePinFocused, Source::Menu),
             tray::ID_UNPIN_ALL => self.handle(Command::UnpinAll, Source::Menu),
             tray::ID_LOCK => self.handle(Command::Lock, Source::Menu),
+            tray::ID_CURTAIN => self.handle(Command::Curtain(focal_core::remote::Switch::Toggle), Source::Menu),
             tray::ID_LOGIN => {
                 let next = !self.engine.settings().general.launch_at_login;
                 if let Err(e) = self.file.write_bool("general", "launch_at_login", next) {
@@ -1487,7 +1507,7 @@ impl Controller {
     fn timer(&mut self, id: usize) {
         match id {
             TIMER_TICK => self.tick(),
-            TIMER_LOCK_WATCH => self.observe(),
+            TIMER_LOCK_WATCH | TIMER_CURTAIN_WATCH => self.observe(),
             TIMER_FRAME => self.draw(false),
             TIMER_GRACE => {
                 self.grace_pending = false;

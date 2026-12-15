@@ -205,6 +205,9 @@ pub fn parse(input: &str) -> Result<Request, String> {
         // Ending a lock is never a command: it needs the owner at the
         // system's own prompt (ADR-038).
         ["lock"] => Request::Command(Command::Lock),
+        // The privacy curtain: on its own, the shortcut's toggle.
+        ["curtain"] => Request::Command(Command::Curtain(Switch::Toggle)),
+        ["curtain", s] => Request::Command(Command::Curtain(switch(s)?)),
         ["blur", v] => Request::Edit(Edit::Blur(percent(v)?)),
         ["blurfree" | "blur-free", s] => Request::Edit(Edit::BlurFree(switch(s)?)),
         ["grain", v] => Request::Edit(Edit::Grain(percent(v)?)),
@@ -347,6 +350,9 @@ With no command, Focal starts. With one, it is sent to the running Focal.
 ", $ignore, "  pin | unpin | pin toggle   keep the window in front sharp, whatever app
                              is in use; or stop
   unpin all
+  curtain on|off|toggle      hide everything at once: every screen, the
+                             window in front and pinned ones too, whatever
+                             the blur is doing; off shows it all again
   blur <0-100>               blur strength
   blurfree on|off|toggle     tint and monochrome only, no blur
   tint color <name|rrggbb>   accent, blue, purple, pink, red, orange,
@@ -488,6 +494,11 @@ mod tests {
         assert_eq!(parse("pin/toggle"), Ok(Request::Command(Command::TogglePinFocused)));
         assert_eq!(parse("unpin/all"), Ok(Request::Command(Command::UnpinAll)));
         assert_eq!(parse("focal://lock"), Ok(Request::Command(Command::Lock)));
+        assert_eq!(parse("focal://curtain/toggle"), Ok(Request::Command(Command::Curtain(Switch::Toggle))));
+        assert_eq!(parse("curtain/ON"), Ok(Request::Command(Command::Curtain(Switch::On))));
+        assert_eq!(parse("curtain/off"), Ok(Request::Command(Command::Curtain(Switch::Off))));
+        assert_eq!(parse("curtain"), Ok(Request::Command(Command::Curtain(Switch::Toggle))));
+        assert!(parse("curtain/half").is_err());
         assert!(parse("unlock").is_err(), "no command ends a lock");
         assert_eq!(parse("ignore/com.Apple.Safari"), Ok(Request::Command(Command::IgnoreApp("com.Apple.Safari".into()))));
     }

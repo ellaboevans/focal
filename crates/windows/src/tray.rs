@@ -30,6 +30,7 @@ pub const ID_QUIT: u32 = 15;
 pub const ID_PIN: u32 = 16;
 pub const ID_UNPIN_ALL: u32 = 17;
 pub const ID_LOCK: u32 = 18;
+pub const ID_CURTAIN: u32 = 19;
 
 /// The macOS menu-bar glyphs (36 px, black on transparent).
 const GLYPHS: [&[u8]; 3] = [
@@ -40,6 +41,10 @@ const GLYPHS: [&[u8]; 3] = [
 
 /// Which glyph: on, off, paused.
 pub fn glyph(status: &Status) -> usize {
+    // Under the privacy curtain everything is blurred: the icon says so.
+    if status.curtain {
+        return 0;
+    }
     match (status.enabled, status.suspended.is_empty() && status.bypass.is_none()) {
         (false, _) => 1,
         (true, true) => 0,

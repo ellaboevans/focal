@@ -15,6 +15,9 @@ pub fn describe(status: &Status) -> String {
     if status.locked {
         return "Locked to a window".into();
     }
+    if status.curtain {
+        return "Everything is hidden".into();
+    }
     if !status.enabled {
         return "Blur is off".into();
     }
@@ -61,6 +64,10 @@ pub struct MenuText {
     pub pin_enabled: bool,
     pub unpin_all: String,
     pub unpin_all_enabled: bool,
+    /// "Hide Everything", or "Show Everything" while the curtain is up.
+    pub curtain: String,
+    /// Not during a guest lock: the lock covers what it should already.
+    pub curtain_enabled: bool,
 }
 
 pub fn menu_text(status: &Status) -> MenuText {
@@ -90,6 +97,8 @@ pub fn menu_text(status: &Status) -> MenuText {
         pin_enabled: front.is_some() && status.bypass.is_none(),
         unpin_all,
         unpin_all_enabled: status.pins > 0,
+        curtain: if status.curtain { "Show Everything" } else { "Hide Everything" }.into(),
+        curtain_enabled: !status.locked,
     }
 }
 
@@ -97,6 +106,9 @@ pub fn menu_text(status: &Status) -> MenuText {
 pub fn tooltip(status: &Status, toggle_hint: Option<&str>) -> String {
     if status.locked {
         return "Focal: Locked to a window. Click to unlock.".into();
+    }
+    if status.curtain {
+        return "Focal: Everything is hidden".into();
     }
     let text = describe(status);
     match toggle_hint {
@@ -162,6 +174,7 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         "groups": settings.rules.groups,
         "pinned_windows": status.pins,
         "locked": status.locked,
+        "curtain": status.curtain,
         "focused_pinned": status.focused_pinned,
         "corner_peek": corner_name(settings.gestures.corner_peek),
         "dark_look": settings.general.dark_look,
@@ -213,6 +226,7 @@ mod tests {
             focused_pinned: false,
             pins: 0,
             locked: false,
+            curtain: false,
             displays: Vec::new(),
             active_display: None,
         }
@@ -278,5 +292,25 @@ mod tests {
         assert_eq!(json(&s, &settings)["state"], "locked");
         assert_eq!(describe(&s), "Locked to a window", "said first, whatever the blur is doing");
         assert_eq!(tooltip(&s, Some("⌃⌥⌘F")), "Focal: Locked to a window. Click to unlock.");
+    }
+
+    #[test]
+    fn the_curtain_is_reported_and_never_a_lock() {
+        let settings = Settings::default();
+        let mut s = status();
+        assert_eq!(json(&s, &settings)["curtain"], false);
+        assert_eq!(menu_text(&s).curtain, "Hide Everything");
+        s.curtain = true;
+        // The blur's own state is reported as it is, off here.
+        s.enabled = false;
+        let v = json(&s, &settings);
+        assert_eq!((v["curtain"].clone(), v["locked"].clone(), v["state"].clone()), (true.into(), false.into(), "off".into()));
+        assert_eq!(v["description"], "Everything is hidden");
+        assert_eq!(tooltip(&s, Some("⌃⌥⌘F")), "Focal: Everything is hidden");
+        let m = menu_text(&s);
+        assert_eq!(m.curtain, "Show Everything");
+        assert!(m.curtain_enabled);
+        s.locked = true;
+        assert!(!menu_text(&s).curtain_enabled, "not offered during a guest lock");
     }
 }
