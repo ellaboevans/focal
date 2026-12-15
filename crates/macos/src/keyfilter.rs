@@ -13,7 +13,7 @@
 //! reads two atomics and the key, and touches nothing else of Focal's.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
 use focal_core::hotkey::{Hotkey, Key};
 
@@ -87,6 +87,10 @@ static TAP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static SOURCE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 /// How many events were dropped and how often the system turned the tap
 /// off, for the log when the lock ends. Counts only, never keys.
+/// A browser is in front: its own ways off the page go too
+/// (`focal_core::lock::mac_browser_drops`). Set by the app as the front
+/// app changes.
+static BROWSER_IN_FRONT: AtomicBool = AtomicBool::new(false);
 static DROPPED_KEYS: AtomicU32 = AtomicU32::new(0);
 static DROPPED_GESTURES: AtomicU32 = AtomicU32::new(0);
 static DROPPED_DOCK: AtomicU32 = AtomicU32::new(0);
@@ -135,9 +139,19 @@ fn shortcut_key(code: i64, typed: Option<char>) -> Option<Key> {
     }
 }
 
+/// Whether a browser is in front (see `BROWSER_IN_FRONT`).
+pub fn set_browser_in_front(browser: bool) {
+    BROWSER_IN_FRONT.store(browser, Ordering::Relaxed);
+}
+
 /// Whether a key press is dropped: the core's list for the Mac, and the
 /// keys a hotkey can't name.
 fn drops_key(code: i64, flags: u64, typed: Option<char>) -> bool {
+    drops_key_in(code, flags, typed, BROWSER_IN_FRONT.load(Ordering::Relaxed))
+}
+
+/// [`drops_key`], with or without a browser in front.
+fn drops_key_in(code: i64, flags: u64, typed: Option<char>, browser: bool) -> bool {
     if SPECIAL_KEYS.contains(&code) {
         return true;
     }
@@ -147,7 +161,7 @@ fn drops_key(code: i64, flags: u64, typed: Option<char>) -> bool {
     if !(shortcut.ctrl || shortcut.alt || shortcut.cmd || matches!(key, Key::F(_))) {
         return false;
     }
-    focal_core::lock::mac_drops(&shortcut)
+    focal_core::lock::mac_drops(&shortcut) || (browser && focal_core::lock::mac_browser_drops(&shortcut))
 }
 
 /// What the tap does with one event.
@@ -227,6 +241,7 @@ pub fn start() -> bool {
 
 /// Stop dropping. Safe to call when it isn't running.
 pub fn stop() {
+    BROWSER_IN_FRONT.store(false, Ordering::Relaxed);
     let tap = TAP.swap(std::ptr::null_mut(), Ordering::Relaxed);
     let source = SOURCE.swap(std::ptr::null_mut(), Ordering::Relaxed);
     if tap.is_null() {
@@ -308,6 +323,22 @@ mod tests {
         assert!(!verdict(KEY_DOWN, 0x08, FN, None), "Globe-C: Control Center");
         assert!(!verdict(KEY_DOWN, 0x2D, FN, None), "Globe-N: Notification Center");
         assert!(!verdict(KEY_DOWN, 0x78, CTRL, None), "Ctrl-F2: the menu bar");
+    }
+
+    #[test]
+    fn a_browser_in_front_loses_its_ways_off_the_page() {
+        let (l, three, left_bracket, f, c) = (0x25, 0x14, 0x21, 0x03, 0x08);
+        let browser = |code, flags, typed| drops_key_in(code, flags, typed, true);
+        assert!(browser(l, CMD, Some('l')), "Cmd-L: the address bar");
+        assert!(!drops_key_in(l, CMD, Some('l'), false), "only with a browser in front");
+        assert!(browser(three, CMD, Some('3')), "Cmd-3 picks a tab");
+        assert!(browser(left_bracket, CMD | SHIFT, Some('{')), "Cmd-Shift-[: the tab before, typed as a brace");
+        assert!(browser(left_bracket, CMD, Some('[')), "Cmd-[: back");
+        assert!(browser(0x30, CTRL, None), "Ctrl-Tab");
+        assert!(!browser(f, CMD, Some('f')), "find stays");
+        assert!(!browser(f, CMD | CTRL, Some('f')), "full screen stays");
+        assert!(!browser(c, CMD, Some('c')), "copy stays");
+        assert!(!browser(0x0F, CMD, Some('r')), "reload stays");
     }
 
     #[test]
