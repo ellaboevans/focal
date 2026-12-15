@@ -219,7 +219,7 @@ pub fn parse(input: &str) -> Result<Request, String> {
             _ => return Err("use \"focal look rename <name> <new name>\", with quotes round a name of several words".into()),
         },
         ["look", "shortcut", .., spec] if parts.len() > 3 => Request::Look(Op::Shortcut(name(&parts[2..parts.len() - 1]), decode(spec))),
-        ["look", "shortcut", ..] => return Err("use \"focal look shortcut <name> <shortcut>\", e.g. ctrl+alt+cmd+1, or none".into()),
+        ["look", "shortcut", ..] => return Err("use \"focal look shortcut <name> <shortcut>\", e.g. ctrl+alt+shift+1, or none".into()),
         ["look", verb @ ("apply" | "save" | "update" | "delete"), ..] => {
             if parts.len() < 3 {
                 return Err(format!("which look? Use \"focal look {verb} <name>\""));
@@ -433,7 +433,7 @@ With no command, Focal starts. With one, it is sent to the running Focal.
   look delete <name>
   look shortcut <name> <keys>
                              a shortcut that switches to the look, e.g.
-                             ctrl+alt+cmd+1; none takes it away
+                             ctrl+alt+shift+1; none takes it away
   blur <0-100>               blur strength
   blurfree on|off|toggle     tint and monochrome only, no blur
   tint color <name|rrggbb>   accent, blue, purple, pink, red, orange,

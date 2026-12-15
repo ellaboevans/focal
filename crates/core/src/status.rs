@@ -307,7 +307,7 @@ mod tests {
         assert_eq!((v["look"].clone(), v["looks"].clone()), (Value::Null, json!([])), "none to start with");
         crate::looks::run(&mut settings, &crate::looks::Op::Save("Reading".into())).unwrap();
         crate::looks::run(&mut settings, &crate::looks::Op::Save("Film".into())).unwrap();
-        crate::looks::run(&mut settings, &crate::looks::Op::Shortcut("Film".into(), "ctrl+alt+cmd+1".into())).unwrap();
+        crate::looks::run(&mut settings, &crate::looks::Op::Shortcut("Film".into(), "ctrl+alt+shift+1".into())).unwrap();
         s.look = Some("Film".into());
         let v = json(&s, &settings);
         assert_eq!(v["look"], "Film");

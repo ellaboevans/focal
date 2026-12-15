@@ -296,7 +296,7 @@ pub struct Hotkeys {
     /// Put the privacy curtain up over everything, or take it down.
     pub curtain: String,
     /// A shortcut for a saved look, by the look's name: `looks = { "Film" =
-    /// "ctrl+alt+cmd+1" }`. None to start with.
+    /// "ctrl+alt+shift+1" }`. None to start with.
     pub looks: std::collections::BTreeMap<String, String>,
 }
 
@@ -962,7 +962,7 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     Ok(doc.to_string())
 }
 
-/// `[hotkeys] looks = { "Film" = "ctrl+alt+cmd+1" }`, or `[hotkeys.looks]`
+/// `[hotkeys] looks = { "Film" = "ctrl+alt+shift+1" }`, or `[hotkeys.looks]`
 /// if the file has it that way. With no shortcuts the key goes.
 fn set_look_shortcuts(doc: &mut toml_edit::DocumentMut, shortcuts: &std::collections::BTreeMap<String, String>) {
     use toml_edit::{InlineTable, Item, Value};

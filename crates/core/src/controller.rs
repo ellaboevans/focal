@@ -449,7 +449,7 @@ mod tests {
         assert_eq!(engine.plan().effect.blur_radius, crate::plan::blur_radius(Settings::default().effect.blur), "drawn at once, as any change");
         assert_eq!(engine.status().look.as_deref(), Some("Default"));
         // A shortcut is registered as the settings are applied.
-        let (_, actions) = apply(&mut engine, Op::Shortcut("Default".into(), "ctrl+alt+cmd+1".into())).unwrap();
+        let (_, actions) = apply(&mut engine, Op::Shortcut("Default".into(), "ctrl+alt+shift+1".into())).unwrap();
         assert!(matches!(actions.as_slice(), [crate::engine::Action::RegisterHotkeys(h)] if h.looks.len() == 1), "{actions:?}");
         assert!(apply(&mut engine, Op::Apply("Nope".into())).is_err());
         // A guest lock holds every settings change, looks too.
