@@ -54,6 +54,9 @@ pub struct Status {
     pub locked: bool,
     /// The privacy curtain is up: every display is covered.
     pub curtain: bool,
+    /// The look in use: the one whose values the settings match exactly
+    /// (`looks::active`), if any.
+    pub look: Option<String>,
     /// The connected screens, and the one with the window in use.
     pub displays: Vec<crate::geometry::Display>,
     pub active_display: Option<crate::geometry::DisplayId>,
@@ -306,6 +309,7 @@ impl Engine {
             pins: self.pins.len(),
             locked: self.lock.locked(),
             curtain: self.curtain,
+            look: crate::looks::active(&self.settings),
             displays: self.snapshot.displays.clone(),
             active_display: self.snapshot.focused_window().and_then(|w| self.snapshot.display_of(w)),
         }

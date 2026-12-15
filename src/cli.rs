@@ -28,12 +28,17 @@ pub fn run(args: &[String]) -> i32 {
         _ => {}
     }
     // `focal blur 40`, `focal blur/40` and `focal focal://blur/40` all work.
-    let command = args.join("/");
+    // A look's name is taken as typed: `focal look save "50% grey/blue"`.
+    let command = match args.split_first() {
+        Some((first, rest)) if first == "look" => std::iter::once(first.clone()).chain(rest.iter().map(|a| remote::encode(a))).collect::<Vec<_>>().join("/"),
+        _ => args.join("/"),
+    };
     // A command this copy doesn't know may be one a newer Focal knows (the
     // command line on the PATH can be older than the Focal running), so
     // it is still sent, and Focal has the last word.
     let (quiet_ok, unknown) = match remote::parse(&command) {
-        Ok(request) => (request != remote::Request::Status, None),
+        // What asks for something is answered; the rest is quiet.
+        Ok(request) => (!matches!(request, remote::Request::Status | remote::Request::Looks), None),
         Err(e) => (true, Some(e)),
     };
     match send(&command) {

@@ -13,6 +13,7 @@ pub mod fade;
 pub mod geometry;
 pub mod hotkey;
 pub mod lock;
+pub mod looks;
 pub mod phone;
 pub mod plan;
 pub mod platform;

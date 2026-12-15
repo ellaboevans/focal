@@ -81,19 +81,40 @@ const CONTROL: u32 = 1 << 12;
 /// Actions a hotkey can trigger; the id passed back on press.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HotkeyAction {
-    Toggle = 1,
-    IgnoreApp = 2,
-    Settings = 3,
-    Pin = 4,
+    Toggle,
+    IgnoreApp,
+    Settings,
+    Pin,
     /// Lock to the window in front, or ask to unlock (ADR-038).
-    Lock = 5,
+    Lock,
     /// Put the privacy curtain up, or take it down.
-    Curtain = 6,
+    Curtain,
+    /// Switch to a saved look: its place among the looks with a shortcut
+    /// (`ResolvedHotkeys::looks`).
+    Look(u32),
 }
 
+/// The first look's id; the next look's is one more, and so on.
+const LOOK_IDS: u32 = 100;
+
 impl HotkeyAction {
+    fn id(self) -> u32 {
+        match self {
+            Self::Toggle => 1,
+            Self::IgnoreApp => 2,
+            Self::Settings => 3,
+            Self::Pin => 4,
+            Self::Lock => 5,
+            Self::Curtain => 6,
+            Self::Look(i) => LOOK_IDS + i,
+        }
+    }
+
     fn from_id(id: u32) -> Option<Self> {
-        [Self::Toggle, Self::IgnoreApp, Self::Settings, Self::Pin, Self::Lock, Self::Curtain].into_iter().find(|a| *a as u32 == id)
+        if id >= LOOK_IDS {
+            return Some(Self::Look(id - LOOK_IDS));
+        }
+        [Self::Toggle, Self::IgnoreApp, Self::Settings, Self::Pin, Self::Lock, Self::Curtain].into_iter().find(|a| a.id() == id)
     }
 }
 
@@ -157,7 +178,7 @@ impl Hotkeys {
                 continue;
             };
             let mut out: EventHotKeyRef = ptr::null_mut();
-            let id = EventHotKeyID { signature: SIGNATURE, id: *action as u32 };
+            let id = EventHotKeyID { signature: SIGNATURE, id: action.id() };
             let status = unsafe { RegisterEventHotKey(code, modifiers(hk), id, GetApplicationEventTarget(), 0, &mut out) };
             match status {
                 0 => {

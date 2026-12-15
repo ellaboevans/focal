@@ -210,7 +210,7 @@ impl GuestLock {
     pub fn check_request(&self, request: &Request) -> Result<(), String> {
         match request {
             _ if !self.locked() => Ok(()),
-            Request::Status => Ok(()),
+            Request::Status | Request::Looks => Ok(()),
             _ => Err(REFUSAL.into()),
         }
     }

@@ -31,6 +31,7 @@ use focal_core::corner::{self, CornerPeek};
 use focal_core::desktop::DesktopFocus;
 use focal_core::plan::Environment;
 use focal_core::controller::{self, CURTAIN_WATCH, FRAME, Memory, NoWindowGrace, REBUILD_DELAY, SAVE_DELAY, SaveEcho, TICK};
+use focal_core::looks;
 use focal_core::remote::{Request, Switch};
 use focal_core::settings::{self, Edge, Reveal, ScreenCorner, SettingsFile, Texture};
 use focal_core::shake::{Gestures, Sample};
@@ -121,7 +122,7 @@ struct Controller {
     save_timer: Option<Retained<NSTimer>>,
     /// Our last save, which the watcher reads back.
     written: SaveEcho,
-    status_cache: Option<(String, bool, Option<String>, String)>,
+    status_cache: Option<StatusShown>,
     hotkeys: Hotkeys,
     queue: DispatchRetained<DispatchQueue>,
     query_in_flight: bool,
@@ -260,6 +261,10 @@ struct DragWatch {
     dragging: bool,
 }
 
+/// What the menu-bar item last showed: the status line, Launch at Login,
+/// the toggle's hotkey, the app in front, and the looks.
+type StatusShown = (String, bool, Option<String>, String, Vec<looks::Entry>);
+
 thread_local! {
     static APP: RefCell<Option<Controller>> = const { RefCell::new(None) };
 }
@@ -331,6 +336,15 @@ pub fn hotkey_pressed(action: HotkeyAction) {
         HotkeyAction::Pin => Command::TogglePinFocused,
         // One key up and down, with nothing to verify: it is not a lock.
         HotkeyAction::Curtain => Command::Curtain(Switch::Toggle),
+        HotkeyAction::Look(i) => {
+            let name = with(|c| c.engine.resolved().hotkeys.looks.get(i as usize).map(|(name, _)| name.clone()));
+            match name {
+                Some(Some(name)) => look_action(looks::Op::Apply(name)),
+                Some(None) => {}
+                None => DispatchQueue::main().exec_async(move || hotkey_pressed(action)),
+            }
+            return;
+        }
         // One key for both: the owner's way in and out. Busy: try again
         // on the next turn, so the press is never lost.
         HotkeyAction::Lock => match with(|c| c.engine.lock().locked()) {
@@ -343,6 +357,39 @@ pub fn hotkey_pressed(action: HotkeyAction) {
         },
     };
     send(command, Source::Hotkey);
+}
+
+/// Switch to a look, or change the saved looks, now, or on the next
+/// main-queue turn if the controller is busy (a menu is tracking, say).
+/// From a hotkey or a menu: what was done, or why not, is said for
+/// VoiceOver, and the panel shows it.
+pub fn look_action(op: looks::Op) {
+    let done = with(|c| {
+        let said = match c.look(&op) {
+            Ok(done) => done,
+            Err(why) => {
+                log::info!("look: {why}");
+                objc2_app_kit::NSBeep();
+                why
+            }
+        };
+        panel::announce(c.mtm, &said);
+        c.update_status(true);
+    });
+    if done.is_none() {
+        DispatchQueue::main().exec_async(move || look_action(op));
+    }
+}
+
+/// "Save Current Look…" in the menu-bar menu: the panel opens at the
+/// saved looks and asks for a name. On the next main-queue turn: the menu
+/// is still closing now.
+pub fn new_look() {
+    DispatchQueue::main().exec_async(|| {
+        if with(Controller::ask_for_look_name).is_none() {
+            new_look();
+        }
+    });
 }
 
 /// The system's unlock prompt answered. Not verified, and still locked:
@@ -486,6 +533,12 @@ pub fn panel_action(action: PanelAction) {
     if action == PanelAction::PinPicker || action == PanelAction::LockPicker {
         let for_lock = action == PanelAction::LockPicker;
         if let Some(Some((menu, view))) = with(|c| c.window_menu(for_lock)) {
+            panel::pop_window_menu(&menu, &view);
+        }
+        return;
+    }
+    if action == PanelAction::LooksMenu {
+        if let Some((menu, view)) = with(|c| c.panel.looks_menu(&c.panel_state().looks)) {
             panel::pop_window_menu(&menu, &view);
         }
         return;
@@ -961,14 +1014,17 @@ impl Controller {
                 }
             }
             Action::RegisterHotkeys(h) => {
-                self.hotkeys.register(&[
+                let mut keys = vec![
                     (HotkeyAction::Toggle, h.toggle),
                     (HotkeyAction::IgnoreApp, h.ignore_app),
                     (HotkeyAction::Settings, h.settings),
                     (HotkeyAction::Pin, h.pin),
                     (HotkeyAction::Curtain, h.curtain),
                     (HotkeyAction::Lock, self.lock_hotkey(&h)),
-                ]);
+                ];
+                // Each look with a shortcut, by its place among them.
+                keys.extend(h.looks.iter().enumerate().map(|(i, (_, hk))| (HotkeyAction::Look(i as u32), Some(*hk))));
+                self.hotkeys.register(&keys);
             }
             Action::SetLaunchAtLogin(on) => login::set(on),
             Action::OpenSettings => {
@@ -1735,6 +1791,7 @@ impl Controller {
                 .collect(),
             phone: self.phone_panel(),
             lock: self.lock_panel(),
+            looks: looks::entries(s, status.look.as_deref()),
         }
     }
 
@@ -1751,6 +1808,13 @@ impl Controller {
         self.engine.lock().check_request(&request)?;
         match request {
             Request::Status => {}
+            Request::Looks => {
+                let listed = looks::entries(&self.editable(), self.engine.status().look.as_deref());
+                return serde_json::to_value(listed).map_err(|e| e.to_string());
+            }
+            Request::Look(op) => {
+                self.look(&op)?;
+            }
             Request::Command(Command::Lock) => {
                 self.handle(Command::Lock, source);
                 if !self.engine.lock().locked() {
@@ -1809,6 +1873,71 @@ impl Controller {
             PanelAction::Power => self.handle(Command::Toggle, Source::Menu),
             PanelAction::Curtain => self.handle(Command::Curtain(Switch::Toggle), Source::Menu),
             PanelAction::IgnoreFront => self.handle(Command::ToggleIgnoreFrontmost, Source::Menu),
+            // Shown outside the app's state: see `panel_action`.
+            PanelAction::LooksMenu => return,
+            PanelAction::PickLook(name) => {
+                self.panel_look(looks::Op::Apply(name));
+            }
+            PanelAction::ApplyLook(i) => {
+                let Some(name) = self.panel.look_name(i) else { return };
+                self.panel_look(looks::Op::Apply(name));
+            }
+            PanelAction::UpdateLook(i) => {
+                let Some(name) = self.panel.look_name(i) else { return };
+                self.panel_look(looks::Op::Update(name));
+            }
+            PanelAction::DeleteLook(i) => {
+                let Some(name) = self.panel.look_name(i) else { return };
+                if self.panel_look(looks::Op::Delete(name)) {
+                    self.panel.open_look(None);
+                }
+            }
+            PanelAction::RenameLook(i, to) => {
+                let Some(name) = self.panel.look_name(i) else { return };
+                // Typed and left as it was (or only clicked in): nothing to do.
+                if looks::clean_name(&to).is_ok_and(|to| to == name) {
+                    return;
+                }
+                self.panel_look(looks::Op::Rename(name, to));
+                // Typing is over: the card shows the name as it is now (the
+                // new one, tidied; or the old one, if it was refused).
+                self.panel.redraw_looks();
+            }
+            PanelAction::FocusLookName(i) => {
+                self.panel.focus_look_name(Some(i));
+                return;
+            }
+            PanelAction::ToggleLook(i) => {
+                self.panel.toggle_look(i);
+                let state = self.panel_state();
+                self.panel.refresh(&state);
+                return;
+            }
+            PanelAction::NewLook => {
+                self.ask_for_look_name();
+                return;
+            }
+            PanelAction::CancelNewLook => self.panel.name_look(false, None),
+            PanelAction::SaveLook(name) => {
+                let Some(name) = name.or_else(|| self.panel.new_look_name()) else { return };
+                match self.look(&looks::Op::Save(name.clone())) {
+                    Ok(done) => {
+                        self.panel.name_look(false, None);
+                        panel::announce(self.mtm, &done);
+                    }
+                    Err(why) => {
+                        // Say why under the field, with the name still in it.
+                        objc2_app_kit::NSBeep();
+                        panel::announce(self.mtm, &why);
+                        self.panel.name_look(true, Some(why));
+                        let state = self.panel_state();
+                        self.panel.update(&state);
+                        self.panel.set_new_look_name(&name);
+                        self.panel.focus_look_name(None);
+                        return;
+                    }
+                }
+            }
             PanelAction::ShowPins | PanelAction::ShowGroups => {
                 let section = if action == PanelAction::ShowPins { panel::Section::Pins } else { panel::Section::Groups };
                 let state = self.panel_state();
@@ -1913,6 +2042,16 @@ impl Controller {
             PanelAction::Record(i) => {
                 let state = self.panel_state();
                 self.panel.start_recording(i, &state);
+                return;
+            }
+            // A look's shortcut: after Focal's own rows.
+            PanelAction::Recorded(i, spec) if i >= panel::SHORTCUTS => {
+                self.panel.stop_recording();
+                if let (Some(spec), Some(name)) = (spec, self.panel.look_name(i - panel::SHORTCUTS)) {
+                    self.panel_look(looks::Op::Shortcut(name, spec));
+                }
+                let state = self.panel_state();
+                self.panel.refresh(&state);
                 return;
             }
             PanelAction::EditFile => {
@@ -2063,6 +2202,52 @@ impl Controller {
         self.panel.update(&state);
     }
 
+    /// Switch to a saved look, or save, update, rename or delete one, or
+    /// set its shortcut. Switching is a change to the settings like any
+    /// other: applied now, saved shortly. `Ok`: what was done.
+    fn look(&mut self, op: &looks::Op) -> Result<String, String> {
+        let (s, r, done) = controller::look(&self.engine, op)?;
+        log::info!("look: {done}");
+        self.apply_and_save(s, r);
+        Ok(done)
+    }
+
+    /// A look command from the panel: done, and said for VoiceOver; or
+    /// refused with a beep, and why. Returns whether it was done.
+    fn panel_look(&mut self, op: looks::Op) -> bool {
+        match self.look(&op) {
+            Ok(done) => {
+                panel::announce(self.mtm, &done);
+                true
+            }
+            Err(why) => {
+                log::info!("look: {why}");
+                objc2_app_kit::NSBeep();
+                panel::announce(self.mtm, &why);
+                false
+            }
+        }
+    }
+
+    /// "Save Current Look…", from the panel or the menu-bar menu: open
+    /// More settings at the saved looks, with the cursor in a field for
+    /// the new look's name.
+    fn ask_for_look_name(&mut self) {
+        self.panel.name_look(true, None);
+        let state = self.panel_state();
+        if self.panel.is_open() {
+            self.panel.show_section(&state, panel::Section::Looks);
+        } else if let Some(anchor) = self.status.anchor(self.mtm) {
+            self.panel.open_more(anchor, &state);
+            self.panel.scroll_to(panel::Section::Looks);
+        } else {
+            log::warn!("no menu-bar item for the panel; use \"focal look save <name>\" instead");
+            self.panel.name_look(false, None);
+            return;
+        }
+        self.panel.focus_look_name(None);
+    }
+
     /// Apply `view` (from `editable`, edited) now and save it to the file
     /// shortly.
     fn change_settings(&mut self, mut view: settings::Settings) {
@@ -2070,6 +2255,12 @@ impl Controller {
         let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
         view.displays.start_choosing(self.engine.settings().displays.blur_on, &keys);
         let (s, r) = controller::from_view(&self.engine, view);
+        self.apply_and_save(s, r);
+    }
+
+    /// Apply these settings (the settings themselves, validated) now and
+    /// save them to the file shortly.
+    fn apply_and_save(&mut self, s: settings::Settings, r: settings::Resolved) {
         self.gestures.configure(&s.gestures);
         self.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
         self.update_sampler();
@@ -2097,13 +2288,14 @@ impl Controller {
         let login = self.engine.settings().general.launch_at_login;
         let hint = self.engine.resolved().hotkeys.toggle.map(|h| h.to_string());
         let front = status.frontmost.as_ref().and_then(|a| a.name.clone()).unwrap_or_default();
-        let key = (focal_core::status::describe(&status), login, hint.clone(), front);
+        let listed = looks::entries(self.engine.settings(), status.look.as_deref());
+        let key = (focal_core::status::describe(&status), login, hint.clone(), front, listed.clone());
         if self.status_cache.as_ref().map(|k| &k.0) != Some(&key.0) {
             log::info!("{}", key.0);
         }
         if force || self.status_cache.as_ref() != Some(&key) {
             let curtain = self.engine.resolved().hotkeys.curtain.map(|h| h.to_string());
-            self.status.update(self.mtm, &status, login, hint, curtain);
+            self.status.update(self.mtm, &status, login, hint, curtain, &listed);
             self.status_cache = Some(key);
         }
     }

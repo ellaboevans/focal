@@ -88,6 +88,84 @@ pub fn parse_hotkey(text: &str) -> Result<Option<Hotkey>, String> {
     Ok(Some(hk))
 }
 
+/// What the system already does with `hk`, if Focal knows of it: a
+/// shortcut it would be wrong to take over. Only for the shortcuts Focal
+/// knows; another app's are found when the adapter registers the hotkey.
+pub fn reserved(hk: &Hotkey) -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    return mac_reserved(hk);
+    #[cfg(windows)]
+    return windows_reserved(hk);
+    #[cfg(not(any(target_os = "macos", windows)))]
+    return linux_reserved(hk);
+}
+
+/// macOS's own shortcuts (System Settings › Keyboard › Keyboard Shortcuts,
+/// and the ones every app has). Modifiers must match exactly: ⌃⌥⌘H is not
+/// ⌘H.
+pub fn mac_reserved(hk: &Hotkey) -> Option<&'static str> {
+    // (ctrl, alt, shift, cmd)
+    let m = (hk.ctrl, hk.alt, hk.shift, hk.cmd);
+    const CMD: (bool, bool, bool, bool) = (false, false, false, true);
+    const SHIFT_CMD: (bool, bool, bool, bool) = (false, false, true, true);
+    const ALT_CMD: (bool, bool, bool, bool) = (false, true, false, true);
+    const CTRL_CMD: (bool, bool, bool, bool) = (true, false, false, true);
+    const CTRL: (bool, bool, bool, bool) = (true, false, false, false);
+    const NONE: (bool, bool, bool, bool) = (false, false, false, false);
+    Some(match hk.key {
+        Key::Space if m == CMD => "macOS opens Spotlight with it",
+        Key::Space if m == ALT_CMD => "macOS opens a Finder search with it",
+        Key::Space if m == CTRL || m == (true, true, false, false) => "macOS switches input sources with it",
+        Key::Space if m == CTRL_CMD => "macOS opens the emoji picker with it",
+        Key::Tab | Key::Char('`') if m == CMD || m == SHIFT_CMD => "macOS switches apps and windows with it",
+        Key::Escape if m == ALT_CMD => "macOS opens Force Quit with it",
+        Key::Char('q') if m == CTRL_CMD => "macOS locks the screen with it",
+        Key::Char('q') if m == SHIFT_CMD || m == (false, true, true, true) => "macOS logs out with it",
+        Key::Char('h' | 'm' | 'w') if m == CMD || m == ALT_CMD => "macOS hides, minimises and closes windows with it",
+        Key::Char('q' | ',') if m == CMD => "every app quits or opens its settings with it",
+        Key::Char('d') if m == ALT_CMD => "macOS shows and hides the Dock with it",
+        Key::Char('f') if m == CTRL_CMD => "apps go full screen with it",
+        Key::Char('3' | '4' | '5' | '6') if m == SHIFT_CMD || m == (true, false, true, true) => "macOS takes screenshots with it",
+        Key::Up | Key::Down | Key::Left | Key::Right if m == CTRL => "macOS opens Mission Control and switches desktops with it",
+        Key::Char('1'..='9') if m == CTRL => "macOS switches desktops with it",
+        Key::F(3 | 11) if m == NONE => "macOS opens Mission Control or shows the desktop with it",
+        Key::F(5) if m == CMD || m == ALT_CMD => "macOS turns on VoiceOver and other accessibility options with it",
+        Key::Char('8' | '=' | '-') if m == ALT_CMD => "macOS zooms the screen with it",
+        Key::Char('8') if m == (true, true, false, true) => "macOS inverts colours with it",
+        Key::Char('c' | 'v' | 'x' | 'z' | 'a' | 's' | 'f' | 'n' | 'o' | 'p' | 't' | 'r') if m == CMD => "nearly every app uses it",
+        Key::Char('z') if m == SHIFT_CMD => "nearly every app uses it",
+        _ => return None,
+    })
+}
+
+/// Windows's own shortcuts. Every Windows-key combination counts: the
+/// shell keeps most of them, and takes more with each release.
+pub fn windows_reserved(hk: &Hotkey) -> Option<&'static str> {
+    let ctrl_only = hk.ctrl && !hk.alt && !hk.shift;
+    Some(match hk.key {
+        _ if hk.cmd => "Windows keeps Windows-key shortcuts for itself",
+        Key::Tab | Key::Escape | Key::Space | Key::F(4) if hk.alt && !hk.ctrl => "Windows switches and closes windows with it",
+        Key::Escape if hk.ctrl => "Windows opens Start or Task Manager with it",
+        Key::Delete if hk.ctrl && hk.alt => "Windows keeps it for the security screen",
+        Key::Tab if hk.ctrl && hk.alt => "Windows switches windows with it",
+        Key::Char('c' | 'v' | 'x' | 'z' | 'y' | 'a' | 's' | 'f' | 'n' | 'o' | 'p' | 't' | 'w') if ctrl_only => "nearly every app uses it",
+        _ => return None,
+    })
+}
+
+/// Linux desktops: GNOME and KDE keep the Super key, and both switch and
+/// close windows the way Windows does.
+pub fn linux_reserved(hk: &Hotkey) -> Option<&'static str> {
+    let ctrl_only = hk.ctrl && !hk.alt && !hk.shift;
+    Some(match hk.key {
+        _ if hk.cmd => "the desktop keeps Super-key shortcuts for itself",
+        Key::Tab | Key::Escape | Key::Space | Key::F(4) if hk.alt && !hk.ctrl => "the desktop switches and closes windows with it",
+        Key::Delete if hk.ctrl && hk.alt => "the desktop keeps it for logging out",
+        Key::Char('c' | 'v' | 'x' | 'z' | 'a' | 's' | 'f' | 'n' | 'o' | 'p' | 't' | 'w' | 'q') if ctrl_only => "nearly every app uses it",
+        _ => return None,
+    })
+}
+
 impl Hotkey {
     /// The settings-file form, e.g. `ctrl+alt+cmd+comma` (the inverse of
     /// [`parse_hotkey`]).

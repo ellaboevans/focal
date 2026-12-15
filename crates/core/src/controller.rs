@@ -151,6 +151,24 @@ pub fn start_peek(engine: &Engine) -> Result<Command, String> {
     Ok(Command::Suspend(Suspension::Peek))
 }
 
+/// Something to do with a saved look (`looks::Op`), from wherever it was
+/// asked: the settings after it, validated, ready for
+/// `Command::ApplySettings` and to be saved, and what was done, to say.
+/// Applying a look is a change to the settings like any other. Not during
+/// a guest lock, which holds every settings change.
+pub fn look(engine: &Engine, op: &crate::looks::Op) -> Result<(Settings, Resolved, String), String> {
+    if engine.lock().locked() {
+        return Err(crate::lock::REFUSAL.into());
+    }
+    let mut s = engine.settings().clone();
+    let done = crate::looks::run(&mut s, op)?;
+    let (r, warnings) = s.validate();
+    for w in warnings {
+        log::warn!("settings: {w}");
+    }
+    Ok((s, r, done))
+}
+
 /// The changelog, told which version is running. Focal makes no network
 /// requests (ADR-026), so it can't check for updates itself: the page, in
 /// the browser, compares this version with the latest release.
@@ -289,6 +307,7 @@ mod tests {
             pins: 0,
             locked: false,
             curtain: false,
+            look: None,
             displays: Vec::new(),
             active_display: None,
         }
@@ -406,6 +425,43 @@ mod tests {
         engine.handle(Command::On, crate::command::Source::Cli);
         engine.handle(Command::Curtain(Switch::On), crate::command::Source::Cli);
         assert!(start_peek(&engine).unwrap_err().contains("curtain"), "nothing to peek behind the curtain");
+    }
+
+    #[test]
+    fn a_look_is_a_settings_change_like_any_other() {
+        use crate::looks::Op;
+        let (s, r, _) = settings::parse(settings::DEFAULT_FILE).unwrap();
+        let mut engine = Engine::new(s, r);
+        let apply = |engine: &mut Engine, op: Op| {
+            let (s, r, said) = look(engine, &op)?;
+            let actions = engine.handle(Command::ApplySettings(Box::new((s, r))), crate::command::Source::Menu);
+            Ok::<_, String>((said, actions))
+        };
+        assert_eq!(engine.status().look, None);
+        assert_eq!(apply(&mut engine, Op::Save("Default".into())).unwrap().0, "Saved \"Default\"");
+        assert_eq!(engine.status().look.as_deref(), Some("Default"), "the settings match it");
+        // Change the look by hand: no look is in use; then switch back.
+        let (s, r, _) = settings::parse("[effect]\nblur = 9\n[[looks]]\nname = \"Default\"\n").unwrap();
+        engine.handle(Command::ApplySettings(Box::new((s, r))), crate::command::Source::SettingsFile);
+        assert_eq!((engine.plan().effect.blur_radius, engine.status().look), (crate::plan::blur_radius(9), None));
+        apply(&mut engine, Op::Apply("default".into())).unwrap();
+        assert_eq!(engine.settings().effect.blur, Settings::default().effect.blur);
+        assert_eq!(engine.plan().effect.blur_radius, crate::plan::blur_radius(Settings::default().effect.blur), "drawn at once, as any change");
+        assert_eq!(engine.status().look.as_deref(), Some("Default"));
+        // A shortcut is registered as the settings are applied.
+        let (_, actions) = apply(&mut engine, Op::Shortcut("Default".into(), "ctrl+alt+shift+1".into())).unwrap();
+        assert!(matches!(actions.as_slice(), [crate::engine::Action::RegisterHotkeys(h)] if h.looks.len() == 1), "{actions:?}");
+        assert!(apply(&mut engine, Op::Apply("Nope".into())).is_err());
+        // A guest lock holds every settings change, looks too.
+        engine.allow_guest_lock();
+        engine.observe(crate::geometry::Snapshot {
+            displays: vec![crate::geometry::Display::new(1, crate::geometry::Rect::new(0.0, 0.0, 800.0, 600.0))],
+            windows: vec![crate::geometry::Window { id: 7, pid: 42, frame: crate::geometry::Rect::new(0.0, 0.0, 300.0, 200.0) }],
+            frontmost: Some(App { pid: 42, id: None, name: None }),
+            ..Default::default()
+        });
+        engine.handle(Command::Lock, crate::command::Source::Hotkey);
+        assert_eq!(look(&engine, &Op::Apply("Default".into())), Err(crate::lock::REFUSAL.to_string()));
     }
 
     #[test]

@@ -595,6 +595,8 @@ const ICONS = {
   settings: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
   chev: '<path d="M9 5l7 7-7 7"/>',
   eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  more: '<circle cx="6" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="18" cy="12" r="1.4" fill="currentColor"/>',
   hide: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 4l16 16"/>',
   mono: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>',
   gradient: '<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M4.5 13h15M4.5 16.5h15"/>',
@@ -1222,6 +1224,7 @@ function buildFocus(v) {
     // The privacy curtain: every screen of the computer at once, the window
     // in front too. Tap again to show it all.
     tile("Hide Everything", "hide", () => S.status.curtain, () => S.status.curtain ? "On · every screen is covered" : "Cover every screen of your " + PC + " at once", () => cmd("curtain/toggle"), { wide: true }),
+    tile("Looks", "look", null, () => S.status.look ? "In use · " + S.status.look : looks().length ? looks().length + " saved · tap to switch" : "Save the look you have now", () => go("look", "l-looks"), { link: true, wide: true }),
     tile("Monochrome", "mono", () => get("effect.monochrome") > 0, () => get("effect.monochrome") > 0 ? "On · " + pct(get("effect.monochrome")) : "Off", () => cmd("mono/toggle")),
     tile("Gradient", "gradient", () => get("gradient.edge") !== "none", () => get("gradient.edge") === "none" ? "Off · even blur" : "From the " + get("gradient.edge"), () => cmd("mode/toggle")),
     tile("Texture", "grain", null, () => get("effect.texture") === "none" ? "None" : cap(get("effect.texture")) + " · " + get("effect.texture_strength"), () => go("look", "l-texture"), { link: true }),
@@ -1250,6 +1253,66 @@ function buildFront() {
   });
 }
 
+/* ---- Saved looks ----
+   Named sets of the look settings. Focal has the list (built-in ones first)
+   and says which one the settings match; the phone asks by name. */
+const looks = () => (S.status.looks || []);
+const lookPath = (verb, ...names) => ["look", verb, ...names.map(encodeURIComponent)].join("/");
+function applyLook(name) {
+  // Shown at once; Focal's answer has the settings that came with it.
+  for (const l of looks()) l.active = l.name === name;
+  S.status.look = name;
+  render();
+  cmd(lookPath("apply", name), "look");
+}
+function saveLookSheet() {
+  openSheet("Save Current Look", body => {
+    const name = h("input", { class: "field", type: "text", placeholder: "Name this look", maxlength: 40, "aria-label": "Name of the new look", enterkeyhint: "done", autocomplete: "off" });
+    const save = h("button", { type: "button", class: "btn primary wide", style: "margin-top:14px" }, "Save Look");
+    const go = async () => {
+      if (!name.value.trim()) return toast("Give the look a name.");
+      save.disabled = true;
+      // Focal says why not (a name in use, say) in a toast; the sheet stays.
+      const ok = await cmd(lookPath("save", name.value));
+      save.disabled = false;
+      if (ok) { closeSheet(); say("Saved " + name.value.trim()); }
+    };
+    save.addEventListener("click", go);
+    name.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+    body.append(name, save, h("p", { class: "foot" }, `Saves the blur, tint, texture, gradient, screens, app-wide focus and app strip your ${PC} has now. Ignored apps, groups, pins and shortcuts aren't part of a look.`));
+  });
+}
+function lookSheet(name) {
+  openSheet(name, body => {
+    const l = looks().find(x => x.name === name);
+    if (!l) return body.append(h("p", { class: "hint" }, "That look isn't there any more."));
+    const rows = [];
+    if (!l.built_in) {
+      // The name: type to rename.
+      const field = h("input", { class: "field", type: "text", value: l.name, maxlength: 40, "aria-label": "Name of the look", enterkeyhint: "done", autocomplete: "off" });
+      field.addEventListener("change", async () => {
+        const to = field.value.trim().replace(/\s+/g, " ");
+        if (!to || to === l.name) { field.value = l.name; return; }
+        if (await cmd(lookPath("rename", l.name, to))) { say("Renamed to " + to); lookSheet((looks().find(x => x.name.toLowerCase() === to.toLowerCase()) || { name: to }).name); }
+        else field.value = l.name;
+      });
+      field.addEventListener("keydown", e => { if (e.key === "Enter") field.blur(); });
+      rows.push(field, h("div", { style: "height:12px" }));
+    }
+    rows.push(h("div", { class: "card" },
+      linkRow("Shortcut", keycaps(l.shortcut), () => shortcutSheet(null, "Shortcut for " + l.name, {
+        spec: l.shortcut,
+        save: spec => cmd(lookPath("shortcut", l.name, spec || "none")),
+      }))));
+    rows.push(h("button", { type: "button", class: "btn primary wide", style: "margin-top:14px", onclick: () => { closeSheet(); applyLook(l.name); } }, l.active ? "In Use" : "Switch to This Look"));
+    if (!l.built_in) {
+      rows.push(h("button", { type: "button", class: "btn wide", style: "margin-top:10px", onclick: async () => { if (await cmd(lookPath("update", l.name))) { closeSheet(); toast(`"${l.name}" now holds the settings in use.`); } } }, "Update with Current Settings"));
+      rows.push(twoTap(h("button", { type: "button", class: "btn wide danger", style: "margin-top:10px" }), "Delete Look", "Tap again to delete", () => { cmd(lookPath("delete", l.name)); closeSheet(); }));
+    } else rows.push(h("p", { class: "foot" }, "This look comes with Focal, so it can't be changed, renamed or deleted."));
+    body.append(...rows);
+  });
+}
+
 /* ---- Look ---- */
 function buildLook(v) {
   v.append(h("div", { class: "card", style: "padding:12px" }, preview()));
@@ -1260,6 +1323,23 @@ function buildLook(v) {
     which.hidden = !dark;
   });
   v.append(which);
+
+  // Saved looks: tap one to switch to it; the button beside it has the rest.
+  const looksCard = h("div", { class: "card" });
+  list(looksCard, () => looks(), () => {
+    const rows = looks().map(l => h("div", { class: "row" },
+      h("button", { type: "button", class: "link", style: "flex:1;width:auto;min-width:0", "data-f": "look-" + l.name, "aria-pressed": String(!!l.active), "aria-label": l.name + (l.active ? ", in use" : "") + (l.built_in ? ", comes with Focal" : ""), onclick: () => applyLook(l.name) },
+        h("span", { class: "ic", "aria-hidden": "true" }, icon(l.active ? "check" : "look")),
+        h("span", { class: "grow", style: "min-width:0" }, h("span", { class: "t", style: "display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, l.name),
+          h("span", { class: "d", style: "display:block" }, l.active ? "In use" : l.built_in ? "Comes with Focal" : "Tap to switch to it")),
+        l.shortcut ? keycaps(l.shortcut) : null),
+      h("button", { type: "button", class: "ibtn", "data-f": "more-" + l.name, "aria-label": "More for " + l.name, onclick: () => lookSheet(l.name) }, icon("more"))));
+    if (!rows.length) rows.push(h("p", { class: "hint", style: "padding:14px 16px" }, "A look is the blur, tint, texture, gradient, screens, app-wide focus and app strip, under a name. Set Focal up the way you like it, then save it to switch back in one tap."));
+    rows.push(addRow("Save Current Look…", saveLookSheet, "save-look"));
+    return rows;
+  });
+  v.append(h("h2", { class: "t-head", id: "l-looks" }, "Saved looks"), looksCard);
+
   const swatches = h("div", { style: "display:contents", role: "radiogroup", "aria-label": "Tint colour" });
   for (const name of ["accent", ...Object.keys(TINTS)]) {
     swatches.append(h("button", { type: "button", class: "sw", role: "radio", "data-v": name, "aria-label": name === "accent" ? `Your ${PC}'s accent colour` : cap(name), onclick: () => change("effect.tint", name) }));
@@ -1550,9 +1630,12 @@ function keycaps(spec) {
   const words = parts.map(p => KEYWORD[p] || cap(p)).join(" ");
   return h("span", { class: "keys", role: "img", "aria-label": words }, parts.map(p => h("kbd", { "aria-hidden": "true" }, KEYCAP[p] || p.toUpperCase())));
 }
-function shortcutSheet(key, label) {
+/* `o`, for a shortcut that isn't one of Focal's own settings (a look's):
+   the shortcut it has now (`spec`) and how to set one (`save`; "" for none). */
+function shortcutSheet(key, label, o) {
+  const set = spec => o ? o.save(spec) : change("hotkeys." + key, spec);
   openSheet(label, body => {
-    const parts = parseSpec(get("hotkeys." + key));
+    const parts = parseSpec(o ? o.spec : get("hotkeys." + key));
     const mods = new Set(parts.filter(p => ["ctrl", "alt", "shift", "cmd"].includes(p)));
     let k = parts.find(p => !mods.has(p)) || "f";
     const show = h("div", { style: "text-align:center;padding:10px 0 2px;font-size:1.3rem" });
@@ -1572,8 +1655,8 @@ function shortcutSheet(key, label) {
     }));
     const select = h("select", { class: "field", "aria-label": "Key" }, KEYS.map(x => h("option", { value: x, selected: x === k }, KEYWORD[x] || (KEYCAP[x] && x.length > 1 ? cap(x) : x.toUpperCase()))));
     select.addEventListener("change", () => { k = select.value; paint(); });
-    const save = h("button", { type: "button", class: "btn primary wide", style: "margin-top:14px", onclick: async () => { closeSheet(); await change("hotkeys." + key, spec()); } }, "Save Shortcut");
-    const clear = h("button", { type: "button", class: "btn wide", style: "margin-top:10px", onclick: () => { closeSheet(); change("hotkeys." + key, ""); } }, "No Shortcut");
+    const save = h("button", { type: "button", class: "btn primary wide", style: "margin-top:14px", onclick: async () => { closeSheet(); await set(spec()); } }, "Save Shortcut");
+    const clear = h("button", { type: "button", class: "btn wide", style: "margin-top:10px", onclick: () => { closeSheet(); set(""); } }, "No Shortcut");
     body.append(show, note, row, select, save, clear, h("p", { class: "foot" }, `The shortcut works on your ${PC}'s keyboard, in any app.`));
     paint();
   });
