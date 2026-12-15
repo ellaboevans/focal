@@ -442,6 +442,9 @@ impl Controller {
         // During a lock and under the curtain, an overlay with no window to
         // go below goes in front of every window.
         overlay::set_on_top(self.engine.lock().locked() || plan.curtain);
+        // Under the curtain, in front of topmost windows too: the taskbar
+        // and full-screen windows.
+        overlay::set_curtain(plan.curtain);
         let cursor = sweeps(self.engine.settings());
         let mut sweep_started = false;
         for op in &plan.overlays {

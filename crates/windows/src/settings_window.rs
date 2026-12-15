@@ -316,7 +316,7 @@ slint::slint! {
         in property <[PhoneDevice]> phone-devices;
         in property <bool> phone-rule-left;
         in property <bool> phone-busy;
-        // SHORTCUTS: the four in order, and which one is listening (-1: none).
+        // SHORTCUTS: the five in order, and which one is listening (-1: none).
         in property <[string]> shortcuts;
         in-out property <int> recording: -1;
         in property <string> shortcut-error;
@@ -557,7 +557,7 @@ slint::slint! {
                         Card {
                             title: "SHORTCUTS";
                             note: root.shortcut-error;
-                            for name[i] in ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front"]: ShortcutRow {
+                            for name[i] in ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front", "Hide everything"]: ShortcutRow {
                                 title: name;
                                 shortcut: root.shortcuts[i];
                                 recording: root.recording == i;
@@ -1334,7 +1334,7 @@ fn push(ui: &SettingsWindow, s: &State) {
     ui.set_tray_click((view.general.menu_bar_click == ClickAction::Menu) as i32);
     ui.set_phone_remote(view.general.phone_remote);
     let h = &view.hotkeys;
-    let shortcuts: Vec<SharedString> = [&h.toggle, &h.ignore_app, &h.settings, &h.pin].iter().map(|t| shortcut_text(t).into()).collect();
+    let shortcuts: Vec<SharedString> = [&h.toggle, &h.ignore_app, &h.settings, &h.pin, &h.curtain].iter().map(|t| shortcut_text(t).into()).collect();
     ui.set_shortcuts(ModelRc::new(VecModel::from(shortcuts)));
     let ignored: Vec<SharedString> = view.rules.ignored_apps.iter().map(SharedString::from).collect();
     ui.set_ignored(ModelRc::new(VecModel::from(ignored)));
@@ -1468,6 +1468,7 @@ fn set_shortcut(s: &mut Settings, index: usize, spec: String) {
         1 => h.ignore_app = spec,
         2 => h.settings = spec,
         3 => h.pin = spec,
+        4 => h.curtain = spec,
         _ => {}
     }
 }
@@ -1778,6 +1779,14 @@ mod tests {
         assert_eq!(time_limit_choices(60).1, 2);
         let (names, index) = time_limit_choices(45);
         assert_eq!((names.len(), index, names[4].as_str()), (5, 4, "45 minutes"));
+    }
+
+    #[test]
+    fn hide_everything_is_the_fifth_shortcut() {
+        let mut s = Settings::default();
+        set_shortcut(&mut s, 4, "ctrl+alt+shift+y".into());
+        assert_eq!(s.hotkeys.curtain, "ctrl+alt+shift+y");
+        assert_eq!(shortcut_text(&Settings::default().hotkeys.curtain), shortcut_text("ctrl+alt+shift+h"));
     }
 
     #[test]
