@@ -2,8 +2,30 @@
 
 > What's new in each version of Focal, newest first. The page: https://tryfocal.elabo.me/changelog
 
-The current version is 1.6.0. From 1.5.0, Focal updates itself:
+The current version is 1.7.0. From 1.5.0, Focal updates itself:
 choose **Update to Focal x.y.z…** in its menu when the icon shows a dot.
+
+## 1.7.0: Choose your screens, and a Guest Lock that holds the page
+
+Released 15 December 2026.
+
+Blur only the screens you want, and lend a browser without lending the rest of it. On 1.5.0 or later, choose **Update to Focal 1.7.0…** in Focal's menu.
+
+### New
+
+- **Choose which screens Focal blurs.** With more than one screen, **Blur on** in Settings › Displays (More settings on the Mac) offers **All screens**, as before; **Screen in use**, only the screen with the window you're using, so the blur follows you; or **I choose**, with a switch for each screen. Focal remembers your screens when you unplug them. Your phone's Displays card has the same choices, and so does the command line: `focal screens all`, `active` or `chosen`, and `focal screen 2 off`.
+- **Guest Lock keeps a browser on its page.** A locked browser's tabs and toolbar stay in view, but clicking a tab, **+**, the address bar or the menu asks for you. A link that opens a new window opens under the blur. **Strict** also blocks the shortcuts that leave the page: the address bar, other tabs, back and forward, history, downloads, bookmarks, saving, printing and developer tools. Find, zoom, reload, copy and paste and full screen still work.
+- **On the Mac,** this holds Chrome, Edge, Brave, Safari, Firefox, Opera, Vivaldi and Arc. When Focal has Accessibility (Strict asks for it), it finds exactly where the page starts, sidebars and vertical tabs included; without it, it covers a band along the top, tall enough for a bookmarks bar. The browser's menus in the menu bar still work.
+- **On Windows,** this holds Chrome, Edge and Brave.
+
+### Fixed
+
+- **On the Mac,** during a Guest Lock, clicking the top of a locked window, such as a browser's tabs or the edge of a second locked window behind the first, asked for your password.
+- **On Windows,** pinned windows looked usable during a Guest Lock, but clicking one asked for Windows Hello. They now work, as on the Mac.
+- **On Windows,** when Guest Lock's time limit runs out, a notification now says so, as on the Mac.
+- **On Windows,** quitting Focal could hang after several Guest Locks, keeping its shortcuts and getting in the way of updates.
+
+[Release on GitHub](https://github.com/ellaboevans/focal/releases/tag/v1.7.0) · [Every change since 1.6.0](https://github.com/ellaboevans/focal/compare/v1.6.0...v1.7.0)
 
 ## 1.6.0: Guest Lock, and Focal from your phone
 

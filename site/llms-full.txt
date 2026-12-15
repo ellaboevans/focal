@@ -134,6 +134,7 @@ You can change every shortcut in Settings › Shortcuts.
 - **Hides while you drag a file.** The blur fades out when a drag starts, so you can see where to drop, and comes back when you let go. On Windows this works for any drag that shows an image.
 - **Two windows, sharp.** Put apps in an **app group** so their front windows stay sharp together, or **pin** one window so it stays sharp whatever app you use, until you unpin it or quit Focal.
 - **Ignored apps.** Apps that turn the blur off while they're in front. Finder (Mac) and File Explorer (Windows) are ignored by default.
+- **Which screens.** With more than one screen, **Blur on** in Settings › Displays (More settings on the Mac) chooses where the blur goes: **All screens** (the default), **Screen in use** (only the screen with the window you're using; the blur follows you), or **I choose**, with a switch for each screen. Focal remembers your screens when you unplug them. Guest Lock always covers every screen.
 - **Apps behind the blur.** A small glass strip on the blur lists each app with a window behind it; click one to bring it forward. It lists apps rather than window previews, because previews would need Screen Recording access. Turn it off in Settings › Displays or with `focal app-strip off`.
 - **Accessible.** VoiceOver and Narrator read every control. Focal follows Reduce Motion, and on the Mac switches to a tint when Reduce Transparency is on.
 
@@ -145,9 +146,10 @@ Hand your computer to someone for a film or a game and lock it to the windows yo
 
 - **Strict** also blocks the shortcuts and trackpad swipes that switch apps or open Mission Control or Spotlight. It needs Accessibility permission, which macOS asks for the first time; it's the only feature in Focal that needs a permission.
 - **Time limit:** when it runs out, the chosen windows are blurred too, until you unlock.
-- **Browsers:** for Chrome, Edge and Brave, **Open a Guest Window** opens one with none of your accounts, so a guest can't reach the sites you're signed in to.
+- **Browsers:** a locked browser window stays on its page. Its tabs, toolbar and any sidebar stay in view, but clicking them asks for Touch ID or your password; a link that opens a new window opens under the blur. This works for Chrome, Edge, Brave, Safari, Firefox, Opera, Vivaldi and Arc. With Accessibility on (Strict asks for it), Focal finds exactly where the page starts; without it, it covers a band along the top, tall enough for a bookmarks bar. Strict also blocks the shortcuts that leave the page (address bar, other tabs, back and forward, history, downloads, bookmarks, save, print, developer tools); find, zoom, reload, copy and paste and full screen still work. The browser's menus in the menu bar still work.
+- **Guest windows:** for Chrome, Edge and Brave, **Open a Guest Window** opens one with none of your accounts, so a guest can't reach the sites you're signed in to.
 
-**On Windows:** press Ctrl+Alt+Shift+L, or choose **Lock to This Window** in the tray menu. Unlock with Ctrl+Alt+Shift+L and Windows Hello (PIN, fingerprint or face); Focal won't lock until Windows Hello is set up, or to a window that runs as administrator. Win+L and signing back in also ends the lock. **Strict** blocks Alt+Tab, the Windows key and its shortcuts, Ctrl+Shift+Esc and Alt+F4, with no permission needed; Ctrl+Alt+Del always works. If Focal is ended during a lock, its helper, **Focal Guest Lock guard** in Task Manager, locks the PC. A four-finger swipe can show another desktop for about a second before the lock comes back. Choosing several windows, Guest windows for browsers and locking from a phone are Mac-only for now.
+**On Windows:** press Ctrl+Alt+Shift+L, or choose **Lock to This Window** in the tray menu. Unlock with Ctrl+Alt+Shift+L and Windows Hello (PIN, fingerprint or face); Focal won't lock until Windows Hello is set up, or to a window that runs as administrator. Win+L and signing back in also ends the lock. **Strict** blocks Alt+Tab, the Windows key and its shortcuts, Ctrl+Shift+Esc and Alt+F4, with no permission needed; Ctrl+Alt+Del always works. If Focal is ended during a lock, its helper, **Focal Guest Lock guard** in Task Manager, locks the PC. A locked Chrome, Edge or Brave window stays on its page, as on the Mac: clicking its tabs or toolbar asks for Windows Hello, a new window of it counts as outside the lock, and Strict also blocks the shortcuts that leave the page. A four-finger swipe can show another desktop for about a second before the lock comes back. Choosing several windows, Guest windows for browsers and locking from a phone are Mac-only for now.
 
 ## Control from your phone (beta)
 
@@ -177,6 +179,8 @@ focal mode deep               # ambient (gradient) or deep (everywhere)
 focal peek 3                  # see behind the blur for 3 seconds
 focal app-wide on             # every window of the app in use stays sharp
 focal app-strip on            # list the apps behind the blur
+focal screens active          # blur all screens, the screen in use, or the chosen ones
+focal screen 2 off            # choose a screen by number, name or key (on, off, toggle)
 focal pin                     # keep the window in front sharp (unpin, pin toggle, unpin all)
 focal lock                    # Guest Lock to the window in front and the pinned windows
 focal phone on                # turn on control from your phone
@@ -345,8 +349,30 @@ Thank you. When support pays for something on this list, like the Windows certif
 
 > What's new in each version of Focal, newest first. The page: https://tryfocal.elabo.me/changelog
 
-The current version is 1.6.0. From 1.5.0, Focal updates itself:
+The current version is 1.7.0. From 1.5.0, Focal updates itself:
 choose **Update to Focal x.y.z…** in its menu when the icon shows a dot.
+
+## 1.7.0: Choose your screens, and a Guest Lock that holds the page
+
+Released 15 December 2026.
+
+Blur only the screens you want, and lend a browser without lending the rest of it. On 1.5.0 or later, choose **Update to Focal 1.7.0…** in Focal's menu.
+
+### New
+
+- **Choose which screens Focal blurs.** With more than one screen, **Blur on** in Settings › Displays (More settings on the Mac) offers **All screens**, as before; **Screen in use**, only the screen with the window you're using, so the blur follows you; or **I choose**, with a switch for each screen. Focal remembers your screens when you unplug them. Your phone's Displays card has the same choices, and so does the command line: `focal screens all`, `active` or `chosen`, and `focal screen 2 off`.
+- **Guest Lock keeps a browser on its page.** A locked browser's tabs and toolbar stay in view, but clicking a tab, **+**, the address bar or the menu asks for you. A link that opens a new window opens under the blur. **Strict** also blocks the shortcuts that leave the page: the address bar, other tabs, back and forward, history, downloads, bookmarks, saving, printing and developer tools. Find, zoom, reload, copy and paste and full screen still work.
+- **On the Mac,** this holds Chrome, Edge, Brave, Safari, Firefox, Opera, Vivaldi and Arc. When Focal has Accessibility (Strict asks for it), it finds exactly where the page starts, sidebars and vertical tabs included; without it, it covers a band along the top, tall enough for a bookmarks bar. The browser's menus in the menu bar still work.
+- **On Windows,** this holds Chrome, Edge and Brave.
+
+### Fixed
+
+- **On the Mac,** during a Guest Lock, clicking the top of a locked window, such as a browser's tabs or the edge of a second locked window behind the first, asked for your password.
+- **On Windows,** pinned windows looked usable during a Guest Lock, but clicking one asked for Windows Hello. They now work, as on the Mac.
+- **On Windows,** when Guest Lock's time limit runs out, a notification now says so, as on the Mac.
+- **On Windows,** quitting Focal could hang after several Guest Locks, keeping its shortcuts and getting in the way of updates.
+
+[Release on GitHub](https://github.com/ellaboevans/focal/releases/tag/v1.7.0) · [Every change since 1.6.0](https://github.com/ellaboevans/focal/compare/v1.6.0...v1.7.0)
 
 ## 1.6.0: Guest Lock, and Focal from your phone
 
