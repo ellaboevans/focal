@@ -157,7 +157,8 @@ impl Op {
 /// phone remote off (that is done on the Mac, or by removing the phone).
 pub fn allowed(request: &Request) -> bool {
     match request {
-        Request::Status | Request::Peek(_) | Request::IgnoreFrontmost(_) => true,
+        // Looks: a paired phone does what the panel does.
+        Request::Status | Request::Peek(_) | Request::IgnoreFrontmost(_) | Request::Looks | Request::Look(_) => true,
         Request::Command(c) => matches!(
             c,
             Command::Toggle
@@ -304,6 +305,8 @@ pub fn state(status: &Value, view: &Settings, mac: Value) -> Value {
             "frontmost": frontmost,
             "focused_pinned": status["focused_pinned"],
             "curtain": status["curtain"],
+            "look": status["look"],
+            "looks": status["looks"],
             "screens": status["screens"],
         },
         "settings": view,
@@ -395,6 +398,13 @@ mod tests {
             "curtain/toggle",
             "curtain/on",
             "curtain/off",
+            "looks",
+            "look/Movie%20night",
+            "look/save/Movie%20night",
+            "look/update/Reading",
+            "look/rename/Reading/Books",
+            "look/delete/Reading",
+            "look/shortcut/Reading/ctrl+alt+cmd+1",
             "check-updates",
             "auto-updates/off",
         ] {

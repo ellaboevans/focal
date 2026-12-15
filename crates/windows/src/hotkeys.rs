@@ -14,6 +14,20 @@ const IDS: [i32; 6] = [1, 2, 3, 4, 6, LOCK_ID];
 /// Fixed (`focal_core::platform::LOCK_HOTKEY`), not in the settings file.
 pub const LOCK_ID: i32 = 5;
 
+/// The first saved look's hotkey ID; the next look's is one more, and so
+/// on, in the order of `ResolvedHotkeys::looks`.
+const LOOK_IDS: i32 = 100;
+
+thread_local! {
+    /// How many looks' hotkeys are registered, to take them back.
+    static LOOKS: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+}
+
+/// The look a hotkey switches to: its place in `ResolvedHotkeys::looks`.
+pub fn look(id: i32) -> Option<usize> {
+    (LOOK_IDS..LOOK_IDS + LOOKS.get()).contains(&id).then(|| (id - LOOK_IDS) as usize)
+}
+
 /// The lock hotkey, unless one of the person's own hotkeys is the same.
 pub fn lock_hotkey(taken: &ResolvedHotkeys) -> Option<Hotkey> {
     let lock = lock_key()?;
@@ -97,12 +111,16 @@ pub fn register(hwnd: HWND, keys: &ResolvedHotkeys) {
     {
         log::warn!("hotkey: {lock} is in use by another Focal action, so it won't lock");
     }
-    for id in IDS {
+    for id in IDS.into_iter().chain(LOOK_IDS..LOOK_IDS + LOOKS.get()) {
         unsafe {
             let _ = UnregisterHotKey(Some(hwnd), id);
         }
     }
-    for (id, key) in IDS.into_iter().zip([keys.toggle, keys.ignore_app, keys.settings, keys.pin, keys.curtain, lock_hotkey(keys)]) {
+    LOOKS.set(keys.looks.len() as i32);
+    let own = IDS.into_iter().zip([keys.toggle, keys.ignore_app, keys.settings, keys.pin, keys.curtain, lock_hotkey(keys)]);
+    // Each look with a shortcut, by its place among them.
+    let looks = (LOOK_IDS..).zip(keys.looks.iter().map(|(_, hk)| Some(*hk)));
+    for (id, key) in own.chain(looks) {
         let Some(h) = key else { continue };
         let Some(code) = vk(h.key) else {
             log::warn!("hotkey {h}: that key can't be a hotkey on Windows");

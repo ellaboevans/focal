@@ -676,6 +676,7 @@ impl Controller {
             Item::Text(focal_core::status::describe(&status)),
             Item::Separator,
             action(tray::ID_TOGGLE, toggle, true),
+            self.looks_menu(&status),
             Item::Separator,
             action(tray::ID_IGNORE, m.ignore, m.ignore_enabled),
             action(tray::ID_PIN, m.pin, m.pin_enabled),
@@ -719,8 +720,42 @@ impl Controller {
         ]
     }
 
+    /// The tray menu's Looks: each look, ticked if the settings match it,
+    /// with its shortcut. (Saving one needs a name: `focal look save
+    /// <name>`, or a paired phone.) Not during a guest lock, which holds
+    /// the settings.
+    fn looks_menu(&self, status: &focal_core::Status) -> Item {
+        let looks = focal_core::looks::entries(self.engine.settings(), status.look.as_deref());
+        let mut items: Vec<Item> = looks
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let hint = l.shortcut.as_deref().and_then(|s| focal_core::hotkey::parse_hotkey(s).ok().flatten());
+                Item::Action {
+                    id: tray::ID_LOOKS + i as u32,
+                    label: match hint {
+                        Some(hk) => format!("{}\t{hk}", l.name),
+                        None => l.name.clone(),
+                    },
+                    enabled: true,
+                    checked: l.active,
+                }
+            })
+            .collect();
+        if items.is_empty() {
+            items.push(Item::Text("No Saved Looks".into()));
+        }
+        Item::Menu { label: "Looks".into(), items, enabled: !status.locked }
+    }
+
     fn menu_chosen(&mut self, id: u32) {
         match id {
+            id if id >= tray::ID_LOOKS => {
+                let looks = focal_core::looks::entries(self.engine.settings(), self.engine.status().look.as_deref());
+                if let Some(l) = looks.get((id - tray::ID_LOOKS) as usize) {
+                    self.look_quietly(&focal_core::looks::Op::Apply(l.name.clone()));
+                }
+            }
             tray::ID_TOGGLE => self.handle(Command::Toggle, Source::Menu),
             tray::ID_IGNORE => self.handle(Command::ToggleIgnoreFrontmost, Source::Menu),
             tray::ID_PIN => self.handle(Command::TogglePinFocused, Source::Menu),
@@ -1166,11 +1201,37 @@ impl Controller {
         unsafe { SetTimer(Some(self.main), TIMER_SAVE, (SAVE_DELAY * 1000.0) as u32, None) };
     }
 
+    /// Switch to a saved look, or save, update, rename or delete one, or
+    /// set its shortcut. Switching is a change to the settings like any
+    /// other: applied now, saved shortly. `Ok`: what was done.
+    fn look(&mut self, op: &focal_core::looks::Op) -> std::result::Result<String, String> {
+        let (s, r, done) = controller::look(&self.engine, op)?;
+        log::info!("look: {done}");
+        self.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+        unsafe { SetTimer(Some(self.main), TIMER_SAVE, (SAVE_DELAY * 1000.0) as u32, None) };
+        Ok(done)
+    }
+
+    /// A look from a hotkey or the tray menu, where there is no one to
+    /// answer: why not goes to the log.
+    fn look_quietly(&mut self, op: &focal_core::looks::Op) {
+        if let Err(why) = self.look(op) {
+            log::info!("look: {why}");
+        }
+    }
+
     /// A request from a URL or the command line (ADR-016). Replies with
     /// the state afterwards.
     fn remote(&mut self, request: Request, source: Source) -> std::result::Result<serde_json::Value, String> {
         match request {
             Request::Status => {}
+            Request::Looks => {
+                let listed = focal_core::looks::entries(&self.editable(), self.engine.status().look.as_deref());
+                return serde_json::to_value(listed).map_err(|e| e.to_string());
+            }
+            Request::Look(op) => {
+                self.look(&op)?;
+            }
             // Reply first: quitting ends the process.
             Request::Command(Command::Quit) => unsafe {
                 let _ = PostMessageW(Some(self.main), WM_REMOTE_QUIT, WPARAM((source == Source::Url) as usize), LPARAM(0));
@@ -1648,6 +1709,13 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 });
             } else if let Some(command) = hotkeys::command(wparam.0 as i32) {
                 with(|c| c.handle(command, Source::Hotkey));
+            } else if let Some(i) = hotkeys::look(wparam.0 as i32) {
+                // A saved look's shortcut: switch to it.
+                with(|c| {
+                    if let Some((name, _)) = c.engine.resolved().hotkeys.looks.get(i).cloned() {
+                        c.look_quietly(&focal_core::looks::Op::Apply(name));
+                    }
+                });
             }
             LRESULT(0)
         }

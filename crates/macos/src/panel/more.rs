@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
+use focal_core::looks::Entry;
 use focal_core::settings::{BlurOn, ClickAction, DisplayMode, Edge, Group, Reveal, ScreenCorner, Settings, Texture};
 
 use super::{BrowserNote, Content, LockPanel, Palette, PhonePanel, Pinned, ScreenRow, Section, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
@@ -597,6 +598,22 @@ pub struct More {
     disarm_timer: RefCell<Option<Retained<NSTimer>>>,
     /// The chips' resting text colour, for the palette in use.
     reset_ink: Rc<RefCell<Option<Retained<objc2_app_kit::NSColor>>>>,
+    /// The saved-looks card is rebuilt when the looks change.
+    looks_card: Card,
+    looks_shown: Option<LooksShown>,
+    look_rows: Vec<Retained<NSView>>,
+    /// Each look's name field, by the look's place in the list (none for
+    /// a built-in look: its name can't be changed).
+    look_fields: Vec<Option<Retained<NSTextField>>>,
+    /// The looks' names, as listed.
+    pub look_names: Vec<String>,
+    /// The look showing its shortcut and buttons, if any.
+    pub open_look: Option<usize>,
+    /// "Save Current Look…" was pressed: a name is being asked for.
+    pub naming_look: bool,
+    new_look_field: Option<Retained<NSTextField>>,
+    /// Why the last name couldn't be used, shown under the field.
+    pub look_error: Option<String>,
     /// The ignored-apps card is rebuilt when the list changes.
     ignored_card: Card,
     ignored_shown: Option<Vec<String>>,
@@ -663,6 +680,11 @@ pub struct More {
     dark_look_detail: Option<Retained<NSTextField>>,
     dark_look_shown: Option<&'static str>,
 }
+
+/// What the saved-looks card last showed: the looks, the open one, whether
+/// a name is being asked for and why the last was refused, and the
+/// shortcut being recorded.
+type LooksShown = (Vec<Entry>, Option<usize>, bool, Option<String>, Option<usize>);
 
 /// The Blur-free caption while macOS draws no blur (ADR-032).
 const BLUR_FREE_FORCED: &str = "On while Reduce Transparency is on";
@@ -998,6 +1020,9 @@ impl More {
         subs.push(card.title.clone());
         cards.push(card);
 
+        // Saved looks: rows built in `show_looks`.
+        let looks_card = new_card("SAVED LOOKS");
+        subs.push(looks_card.title.clone());
         // Ignored apps: rows built in `show_ignored`, then a pop-up to add one.
         let ignored_card = new_card("IGNORED APPS");
         subs.push(ignored_card.title.clone());
@@ -1027,6 +1052,8 @@ impl More {
 
         // In the order they show (see `layout`), which is the order
         // VoiceOver reads them: each heading, its Reset, then its card.
+        doc.addSubview(&looks_card.title);
+        doc.addSubview(&looks_card.view);
         for (i, c) in cards.iter().enumerate() {
             if i == 6 {
                 doc.addSubview(&ignored_card.title);
@@ -1079,6 +1106,15 @@ impl More {
             disarm_timer: RefCell::new(None),
             reset_ink: Rc::new(RefCell::new(None)),
             show_log,
+            looks_card,
+            looks_shown: None,
+            look_rows: Vec::new(),
+            look_fields: Vec::new(),
+            look_names: Vec::new(),
+            open_look: None,
+            naming_look: false,
+            new_look_field: None,
+            look_error: None,
             ignored_card,
             ignored_shown: None,
             ignored_rows: Vec::new(),
@@ -1119,15 +1155,15 @@ impl More {
         more
     }
 
-    /// Stack the cards top to bottom: the settings cards, then ignored
-    /// apps, app groups, pinned windows, Guest Lock and the phone, then
-    /// shortcuts and about.
+    /// Stack the cards top to bottom: the saved looks, the settings cards,
+    /// then ignored apps, app groups, pinned windows, Guest Lock and the
+    /// phone, then shortcuts and about.
     fn layout(&self) {
         // Room above the first heading for its Reset chip, which stands a
         // little taller than the heading.
         let mut y = 10.0;
         let lists = [&self.ignored_card, &self.groups_card, &self.pins_card, &self.lock_card, &self.phone_card];
-        let order = self.cards.iter().take(6).chain(lists).chain(self.cards.iter().skip(6));
+        let order = std::iter::once(&self.looks_card).chain(self.cards.iter().take(6)).chain(lists).chain(self.cards.iter().skip(6));
         for c in order {
             c.title.setFrame(rect(PAD + 14.0, y, CARD_W - 28.0, 15.0));
             if let Some((t, _)) = self.cards.iter().position(|k| std::ptr::eq(k, c)).and_then(|i| self.resets.get(i)) {
@@ -1190,6 +1226,7 @@ impl More {
             Section::Groups => &self.groups_card,
             Section::Pins => &self.pins_card,
             Section::Lock => &self.lock_card,
+            Section::Looks => &self.looks_card,
         };
         let y = (card.title.frame().origin.y - 10.0).max(0.0);
         self.doc.scrollPoint(objc2_foundation::NSPoint::new(0.0, y));
@@ -1949,6 +1986,204 @@ impl More {
         self.name_fields.iter().any(|f| f.currentEditor().is_some())
     }
 
+    /// Whether a look's name is being typed (a new one, or a rename): the
+    /// card must not be rebuilt under it.
+    fn naming(&self) -> bool {
+        self.look_fields.iter().flatten().chain(&self.new_look_field).any(|f| f.currentEditor().is_some())
+    }
+
+    /// The field look `i`'s name is typed in, to rename it.
+    pub fn look_field(&self, i: usize) -> Option<Retained<NSTextField>> {
+        self.look_fields.get(i).cloned().flatten()
+    }
+
+    /// The field a new look's name is typed in, while it is asked for.
+    pub fn new_look_field(&self) -> Option<Retained<NSTextField>> {
+        self.new_look_field.clone()
+    }
+
+    /// Show the card again, whatever it shows now: a name typed into it
+    /// was refused, or the typing is over.
+    pub fn redraw_looks(&mut self) {
+        self.looks_shown = None;
+    }
+
+    /// Rebuild the saved-looks card: each look with its name (type to
+    /// rename), a tick if the settings match it, Apply, and an arrow that
+    /// opens its shortcut and Update, Rename and Delete; then "Save
+    /// Current Look…", which asks for a name. A built-in look has no
+    /// name field and only its shortcut to open.
+    fn show_looks(&mut self, looks: &[Entry], p: &Palette) {
+        for v in self.look_rows.drain(..) {
+            v.removeFromSuperview();
+        }
+        self.look_fields.clear();
+        self.new_look_field = None;
+        let mtm = self.mtm;
+        let target = self.target.clone();
+        let card = self.looks_card.view.clone();
+        const LINE: CGFloat = 36.0;
+        const ROW: CGFloat = 34.0;
+        const GAP: CGFloat = 6.0;
+        const HINT: CGFloat = 70.0;
+        const ERROR: CGFloat = 36.0;
+        let open = self.open_look.filter(|i| *i < looks.len());
+        let block = |i: usize, look: &Entry| LINE + if open == Some(i) { if look.built_in { ROW } else { 2.0 * ROW } } else { 0.0 } + GAP;
+        let blocks: CGFloat = looks.iter().enumerate().map(|(i, l)| block(i, l)).sum();
+        let error = self.look_error.clone().filter(|_| self.naming_look);
+        let h = CARD_PAD * 2.0 + if looks.is_empty() { HINT } else { blocks } + 28.0 + if error.is_some() { ERROR } else { 0.0 };
+        card.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
+        // Rows go top-down; the card is not flipped.
+        let at = |top: CGFloat, height: CGFloat| h - top - height;
+        let mut top = CARD_PAD;
+        let mut rows: Vec<Retained<NSView>> = Vec::new();
+        let wrapped = |text: &str, frame: NSRect, lines: isize| {
+            let l = label(mtm, text, 12.0, unsafe { NSFontWeightRegular });
+            l.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByWordWrapping);
+            l.setMaximumNumberOfLines(lines);
+            l.setFrame(frame);
+            l
+        };
+        let button = |frame: NSRect, text: &str, action: objc2::runtime::Sel, tag: usize, spoken: &str| {
+            let (t, tl) = small_button(mtm, frame, text, &target, action);
+            t.setTag(tag as isize);
+            t.setAccessibilityLabel(Some(&NSString::from_str(spoken)));
+            super::paint(&t, &p.tile, &p.tile_edge);
+            tl.setTextColor(Some(&p.ink));
+            (t, tl)
+        };
+        if looks.is_empty() {
+            let text = "A look is the blur, tint, texture, gradient, screens, app-wide focus and app strip, under a name. Set Focal up the way you like it, save that as a look, and switch between looks in one click.";
+            let l = wrapped(text, rect(CARD_PAD, at(top, 62.0), ROW_W, 62.0), 4);
+            l.setTextColor(Some(&p.sub));
+            card.addSubview(&l);
+            rows.push(as_view(&l));
+            top += HINT;
+        }
+        for (i, look) in looks.iter().enumerate() {
+            let is_open = open == Some(i);
+            let name = &look.name;
+            // The name: type to rename; Return or clicking away saves it.
+            if look.built_in {
+                let l = label(mtm, name, 13.0, unsafe { NSFontWeightSemibold });
+                l.setFrame(rect(CARD_PAD + 4.0, at(top, 19.0) - 7.0, 128.0, 19.0));
+                l.setTextColor(Some(&p.ink));
+                l.setToolTip(Some(&NSString::from_str(&format!("{name} comes with Focal"))));
+                card.addSubview(&l);
+                rows.push(as_view(&l));
+                self.look_fields.push(None);
+            } else {
+                let field = NSTextField::initWithFrame(mtm.alloc(), rect(CARD_PAD, at(top, 26.0) - 4.0, 132.0, 26.0));
+                field.setStringValue(&NSString::from_str(name));
+                field.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold })));
+                field.setBezeled(true);
+                field.setBezelStyle(objc2_app_kit::NSTextFieldBezelStyle::RoundedBezel);
+                field.setTag(i as isize);
+                field.setAccessibilityLabel(Some(&NSString::from_str(&format!("Name of the look {name}"))));
+                if let Some(c) = field.cell() {
+                    c.setSendsActionOnEndEditing(true);
+                }
+                unsafe {
+                    field.setTarget(Some(&target));
+                    field.setAction(Some(sel!(renameLook:)));
+                }
+                card.addSubview(&field);
+                rows.push(as_view(&field));
+                self.look_fields.push(Some(field));
+            }
+            // A tick: the settings match this look exactly.
+            if look.active {
+                let tick = symbol(mtm, "checkmark", 12.0);
+                tick.setFrame(rect(CARD_PAD + 138.0, at(top, 16.0) - 9.0, 16.0, 16.0));
+                tick.setContentTintColor(Some(&p.ink));
+                tick.setToolTip(Some(ns_string!("In use: the settings match this look")));
+                ax::decorative(&tick);
+                card.addSubview(&tick);
+                rows.push(as_view(&tick));
+            }
+            let spoken = if look.active { format!("Apply the look {name}, in use now") } else { format!("Apply the look {name}") };
+            let (t, _) = button(rect(CARD_PAD + ROW_W - 28.0 - 6.0 - 62.0, at(top, 26.0) - 4.0, 62.0, 26.0), "Apply", sel!(applyLook:), i, &spoken);
+            card.addSubview(&t);
+            rows.push(as_view(&t));
+            // Open or close it.
+            let arrow = tile(mtm, rect(CARD_PAD + ROW_W - 28.0, at(top, 26.0) - 4.0, 28.0, 26.0), &target, sel!(toggleLook:), "");
+            arrow.setTag(i as isize);
+            let glyph = symbol(mtm, if is_open { "chevron.up" } else { "chevron.down" }, 12.0);
+            glyph.setFrame(rect(7.0, 6.0, 14.0, 14.0));
+            glyph.setContentTintColor(Some(&p.ink));
+            arrow.addSubview(&glyph);
+            let spoken = format!("{} for the look {name}", if is_open { "Fewer options" } else { "More options" });
+            arrow.setAccessibilityLabel(Some(&NSString::from_str(&spoken)));
+            super::paint(&arrow, &p.tile, &p.tile_edge);
+            card.addSubview(&arrow);
+            rows.push(as_view(&arrow));
+            top += LINE;
+
+            if is_open {
+                // Its shortcut: click to record, as on the Shortcuts card.
+                let l = label(mtm, "Shortcut", 13.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+                l.setFrame(rect(CARD_PAD + 8.0, at(top, 19.0) - 3.0, 120.0, 19.0));
+                l.setTextColor(Some(&p.ink));
+                ax::decorative(&l);
+                let row = SHORTCUTS.len() + i;
+                let text = if self.recording == Some(row) { "Type a shortcut…".to_string() } else { shortcut_text(look.shortcut.as_deref().unwrap_or("")) };
+                let (t, _) = button(rect(CARD_PAD + ROW_W - 112.0, at(top, 26.0), 112.0, 26.0), &text, sel!(record:), row, &format!("Shortcut to switch to the look {name}"));
+                t.setAccessibilityHelp(Some(ns_string!("Press to type a new shortcut. Escape cancels; Delete clears it.")));
+                let spoken = if self.recording == Some(row) { "waiting for a shortcut".to_string() } else { ax::spoken_shortcut(&text) };
+                ax::describe_value(&t, &spoken);
+                add(&card, &[&l, &t]);
+                rows.extend([as_view(&l), as_view(&t)]);
+                top += ROW;
+                if !look.built_in {
+                    let w = (ROW_W - 2.0 * 8.0) / 3.0;
+                    let x = |k: CGFloat| CARD_PAD + k * (w + 8.0);
+                    let (update, _) = button(rect(x(0.0), at(top, 26.0), w, 26.0), "Update", sel!(updateLook:), i, &format!("Update the look {name}"));
+                    update.setToolTip(Some(ns_string!("Save the settings in use now into this look")));
+                    update.setAccessibilityHelp(Some(ns_string!("Saves the settings in use now into this look")));
+                    let (rename, _) = button(rect(x(1.0), at(top, 26.0), w, 26.0), "Rename", sel!(focusLook:), i, &format!("Rename the look {name}"));
+                    let (delete, dl) = button(rect(x(2.0), at(top, 26.0), w, 26.0), "Delete", sel!(deleteLook:), i, &format!("Delete the look {name}"));
+                    dl.setTextColor(Some(&super::ns(0.95, 0.35, 0.3, 1.0)));
+                    add(&card, &[&update, &rename, &delete]);
+                    rows.extend([as_view(&update), as_view(&rename), as_view(&delete)]);
+                    top += ROW;
+                }
+            }
+            top += GAP;
+        }
+        if self.naming_look {
+            // The name of the new look: Return or Save saves it.
+            let field = NSTextField::initWithFrame(mtm.alloc(), rect(CARD_PAD, at(top, 26.0), ROW_W - 2.0 * 6.0 - 52.0 - 58.0, 26.0));
+            field.setPlaceholderString(Some(ns_string!("Name this look")));
+            field.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold })));
+            field.setBezeled(true);
+            field.setBezelStyle(objc2_app_kit::NSTextFieldBezelStyle::RoundedBezel);
+            field.setAccessibilityLabel(Some(ns_string!("Name of the new look")));
+            unsafe {
+                field.setTarget(Some(&target));
+                field.setAction(Some(sel!(saveLookNamed:)));
+            }
+            let (save, _) = button(rect(CARD_PAD + ROW_W - 58.0 - 6.0 - 52.0, at(top, 26.0), 52.0, 26.0), "Save", sel!(saveLook:), 0, "Save the look");
+            let (cancel, _) = button(rect(CARD_PAD + ROW_W - 58.0, at(top, 26.0), 58.0, 26.0), "Cancel", sel!(cancelLook:), 0, "Cancel");
+            add(&card, &[&field, &save, &cancel]);
+            rows.extend([as_view(&field), as_view(&save), as_view(&cancel)]);
+            self.new_look_field = Some(field);
+            if let Some(why) = &error {
+                let l = wrapped(why, rect(CARD_PAD, at(top + 32.0, 32.0), ROW_W, 32.0), 2);
+                l.setTextColor(Some(&super::ns(0.95, 0.35, 0.3, 1.0)));
+                card.addSubview(&l);
+                rows.push(as_view(&l));
+            }
+        } else {
+            let (t, _) = button(rect(CARD_PAD, at(top, 26.0), 170.0, 26.0), "Save Current Look…", sel!(newLook:), 0, "Save Current Look…");
+            t.setAccessibilityHelp(Some(ns_string!("Asks for a name, then saves the settings in use now as a look")));
+            card.addSubview(&t);
+            rows.push(as_view(&t));
+        }
+        self.look_names = looks.iter().map(|l| l.name.clone()).collect();
+        self.look_rows = rows;
+        self.layout();
+    }
+
     /// Refill "Add a running app" with regular apps not yet ignored.
     fn refresh_running(&mut self, s: &Settings, running: &[(String, String)]) {
         let apps: Vec<(String, String)> = running.iter().filter(|(id, _)| !s.is_ignored(id)).cloned().collect();
@@ -1979,6 +2214,7 @@ impl More {
         screens: &[ScreenRow],
         phone: &PhonePanel,
         lock: &LockPanel,
+        looks: &[Entry],
         look: (bool, bool),
         p: &Palette,
     ) {
@@ -1993,7 +2229,7 @@ impl More {
             for i in &self.icons {
                 i.setContentTintColor(Some(&p.ink));
             }
-            for c in self.cards.iter().chain([&self.ignored_card, &self.groups_card, &self.pins_card, &self.lock_card, &self.phone_card]) {
+            for c in self.cards.iter().chain([&self.looks_card, &self.ignored_card, &self.groups_card, &self.pins_card, &self.lock_card, &self.phone_card]) {
                 super::paint(&c.view, &p.tile, &p.tile_edge);
             }
             self.lock_strength.paint(p);
@@ -2016,6 +2252,7 @@ impl More {
             for (_, l) in self.keys.iter().chain([&self.edit_file, &self.show_log]) {
                 l.setTextColor(Some(&p.ink));
             }
+            self.looks_shown = None;
             self.ignored_shown = None;
             self.screens_shown = None;
             self.groups_shown = None;
@@ -2137,6 +2374,11 @@ impl More {
         if self.phone_shown.as_ref() != Some(phone) {
             self.show_phone(phone, p);
             self.phone_shown = Some(phone.clone());
+        }
+        let shown: LooksShown = (looks.to_vec(), self.open_look, self.naming_look, self.look_error.clone(), self.recording);
+        if self.looks_shown.as_ref() != Some(&shown) && !self.naming() {
+            self.show_looks(looks, p);
+            self.looks_shown = Some(shown);
         }
         let shown = (s.rules.groups.clone(), ids, self.open_group);
         if self.groups_shown.as_ref() != Some(&shown) && !self.renaming() {
