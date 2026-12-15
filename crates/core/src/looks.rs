@@ -803,7 +803,10 @@ mod tests {
         run(&mut s, &Op::Save("Desk \"two\"".into())).unwrap();
         run(&mut s, &Op::Shortcut("Movie night".into(), "ctrl+alt+shift+1".into())).unwrap();
         let text = set_all(crate::settings::DEFAULT_FILE, &s).unwrap();
-        assert!(text.find("[guest_lock]").unwrap() < text.find("[[looks]]").unwrap(), "the looks come last:\n{text}");
+        // The looks come last: every table after the first is one of theirs.
+        // (Not "after [guest_lock]": Linux has no Guest Lock, so no table.)
+        let tail = &text[text.find("[[looks]]").expect("looks written")..];
+        assert!(tail.lines().filter(|l| l.starts_with('[')).all(|l| l.starts_with("[[looks]]") || l.starts_with("[looks.")), "the looks come last:\n{text}");
         assert_eq!(text.matches("[[looks]]").count(), 2, "{text}");
         for part in ["# Saved looks", "name = \"Movie night\"", "[looks.effect]", "[looks.dark]", "[looks.gradient]", "edge = \"top\"", "looks = { \"Movie night\" = "] {
             assert!(text.contains(part), "{part} in:\n{text}");
