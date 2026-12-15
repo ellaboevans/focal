@@ -31,6 +31,8 @@ pub const ID_PIN: u32 = 16;
 pub const ID_UNPIN_ALL: u32 = 17;
 pub const ID_LOCK: u32 = 18;
 pub const ID_CURTAIN: u32 = 19;
+/// The first item of the Looks menu; the next look's is one more, and so on.
+pub const ID_LOOKS: u32 = 1000;
 
 /// The macOS menu-bar glyphs (36 px, black on transparent).
 const GLYPHS: [&[u8]; 3] = [
@@ -263,16 +265,17 @@ impl Tray {
 pub enum Item {
     Text(String),
     Action { id: u32, label: String, enabled: bool, checked: bool },
+    /// A menu of its own that opens beside this item.
+    Menu { label: String, items: Vec<Item>, enabled: bool },
     Separator,
 }
 
-/// Show `items` at the pointer and return the chosen item's ID. Call it
-/// without holding the controller: the menu runs a message loop.
-pub fn pop_menu(hwnd: HWND, items: &[Item]) -> Option<u32> {
-    unsafe {
-        let menu = CreatePopupMenu().ok()?;
-        for item in items {
-            let _ = match item {
+/// Add `items` to `menu`. A submenu belongs to its parent, which destroys
+/// it with itself.
+unsafe fn fill(menu: HMENU, items: &[Item]) {
+    for item in items {
+        let _ = unsafe {
+            match item {
                 Item::Text(text) => AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &HSTRING::from(text.as_str())),
                 Item::Separator => AppendMenuW(menu, MF_SEPARATOR, 0, None),
                 Item::Action { id, label, enabled, checked } => {
@@ -285,8 +288,23 @@ pub fn pop_menu(hwnd: HWND, items: &[Item]) -> Option<u32> {
                     }
                     AppendMenuW(menu, flags, *id as usize, &HSTRING::from(label.as_str()))
                 }
-            };
-        }
+                Item::Menu { label, items, enabled } => {
+                    let Ok(sub) = CreatePopupMenu() else { continue };
+                    fill(sub, items);
+                    let flags = if *enabled { MF_POPUP } else { MF_POPUP | MF_GRAYED };
+                    AppendMenuW(menu, flags, sub.0 as usize, &HSTRING::from(label.as_str()))
+                }
+            }
+        };
+    }
+}
+
+/// Show `items` at the pointer and return the chosen item's ID. Call it
+/// without holding the controller: the menu runs a message loop.
+pub fn pop_menu(hwnd: HWND, items: &[Item]) -> Option<u32> {
+    unsafe {
+        let menu = CreatePopupMenu().ok()?;
+        fill(menu, items);
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
         // The menu closes on a click elsewhere only if its window is in

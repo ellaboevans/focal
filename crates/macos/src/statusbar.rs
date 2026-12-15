@@ -55,6 +55,20 @@ define_class!(
             app::dispatch(Command::UnpinAll);
         }
 
+        /// An item of the Looks menu: switch to that look.
+        #[unsafe(method(look:))]
+        fn look(&self, sender: Option<&NSMenuItem>) {
+            if let Some(name) = crate::panel::picked_look(sender) {
+                app::look_action(focal_core::looks::Op::Apply(name));
+            }
+        }
+
+        /// "Save Current Look…": the panel asks for a name.
+        #[unsafe(method(saveLook:))]
+        fn save_look(&self, _sender: Option<&AnyObject>) {
+            app::new_look();
+        }
+
         #[unsafe(method(curtain:))]
         fn curtain(&self, _sender: Option<&AnyObject>) {
             app::dispatch(Command::Curtain(focal_core::remote::Switch::Toggle));
@@ -101,6 +115,8 @@ pub struct StatusBar {
     menu: Retained<NSMenu>,
     state: Retained<NSMenuItem>,
     toggle: Retained<NSMenuItem>,
+    /// "Looks", with its menu of looks.
+    looks: Retained<NSMenuItem>,
     ignore: Retained<NSMenuItem>,
     pin: Retained<NSMenuItem>,
     unpin_all: Retained<NSMenuItem>,
@@ -175,6 +191,9 @@ impl StatusBar {
         menu.setAutoenablesItems(false);
         let state = item(mtm, "Blur is on", None, &target);
         let toggle = item(mtm, "Turn Blur Off", Some(sel!(toggle:)), &target);
+        // Its menu is filled in `update`. (No action: an item with a
+        // submenu opens it.)
+        let looks = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc::<NSMenuItem>(), ns_string!("Looks"), None, ns_string!("")) };
         let ignore = item(mtm, "Ignore App", Some(sel!(ignore:)), &target);
         let pin = item(mtm, "Pin This Window", Some(sel!(pin:)), &target);
         let unpin_all = item(mtm, "Unpin All Windows", Some(sel!(unpinAll:)), &target);
@@ -192,8 +211,8 @@ impl StatusBar {
         let updates = item(mtm, "Check for Updates…", Some(sel!(checkUpdates:)), &target);
         updates.setToolTip(Some(ns_string!("Looks for a newer version of Focal")));
         let quit = item(mtm, "Quit Focal", Some(sel!(quit:)), &target);
-        for (i, mi) in [&state, &toggle, &ignore, &pin, &unpin_all, &curtain, &lock, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
-            if matches!(i, 1 | 2 | 5 | 7 | 9) {
+        for (i, mi) in [&state, &toggle, &looks, &ignore, &pin, &unpin_all, &curtain, &lock, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
+            if matches!(i, 1 | 3 | 6 | 8 | 10) {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }
             menu.addItem(mi);
@@ -204,12 +223,21 @@ impl StatusBar {
             glyph(mtm, include_bytes!("../assets/menubar-paused.png")),
         ];
         let badged = glyphs.each_ref().map(|g| g.as_deref().map(with_dot));
-        Self { item: status_item, menu, state, toggle, ignore, pin, unpin_all, curtain, lock, login, updates, glyphs, badged, _target: target }
+        Self { item: status_item, menu, state, toggle, looks, ignore, pin, unpin_all, curtain, lock, login, updates, glyphs, badged, _target: target }
     }
 
     /// Refresh the icon, tooltip and menu titles. The hints: how the
-    /// toggle and curtain hotkeys read ("⌃⌥⌘F"), if set.
-    pub fn update(&self, mtm: MainThreadMarker, status: &Status, launch_at_login: bool, toggle_hint: Option<String>, curtain_hint: Option<String>) {
+    /// toggle and curtain hotkeys read ("⌃⌥⌘F"), if set. `looks`: every
+    /// look, with the one in use, for the Looks menu.
+    pub fn update(
+        &self,
+        mtm: MainThreadMarker,
+        status: &Status,
+        launch_at_login: bool,
+        toggle_hint: Option<String>,
+        curtain_hint: Option<String>,
+        looks: &[focal_core::looks::Entry],
+    ) {
         let text = describe(status);
         // Under the curtain everything is blurred: the icon says so.
         let active = status.curtain || (status.enabled && status.suspended.is_empty() && status.bypass.is_none());
@@ -255,6 +283,11 @@ impl StatusBar {
             None => m.toggle,
         };
         self.toggle.setTitle(&NSString::from_str(&toggle));
+        // Looks: each one, ticked if the settings match it, then "Save
+        // Current Look…". Not during a guest lock, which holds the settings.
+        let menu = crate::panel::looks_menu(mtm, looks, &self._target, sel!(look:), sel!(saveLook:));
+        self.looks.setSubmenu(Some(&menu));
+        self.looks.setEnabled(!status.locked);
         self.ignore.setTitle(&NSString::from_str(&m.ignore));
         self.ignore.setEnabled(m.ignore_enabled);
         self.pin.setTitle(&NSString::from_str(&m.pin));

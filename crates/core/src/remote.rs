@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use crate::color::parse_tint;
 use crate::command::Command;
+use crate::looks::Op;
 use crate::geometry::{Display, in_reading_order};
 use crate::settings::{BlurOn, Edge, Reveal, ScreenCorner, Settings, Texture};
 
@@ -161,6 +162,10 @@ pub enum Request {
     Peek(f64),
     /// Report the state; changes nothing.
     Status,
+    /// List the looks, as JSON; changes nothing.
+    Looks,
+    /// Switch to a saved look, or save, update, rename or delete one.
+    Look(crate::looks::Op),
 }
 
 /// The longest peek a command can ask for.
@@ -205,6 +210,29 @@ pub fn parse(input: &str) -> Result<Request, String> {
         // Ending a lock is never a command: it needs the owner at the
         // system's own prompt (ADR-038).
         ["lock"] => Request::Command(Command::Lock),
+        // Saved looks. A name keeps its case and may be URL-encoded
+        // (`look/Movie%20night`); several words are one name.
+        ["looks"] => Request::Looks,
+        ["look"] => return Err("which look? Use \"focal look <name>\", or \"focal looks\" to list them".into()),
+        ["look", "rename", ..] => match &parts[2..] {
+            [from, to] => Request::Look(Op::Rename(decode(from), decode(to))),
+            _ => return Err("use \"focal look rename <name> <new name>\", with quotes round a name of several words".into()),
+        },
+        ["look", "shortcut", .., spec] if parts.len() > 3 => Request::Look(Op::Shortcut(name(&parts[2..parts.len() - 1]), decode(spec))),
+        ["look", "shortcut", ..] => return Err("use \"focal look shortcut <name> <shortcut>\", e.g. ctrl+alt+cmd+1, or none".into()),
+        ["look", verb @ ("apply" | "save" | "update" | "delete"), ..] => {
+            if parts.len() < 3 {
+                return Err(format!("which look? Use \"focal look {verb} <name>\""));
+            }
+            let name = name(&parts[2..]);
+            Request::Look(match *verb {
+                "apply" => Op::Apply(name),
+                "save" => Op::Save(name),
+                "update" => Op::Update(name),
+                _ => Op::Delete(name),
+            })
+        }
+        ["look", ..] => Request::Look(Op::Apply(name(&parts[1..]))),
         // The privacy curtain: on its own, the shortcut's toggle.
         ["curtain"] => Request::Command(Command::Curtain(Switch::Toggle)),
         ["curtain", s] => Request::Command(Command::Curtain(switch(s)?)),
@@ -237,6 +265,48 @@ pub fn parse(input: &str) -> Result<Request, String> {
         _ => return Err(format!("unknown command \"{}\"; try \"focal help\"", parts.join("/"))),
     };
     Ok(request)
+}
+
+/// A look's name from the rest of a path: URL-decoded, several words
+/// (`focal look save Movie night`) joined by spaces.
+fn name(parts: &[&str]) -> String {
+    parts.iter().map(|p| decode(p)).collect::<Vec<_>>().join(" ")
+}
+
+/// Undo URL encoding: `Movie%20night` is `Movie night`. A `%` that isn't
+/// followed by two hex digits is kept as it is.
+pub fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(hi), Some(lo)) => {
+                out.push(hi * 16 + lo);
+                i += 3;
+            }
+            (b, _, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// URL-encode what a path can't hold as it is: `%`, `/`, `?`, `#` and
+/// anything that isn't printable ASCII. Spaces stay: [`parse`] takes them.
+pub fn encode(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        if b.is_ascii_graphic() && !matches!(b, b'%' | b'/' | b'?' | b'#') || b == b' ' {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 fn percent(text: &str) -> Result<i64, String> {
@@ -353,6 +423,17 @@ With no command, Focal starts. With one, it is sent to the running Focal.
   curtain on|off|toggle      hide everything at once: every screen, the
                              window in front and pinned ones too, whatever
                              the blur is doing; off shows it all again
+  looks                      the saved looks, as JSON
+  look <name>                switch to a saved look: its blur, tint,
+                             texture, gradient, screens, app-wide and
+                             app-strip settings (also: look apply <name>)
+  look save <name>           save the settings in use as a new look
+  look update <name>         save the settings in use into a look
+  look rename <name> <new>   quote a name of several words
+  look delete <name>
+  look shortcut <name> <keys>
+                             a shortcut that switches to the look, e.g.
+                             ctrl+alt+cmd+1; none takes it away
   blur <0-100>               blur strength
   blurfree on|off|toggle     tint and monochrome only, no blur
   tint color <name|rrggbb>   accent, blue, purple, pink, red, orange,
@@ -500,6 +581,28 @@ mod tests {
         assert_eq!(parse("curtain"), Ok(Request::Command(Command::Curtain(Switch::Toggle))));
         assert!(parse("curtain/half").is_err());
         assert!(parse("unlock").is_err(), "no command ends a lock");
+        assert_eq!(parse("looks"), Ok(Request::Looks));
+        let look = |path: &str| match parse(path) {
+            Ok(Request::Look(op)) => op,
+            other => panic!("{path}: {other:?}"),
+        };
+        assert_eq!(look("focal://look/Movie%20night"), Op::Apply("Movie night".into()));
+        assert_eq!(look("LOOK/Reading"), Op::Apply("Reading".into()), "the name keeps its case");
+        assert_eq!(look("look/apply/save"), Op::Apply("save".into()), "a look named like a command");
+        assert_eq!(look("look/save/Movie/night"), Op::Save("Movie night".into()), "focal look save Movie night");
+        assert_eq!(look("focal://look/save/50%25%20grey%2Fblue%3F"), Op::Save("50% grey/blue?".into()));
+        assert_eq!(look("look/update/Caf%C3%A9"), Op::Update("Café".into()));
+        assert_eq!(look("look/delete/Reading"), Op::Delete("Reading".into()));
+        assert_eq!(look("look/rename/Movie night/Film"), Op::Rename("Movie night".into(), "Film".into()));
+        assert_eq!(look("look/shortcut/Movie/night/Ctrl+Alt+Cmd+1"), Op::Shortcut("Movie night".into(), "ctrl+alt+cmd+1".into()));
+        assert_eq!(look("look/shortcut/Film/none"), Op::Shortcut("Film".into(), "none".into()));
+        for bad in ["look", "look/save", "look/delete", "look/rename/a", "look/rename/a/b/c", "look/shortcut/Film"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        for name in ["Movie night", "50% grey/blue?", "Café #1", "a%20b"] {
+            assert_eq!(look(&format!("look/apply/{}", encode(name))), Op::Apply(name.into()), "{name}");
+        }
+        assert_eq!(decode("100%"), "100%", "not an escape: kept");
         assert_eq!(parse("ignore/com.Apple.Safari"), Ok(Request::Command(Command::IgnoreApp("com.Apple.Safari".into()))));
     }
 

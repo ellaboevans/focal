@@ -183,6 +183,10 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         "check_for_updates": settings.general.check_for_updates,
         "phone_remote": settings.general.phone_remote,
         "blur_on": crate::settings::blur_on_name(settings.displays.blur_on),
+        // The look in use (its values match the settings exactly), and
+        // every look, built-in ones first, as `focal looks` lists them.
+        "look": status.look,
+        "looks": crate::looks::entries(settings, status.look.as_deref()),
         "screens": screens(status, settings),
     })
 }
@@ -227,6 +231,7 @@ mod tests {
             pins: 0,
             locked: false,
             curtain: false,
+            look: None,
             displays: Vec::new(),
             active_display: None,
         }
@@ -292,6 +297,22 @@ mod tests {
         assert_eq!(json(&s, &settings)["state"], "locked");
         assert_eq!(describe(&s), "Locked to a window", "said first, whatever the blur is doing");
         assert_eq!(tooltip(&s, Some("⌃⌥⌘F")), "Focal: Locked to a window. Click to unlock.");
+    }
+
+    #[test]
+    fn looks_are_listed_with_the_one_in_use() {
+        let mut settings = Settings::default();
+        let mut s = status();
+        let v = json(&s, &settings);
+        assert_eq!((v["look"].clone(), v["looks"].clone()), (Value::Null, json!([])), "none to start with");
+        crate::looks::run(&mut settings, &crate::looks::Op::Save("Reading".into())).unwrap();
+        crate::looks::run(&mut settings, &crate::looks::Op::Save("Film".into())).unwrap();
+        crate::looks::run(&mut settings, &crate::looks::Op::Shortcut("Film".into(), "ctrl+alt+cmd+1".into())).unwrap();
+        s.look = Some("Film".into());
+        let v = json(&s, &settings);
+        assert_eq!(v["look"], "Film");
+        assert_eq!(v["looks"][0], json!({ "name": "Reading", "built_in": false, "active": false, "shortcut": null }));
+        assert_eq!((v["looks"][1]["active"].clone(), v["looks"][1]["shortcut"].is_string()), (true.into(), true));
     }
 
     #[test]

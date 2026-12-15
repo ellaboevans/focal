@@ -40,6 +40,10 @@ pub use ax::{announce, spoken_shortcut};
 pub use strip::{Strip as AppStrip, StripEntry};
 pub use more::{Field, app_name, apply as apply_field, reset as reset_card, running_apps, set_shortcut, swatch_name};
 
+/// How many shortcuts Focal has of its own. A look's shortcut is recorded
+/// as the row after them: this plus the look's place in the list.
+pub const SHORTCUTS: usize = more::SHORTCUTS.len();
+
 /// What the user did in the panel.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PanelAction {
@@ -113,6 +117,26 @@ pub enum PanelAction {
     /// The quick page's Hide Everything tile: the privacy curtain, up or
     /// down.
     Curtain,
+    /// The quick page's Looks tile: show the menu of looks.
+    LooksMenu,
+    /// An item of that menu: switch to the look of this name.
+    PickLook(String),
+    /// "Save Current Look…": ask for the new look's name.
+    NewLook,
+    /// The name was typed (`Some`, on Return), or Save was pressed
+    /// (`None`: the name is in the field).
+    SaveLook(Option<String>),
+    CancelNewLook,
+    /// The saved-looks card, by the look's place in the list: switch to
+    /// it; show or hide its shortcut and buttons; save the settings in
+    /// use into it; put the cursor in its name; its name was typed;
+    /// delete it.
+    ApplyLook(usize),
+    ToggleLook(usize),
+    UpdateLook(usize),
+    FocusLookName(usize),
+    RenameLook(usize, String),
+    DeleteLook(usize),
     /// The quick page's Guest Lock tile: open More settings at its card.
     ShowLock,
     /// The Guest Lock card's "Add a window…": show the menu of windows.
@@ -162,6 +186,8 @@ pub struct PanelState {
     pub screens: Vec<ScreenRow>,
     pub phone: PhonePanel,
     pub lock: LockPanel,
+    /// Every look, built-in ones first, with the one in use.
+    pub looks: Vec<focal_core::looks::Entry>,
 }
 
 /// A connected screen, as the Screens card lists it.
@@ -237,6 +263,64 @@ pub enum Section {
     Groups,
     Pins,
     Lock,
+    Looks,
+}
+
+/// The menu of looks, for the menu-bar menu and the panel's Looks tile:
+/// each look, ticked if the settings match it, with its shortcut; then
+/// "Save Current Look…". An item carries its look's name; `pick` reads it
+/// with [`picked_look`].
+pub fn looks_menu(
+    mtm: MainThreadMarker,
+    looks: &[focal_core::looks::Entry],
+    target: &AnyObject,
+    pick: objc2::runtime::Sel,
+    save: objc2::runtime::Sel,
+) -> Retained<objc2_app_kit::NSMenu> {
+    use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem};
+    let menu = NSMenu::new(mtm);
+    menu.setAutoenablesItems(false);
+    if looks.is_empty() {
+        let none = NSMenuItem::new(mtm);
+        none.setTitle(ns_string!("No Saved Looks"));
+        none.setEnabled(false);
+        menu.addItem(&none);
+    }
+    for (i, look) in looks.iter().enumerate() {
+        // Focal's own looks first, then a line, then the saved ones.
+        if i > 0 && looks[i - 1].built_in && !look.built_in {
+            menu.addItem(&NSMenuItem::separatorItem(mtm));
+        }
+        let item = NSMenuItem::new(mtm);
+        let hint = look.shortcut.as_deref().and_then(|s| parse_hotkey(s).ok().flatten()).map(|h| h.to_string());
+        let title = match &hint {
+            Some(hk) => format!("{}    {hk}", look.name),
+            None => look.name.clone(),
+        };
+        item.setTitle(&NSString::from_str(&title));
+        item.setState(if look.active { NSControlStateValueOn } else { NSControlStateValueOff });
+        unsafe {
+            item.setRepresentedObject(Some(&NSString::from_str(&look.name)));
+            item.setTarget(Some(target));
+            item.setAction(Some(pick));
+        }
+        menu.addItem(&item);
+    }
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+    let item = NSMenuItem::new(mtm);
+    item.setTitle(ns_string!("Save Current Look…"));
+    unsafe {
+        item.setTarget(Some(target));
+        item.setAction(Some(save));
+    }
+    menu.addItem(&item);
+    menu
+}
+
+/// The name of the look an item of [`looks_menu`] stands for.
+pub fn picked_look(item: Option<&objc2_app_kit::NSMenuItem>) -> Option<String> {
+    let name = item?.representedObject()?.downcast::<NSString>().ok()?;
+    Some(name.to_string())
 }
 
 /// Show `menu` under `view`. Must be called without holding the app's
@@ -494,6 +578,60 @@ define_class!(
         #[unsafe(method(curtain:))]
         fn curtain(&self, _s: Option<&AnyObject>) {
             app::panel_action(PanelAction::Curtain);
+        }
+        #[unsafe(method(looksMenu:))]
+        fn looks_menu(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::LooksMenu);
+        }
+        #[unsafe(method(pickLook:))]
+        fn pick_look(&self, sender: Option<&objc2_app_kit::NSMenuItem>) {
+            if let Some(name) = picked_look(sender) {
+                app::panel_action(PanelAction::PickLook(name));
+            }
+        }
+        #[unsafe(method(newLook:))]
+        fn new_look(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::NewLook);
+        }
+        #[unsafe(method(saveLook:))]
+        fn save_look(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::SaveLook(None));
+        }
+        #[unsafe(method(saveLookNamed:))]
+        fn save_look_named(&self, sender: Option<&NSTextField>) {
+            if let Some(f) = sender {
+                app::panel_action(PanelAction::SaveLook(Some(f.stringValue().to_string())));
+            }
+        }
+        #[unsafe(method(cancelLook:))]
+        fn cancel_look(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::CancelNewLook);
+        }
+        #[unsafe(method(applyLook:))]
+        fn apply_look(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::ApplyLook(sender.map_or(0, |b| b.tag()) as usize));
+        }
+        #[unsafe(method(toggleLook:))]
+        fn toggle_look(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::ToggleLook(sender.map_or(0, |b| b.tag()) as usize));
+        }
+        #[unsafe(method(updateLook:))]
+        fn update_look(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::UpdateLook(sender.map_or(0, |b| b.tag()) as usize));
+        }
+        #[unsafe(method(focusLook:))]
+        fn focus_look(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::FocusLookName(sender.map_or(0, |b| b.tag()) as usize));
+        }
+        #[unsafe(method(renameLook:))]
+        fn rename_look(&self, sender: Option<&NSTextField>) {
+            if let Some(f) = sender {
+                app::panel_action(PanelAction::RenameLook(f.tag() as usize, f.stringValue().to_string()));
+            }
+        }
+        #[unsafe(method(deleteLook:))]
+        fn delete_look(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::DeleteLook(sender.map_or(0, |b| b.tag()) as usize));
         }
         #[unsafe(method(showLock:))]
         fn show_lock(&self, _s: Option<&AnyObject>) {
@@ -1039,6 +1177,9 @@ pub struct Panel {
     /// Pinned windows and app groups: icon, title and count.
     pins_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
     groups_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
+    /// Looks: icon, title and the look in use. The menu of looks drops
+    /// from it.
+    looks_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
     /// Hide Everything (the privacy curtain): icon, title and hotkey.
     curtain_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
     lock_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
@@ -1071,7 +1212,7 @@ pub struct Panel {
 impl Panel {
     pub fn new(mtm: MainThreadMarker) -> Self {
         let target = Target::new(mtm);
-        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 22.0 + PAD;
+        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 22.0 + PAD;
         let frame = rect(0.0, 0.0, WIDTH, height);
         let window_frame = rect(0.0, 0.0, WIDTH + 2.0 * MARGIN, height + 2.0 * MARGIN);
         let window: Retained<KeyPanel> = unsafe {
@@ -1271,9 +1412,34 @@ impl Panel {
         }
         content.addSubview(&grad_tile);
 
-        // Row 6: pinned windows and app groups; each opens its card in More
-        // settings. Pinned is lit while any window is.
+        // Row 6: saved looks. The tile says which look is in use, and
+        // drops a menu to switch to another or save this one.
         y += 64.0 + GAP;
+        let looks_button = {
+            let t = tile(mtm, rect(PAD, y, INNER, 46.0), &target, sel!(looksMenu:), "Looks");
+            if let Some(layer) = t.layer() {
+                layer.setCornerRadius(23.0);
+            }
+            let g = symbol(mtm, "swatchpalette.fill", 15.0);
+            g.setFrame(rect(14.0, 12.0, 22.0, 22.0));
+            let title = label(mtm, "Looks", 13.0, unsafe { NSFontWeightSemibold });
+            title.setFrame(rect(42.0, 14.0, 80.0, 18.0));
+            let current = label(mtm, "", 13.0, unsafe { NSFontWeightRegular });
+            current.setAlignment(NSTextAlignment::Right);
+            current.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
+            current.setFrame(rect(INNER - 14.0 - 190.0, 14.0, 190.0, 18.0));
+            for v in [&*g as &NSView, &title, &current] {
+                t.addSubview(v);
+            }
+            content.addSubview(&t);
+            ax::quiet_children(&t);
+            t.setAccessibilityHelp(Some(ns_string!("Shows a menu of saved looks to switch to, and Save Current Look")));
+            (t, g, title, current)
+        };
+
+        // Row 7: pinned windows and app groups; each opens its card in More
+        // settings. Pinned is lit while any window is.
+        y += 46.0 + GAP;
         let half = (INNER - GAP) / 2.0;
         let shortcut_tile = |x: CGFloat, action: Sel, name: &str, icon: &str| {
             let t = tile(mtm, rect(x, y, half, 46.0), &target, action, name);
@@ -1299,7 +1465,7 @@ impl Panel {
         pins_button.0.setAccessibilityHelp(Some(ns_string!("Opens the pinned windows in More settings")));
         groups_button.0.setAccessibilityHelp(Some(ns_string!("Opens the app groups in More settings")));
 
-        // Rows 7 and 8: the two that cover the screen. Hide Everything puts
+        // Rows 8 and 9: the two that cover the screen. Hide Everything puts
         // the privacy curtain up at once (it closes the panel); Guest Lock
         // (ADR-038) opens its card in More settings, where the windows to
         // lock are chosen.
@@ -1402,6 +1568,7 @@ impl Panel {
             shake_dot,
             pins_button,
             groups_button,
+            looks_button,
             curtain_button,
             lock_button,
             card,
@@ -1603,6 +1770,11 @@ impl Panel {
         self.more.scroll_to(section);
     }
 
+    /// Scroll More settings to `section`'s card.
+    pub fn scroll_to(&self, section: Section) {
+        self.more.scroll_to(section);
+    }
+
     /// Redraw everything, e.g. after recording a shortcut stops.
     pub fn refresh(&mut self, state: &PanelState) {
         self.shown = None;
@@ -1699,6 +1871,70 @@ impl Panel {
         }
     }
 
+    /// The menu of looks and the tile to show it under. Shown with
+    /// [`pop_window_menu`], outside the app's state: it tracks the mouse.
+    pub fn looks_menu(&self, looks: &[focal_core::looks::Entry]) -> (Retained<objc2_app_kit::NSMenu>, Retained<NSView>) {
+        let menu = looks_menu(self.mtm, looks, &self.target, sel!(pickLook:), sel!(newLook:));
+        (menu, Retained::into_super(Retained::into_super(Retained::into_super(self.looks_button.0.clone()))))
+    }
+
+    /// The name of look `i` of the saved-looks card.
+    pub fn look_name(&self, i: usize) -> Option<String> {
+        self.more.look_names.get(i).cloned()
+    }
+
+    /// Open look `i` in the saved-looks card, closing any other; or close
+    /// it if it is open.
+    pub fn toggle_look(&mut self, i: usize) {
+        self.more.open_look = if self.more.open_look == Some(i) { None } else { Some(i) };
+    }
+
+    pub fn open_look(&mut self, i: Option<usize>) {
+        self.more.open_look = i;
+    }
+
+    /// Ask for a new look's name in the saved-looks card (`true`), or stop
+    /// asking. `error`: why the name just typed can't be used. The card
+    /// is drawn again at the next `update`, so typing in it ends here.
+    pub fn name_look(&mut self, asking: bool, error: Option<String>) {
+        self.more.naming_look = asking;
+        self.more.look_error = error;
+        let _ = self.window.makeFirstResponder(None);
+        self.more.redraw_looks();
+    }
+
+    /// The name typed for the new look.
+    pub fn new_look_name(&self) -> Option<String> {
+        self.more.new_look_field().map(|f| f.stringValue().to_string())
+    }
+
+    /// Put `text` back in the new look's name field (the card was drawn
+    /// again to say why the name can't be used).
+    pub fn set_new_look_name(&self, text: &str) {
+        if let Some(f) = self.more.new_look_field() {
+            f.setStringValue(&NSString::from_str(text));
+        }
+    }
+
+    /// Put the cursor in the new look's name, or in look `i`'s (`Some`),
+    /// with the name selected, ready to type over.
+    pub fn focus_look_name(&self, i: Option<usize>) {
+        let field = match i {
+            Some(i) => self.more.look_field(i),
+            None => self.more.new_look_field(),
+        };
+        if let Some(f) = field {
+            self.window.makeFirstResponder(Some(&f));
+            unsafe { f.selectText(None) };
+        }
+    }
+
+    /// A rename was refused, or changed nothing: show the names as they are.
+    pub fn redraw_looks(&mut self) {
+        let _ = self.window.makeFirstResponder(None);
+        self.more.redraw_looks();
+    }
+
     /// The bundle ID behind item `i` of "Add a running app".
     pub fn running_app(&self, i: usize) -> Option<String> {
         self.more.running.get(i.checked_sub(1)?).cloned()
@@ -1738,6 +1974,9 @@ impl Panel {
         }
         self.stop_recording();
         self.more.disarm();
+        // A name being asked for is forgotten.
+        self.more.naming_look = false;
+        self.more.look_error = None;
         if let Some(m) = self.monitor.take() {
             unsafe { NSEvent::removeMonitor(&m) };
         }
@@ -1768,7 +2007,7 @@ impl Panel {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if self.on_more {
-            self.more.update(&state.settings, state.blur_unavailable, &state.pinned, &state.screens, &state.phone, &state.lock, look, &p);
+            self.more.update(&state.settings, state.blur_unavailable, &state.pinned, &state.screens, &state.phone, &state.lock, &state.looks, look, &p);
         }
 
         self.iris.show(state.enabled, state.blur, &p);
@@ -1838,6 +2077,25 @@ impl Panel {
                 1 => format!("1 {one}"),
                 n => format!("{n} {many}"),
             };
+            t.setToolTip(Some(&NSString::from_str(&spoken)));
+            t.setAccessibilityValueDescription(Some(&NSString::from_str(&spoken)));
+        }
+        // Looks: the one in use, or how many there are to pick from.
+        {
+            let (t, g, title, current) = &self.looks_button;
+            let in_use = state.looks.iter().find(|l| l.active);
+            let (ink, glyph) = paint_tile(t, false, &p);
+            g.setContentTintColor(Some(glyph));
+            title.setTextColor(Some(ink));
+            current.setTextColor(Some(ink));
+            current.setAlphaValue(0.7);
+            let (shown, spoken) = match (in_use, state.looks.len()) {
+                (Some(l), _) => (l.name.clone(), format!("The look in use is {}", l.name)),
+                (None, 0) => ("None saved".to_string(), "No saved looks".to_string()),
+                (None, 1) => ("1 saved".to_string(), "1 saved look; the settings match none".to_string()),
+                (None, n) => (format!("{n} saved"), format!("{n} saved looks; the settings match none")),
+            };
+            current.setStringValue(&NSString::from_str(&shown));
             t.setToolTip(Some(&NSString::from_str(&spoken)));
             t.setAccessibilityValueDescription(Some(&NSString::from_str(&spoken)));
         }

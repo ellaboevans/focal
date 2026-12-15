@@ -29,6 +29,8 @@ pub struct Settings {
     pub hotkeys: Hotkeys,
     /// Guest Lock (ADR-038), on macOS and Windows.
     pub guest_lock: LockSettings,
+    /// Saved looks: `[[looks]]` tables (see `looks`). None to start with.
+    pub looks: Vec<crate::looks::Look>,
 }
 
 /// How a guest lock locks (ADR-038). Which windows is chosen each time,
@@ -293,6 +295,9 @@ pub struct Hotkeys {
     pub pin: String,
     /// Put the privacy curtain up over everything, or take it down.
     pub curtain: String,
+    /// A shortcut for a saved look, by the look's name: `looks = { "Film" =
+    /// "ctrl+alt+cmd+1" }`. None to start with.
+    pub looks: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -308,13 +313,14 @@ impl Default for Settings {
             rules: Rules::default(),
             hotkeys: Hotkeys::default(),
             guest_lock: LockSettings::default(),
+            looks: Vec::new(),
         }
     }
 }
 
 impl Effect {
     /// Clamp every value in place, warning under `table`; returns the tint.
-    fn validate(&mut self, table: &str, warnings: &mut Vec<String>) -> TintColor {
+    pub(crate) fn validate(&mut self, table: &str, warnings: &mut Vec<String>) -> TintColor {
         for (name, value, lo, hi) in [
             ("blur", &mut self.blur, 0, 100),
             ("tint_opacity", &mut self.tint_opacity, 0, 100),
@@ -333,6 +339,19 @@ impl Effect {
             warnings.push(format!("{table}.tint: {err}; using accent"));
             TintColor::Accent
         })
+    }
+}
+
+impl Gradient {
+    /// Clamp every value in place, warning under `table`.
+    pub(crate) fn validate(&mut self, table: &str, warnings: &mut Vec<String>) {
+        for (name, value) in [("reach", &mut self.reach), ("softness", &mut self.softness)] {
+            let clamped = (*value).clamp(0, 100);
+            if clamped != *value {
+                warnings.push(format!("{table}.{name} = {value} is outside 0–100; using {clamped}"));
+                *value = clamped;
+            }
+        }
     }
 }
 
@@ -382,7 +401,7 @@ impl Default for Rules {
 impl Default for Hotkeys {
     fn default() -> Self {
         let [toggle, ignore_app, settings, pin, curtain] = crate::platform::DEFAULT_HOTKEYS.map(String::from);
-        Self { toggle, ignore_app, settings, pin, curtain }
+        Self { toggle, ignore_app, settings, pin, curtain, looks: Default::default() }
     }
 }
 
@@ -402,10 +421,13 @@ pub struct ResolvedHotkeys {
     pub settings: Option<Hotkey>,
     pub pin: Option<Hotkey>,
     pub curtain: Option<Hotkey>,
+    /// The looks with a shortcut: each one's name and hotkey.
+    pub looks: Vec<(String, Hotkey)>,
 }
 
 impl ResolvedHotkeys {
-    /// Every hotkey of the settings file, set or not.
+    /// Focal's own hotkeys of the settings file, set or not (the looks'
+    /// are in `looks`).
     pub fn all(&self) -> [Option<Hotkey>; 5] {
         [self.toggle, self.ignore_app, self.settings, self.pin, self.curtain]
     }
@@ -421,9 +443,9 @@ impl Settings {
         }
         let tint = self.effect.validate("effect", &mut warnings);
         let dark_tint = self.dark.validate("dark", &mut warnings);
+        self.gradient.validate("gradient", &mut warnings);
+        crate::looks::validate(self, &mut warnings);
         for (name, value, lo, hi) in [
-            ("gradient.reach", &mut self.gradient.reach, 0, 100),
-            ("gradient.softness", &mut self.gradient.softness, 0, 100),
             ("gestures.sensitivity", &mut self.gestures.sensitivity, 1, 10),
             ("guest_lock.time_limit", &mut self.guest_lock.time_limit, 0, MAX_TIME_LIMIT),
         ] {
@@ -439,13 +461,16 @@ impl Settings {
                 None
             })
         };
-        let hotkeys = ResolvedHotkeys {
+        let mut hotkeys = ResolvedHotkeys {
             toggle: hotkey("toggle", &self.hotkeys.toggle),
             ignore_app: hotkey("ignore_app", &self.hotkeys.ignore_app),
             settings: hotkey("settings", &self.hotkeys.settings),
             pin: hotkey("pin", &self.hotkeys.pin),
             curtain: hotkey("curtain", &self.hotkeys.curtain),
+            looks: Vec::new(),
         };
+        // A look's shortcut gives way to Focal's own.
+        hotkeys.looks = crate::looks::resolve_shortcuts(self, &mut warnings);
         let mut seen = std::collections::HashSet::new();
         for (name, hk) in
             ["toggle", "ignore_app", "settings", "pin", "curtain"].into_iter().zip(hotkeys.all())
@@ -879,22 +904,15 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     if cfg!(any(target_os = "macos", windows)) {
         set("general", "phone_remote", s.general.phone_remote.into())?;
     }
-    let looks: &[(&str, &Effect)] = if dark_table { &[("effect", &s.effect), ("dark", &s.dark)] } else { &[("effect", &s.effect)] };
-    for (table, e) in looks {
-        set(table, "blur", e.blur.into())?;
-        set(table, "blur_free", e.blur_free.into())?;
-        set(table, "tint", e.tint.as_str().into())?;
-        set(table, "tint_opacity", e.tint_opacity.into())?;
-        set(table, "monochrome", e.monochrome.into())?;
-        set(table, "opacity", e.opacity.into())?;
-        set(table, "fade_ms", e.fade_ms.into())?;
-        set(table, "texture", texture_name(e.texture).into())?;
-        set(table, "texture_strength", e.texture_strength.into())?;
+    let effects: &[(&str, &Effect)] = if dark_table { &[("effect", &s.effect), ("dark", &s.dark)] } else { &[("effect", &s.effect)] };
+    for (table, e) in effects {
+        for (key, value) in effect_values(e) {
+            set(table, key, value)?;
+        }
     }
-    let g = &s.gradient;
-    set("gradient", "edge", edge_name(g.edge).into())?;
-    set("gradient", "reach", g.reach.into())?;
-    set("gradient", "softness", g.softness.into())?;
+    for (key, value) in gradient_values(&s.gradient) {
+        set("gradient", key, value)?;
+    }
     set("displays", "mode", mode_name(s.displays.mode).into())?;
     set("displays", "blur_on", blur_on_name(s.displays.blur_on).into())?;
     let mut chosen = toml_edit::Array::new();
@@ -936,7 +954,67 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
         set("guest_lock", "strict", s.guest_lock.strict.into())?;
         set("guest_lock", "time_limit", s.guest_lock.time_limit.into())?;
     }
-    Ok(out)
+    // The looks and their shortcuts: nothing is written until there is
+    // one, so a file with no looks stays as it is.
+    let mut doc: toml_edit::DocumentMut = out.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    set_look_shortcuts(&mut doc, &s.hotkeys.looks);
+    crate::looks::write(&mut doc, &s.looks);
+    Ok(doc.to_string())
+}
+
+/// `[hotkeys] looks = { "Film" = "ctrl+alt+cmd+1" }`, or `[hotkeys.looks]`
+/// if the file has it that way. With no shortcuts the key goes.
+fn set_look_shortcuts(doc: &mut toml_edit::DocumentMut, shortcuts: &std::collections::BTreeMap<String, String>) {
+    use toml_edit::{InlineTable, Item, Value};
+    let Some(hotkeys) = doc.get_mut("hotkeys").and_then(Item::as_table_like_mut) else { return };
+    if shortcuts.is_empty() {
+        hotkeys.remove("looks");
+        return;
+    }
+    match hotkeys.get_mut("looks") {
+        Some(Item::Table(t)) => {
+            t.clear();
+            for (name, spec) in shortcuts {
+                t.insert(name, toml_edit::value(spec.as_str()));
+            }
+        }
+        existing => {
+            let mut table = InlineTable::new();
+            for (name, spec) in shortcuts {
+                table.insert(name, spec.as_str().into());
+            }
+            let mut value = Value::InlineTable(table);
+            match existing.and_then(|i| i.as_value_mut()) {
+                Some(old) => {
+                    *value.decor_mut() = old.decor().clone();
+                    *old = value;
+                }
+                None => {
+                    hotkeys.insert("looks", Item::Value(value));
+                }
+            }
+        }
+    }
+}
+
+/// An `[effect]` table's keys and values, as the file has them.
+pub(crate) fn effect_values(e: &Effect) -> Vec<(&'static str, toml_edit::Value)> {
+    vec![
+        ("blur", e.blur.into()),
+        ("blur_free", e.blur_free.into()),
+        ("tint", e.tint.as_str().into()),
+        ("tint_opacity", e.tint_opacity.into()),
+        ("monochrome", e.monochrome.into()),
+        ("opacity", e.opacity.into()),
+        ("fade_ms", e.fade_ms.into()),
+        ("texture", texture_name(e.texture).into()),
+        ("texture_strength", e.texture_strength.into()),
+    ]
+}
+
+/// The `[gradient]` table's keys and values.
+pub(crate) fn gradient_values(g: &Gradient) -> Vec<(&'static str, toml_edit::Value)> {
+    vec![("edge", edge_name(g.edge).into()), ("reach", g.reach.into()), ("softness", g.softness.into())]
 }
 
 /// Set `[table] key = value`, keeping comments, order and the key's own
