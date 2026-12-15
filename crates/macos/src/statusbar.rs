@@ -55,6 +55,11 @@ define_class!(
             app::dispatch(Command::UnpinAll);
         }
 
+        #[unsafe(method(curtain:))]
+        fn curtain(&self, _sender: Option<&AnyObject>) {
+            app::dispatch(Command::Curtain(focal_core::remote::Switch::Toggle));
+        }
+
         #[unsafe(method(lock:))]
         fn lock(&self, _sender: Option<&AnyObject>) {
             app::dispatch(Command::Lock);
@@ -99,6 +104,7 @@ pub struct StatusBar {
     ignore: Retained<NSMenuItem>,
     pin: Retained<NSMenuItem>,
     unpin_all: Retained<NSMenuItem>,
+    curtain: Retained<NSMenuItem>,
     lock: Retained<NSMenuItem>,
     login: Retained<NSMenuItem>,
     updates: Retained<NSMenuItem>,
@@ -172,6 +178,10 @@ impl StatusBar {
         let ignore = item(mtm, "Ignore App", Some(sel!(ignore:)), &target);
         let pin = item(mtm, "Pin This Window", Some(sel!(pin:)), &target);
         let unpin_all = item(mtm, "Unpin All Windows", Some(sel!(unpinAll:)), &target);
+        let curtain = item(mtm, "Hide Everything", Some(sel!(curtain:)), &target);
+        curtain.setToolTip(Some(ns_string!(
+            "Blurs every screen at once, the window in front and pinned windows too. The same shortcut shows everything again; nothing to unlock."
+        )));
         let lock = item(mtm, "Lock to This Window", Some(sel!(lock:)), &target);
         lock.setToolTip(Some(ns_string!(
             "Covers everything but the window in front and the pinned windows until you unlock with Touch ID or your password. A privacy lock for guests you trust, not a security boundary."
@@ -182,8 +192,8 @@ impl StatusBar {
         let updates = item(mtm, "Check for Updates…", Some(sel!(checkUpdates:)), &target);
         updates.setToolTip(Some(ns_string!("Looks for a newer version of Focal")));
         let quit = item(mtm, "Quit Focal", Some(sel!(quit:)), &target);
-        for (i, mi) in [&state, &toggle, &ignore, &pin, &unpin_all, &lock, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
-            if matches!(i, 1 | 2 | 5 | 6 | 8) {
+        for (i, mi) in [&state, &toggle, &ignore, &pin, &unpin_all, &curtain, &lock, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
+            if matches!(i, 1 | 2 | 5 | 7 | 9) {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }
             menu.addItem(mi);
@@ -194,16 +204,18 @@ impl StatusBar {
             glyph(mtm, include_bytes!("../assets/menubar-paused.png")),
         ];
         let badged = glyphs.each_ref().map(|g| g.as_deref().map(with_dot));
-        Self { item: status_item, menu, state, toggle, ignore, pin, unpin_all, lock, login, updates, glyphs, badged, _target: target }
+        Self { item: status_item, menu, state, toggle, ignore, pin, unpin_all, curtain, lock, login, updates, glyphs, badged, _target: target }
     }
 
-    /// Refresh the icon, tooltip and menu titles.
-    pub fn update(&self, mtm: MainThreadMarker, status: &Status, launch_at_login: bool, toggle_hint: Option<String>) {
+    /// Refresh the icon, tooltip and menu titles. The hints: how the
+    /// toggle and curtain hotkeys read ("⌃⌥⌘F"), if set.
+    pub fn update(&self, mtm: MainThreadMarker, status: &Status, launch_at_login: bool, toggle_hint: Option<String>, curtain_hint: Option<String>) {
         let text = describe(status);
-        let active = status.enabled && status.suspended.is_empty() && status.bypass.is_none();
+        // Under the curtain everything is blurred: the icon says so.
+        let active = status.curtain || (status.enabled && status.suspended.is_empty() && status.bypass.is_none());
         let waiting = crate::updater::waiting();
         let glyphs = if waiting.is_some() { &self.badged } else { &self.glyphs };
-        let glyph = match (status.enabled, active) {
+        let glyph = match (status.enabled || status.curtain, active) {
             (false, _) => &glyphs[1],
             (true, true) => &glyphs[0],
             (true, false) => &glyphs[2],
@@ -249,8 +261,15 @@ impl StatusBar {
         self.pin.setEnabled(m.pin_enabled);
         self.unpin_all.setTitle(&NSString::from_str(&m.unpin_all));
         self.unpin_all.setEnabled(m.unpin_all_enabled);
+        let curtain = match &curtain_hint {
+            Some(hk) => format!("{}    {hk}", m.curtain),
+            None => m.curtain,
+        };
+        self.curtain.setTitle(&NSString::from_str(&curtain));
+        self.curtain.setEnabled(m.curtain_enabled);
         self.lock.setTitle(&NSString::from_str(&format!("Lock to This Window    {}", crate::app::lock_hint())));
-        self.lock.setEnabled(m.pin_enabled && !status.locked);
+        // Not under the curtain: a lock would show the window in front.
+        self.lock.setEnabled(m.pin_enabled && !status.locked && !status.curtain);
         self.login.setState(if launch_at_login { NSControlStateValueOn } else { NSControlStateValueOff });
         let updates = match &waiting {
             Some(v) => format!("Update to Focal {v}…"),

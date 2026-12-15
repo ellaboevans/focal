@@ -291,6 +291,8 @@ pub struct Hotkeys {
     pub settings: String,
     /// Pin the window in front, so it stays sharp (or unpin it).
     pub pin: String,
+    /// Put the privacy curtain up over everything, or take it down.
+    pub curtain: String,
 }
 
 impl Default for Settings {
@@ -379,8 +381,8 @@ impl Default for Rules {
 
 impl Default for Hotkeys {
     fn default() -> Self {
-        let [toggle, ignore_app, settings, pin] = crate::platform::DEFAULT_HOTKEYS.map(String::from);
-        Self { toggle, ignore_app, settings, pin }
+        let [toggle, ignore_app, settings, pin, curtain] = crate::platform::DEFAULT_HOTKEYS.map(String::from);
+        Self { toggle, ignore_app, settings, pin, curtain }
     }
 }
 
@@ -399,6 +401,14 @@ pub struct ResolvedHotkeys {
     pub ignore_app: Option<Hotkey>,
     pub settings: Option<Hotkey>,
     pub pin: Option<Hotkey>,
+    pub curtain: Option<Hotkey>,
+}
+
+impl ResolvedHotkeys {
+    /// Every hotkey of the settings file, set or not.
+    pub fn all(&self) -> [Option<Hotkey>; 5] {
+        [self.toggle, self.ignore_app, self.settings, self.pin, self.curtain]
+    }
 }
 
 impl Settings {
@@ -434,10 +444,11 @@ impl Settings {
             ignore_app: hotkey("ignore_app", &self.hotkeys.ignore_app),
             settings: hotkey("settings", &self.hotkeys.settings),
             pin: hotkey("pin", &self.hotkeys.pin),
+            curtain: hotkey("curtain", &self.hotkeys.curtain),
         };
         let mut seen = std::collections::HashSet::new();
         for (name, hk) in
-            [("toggle", hotkeys.toggle), ("ignore_app", hotkeys.ignore_app), ("settings", hotkeys.settings), ("pin", hotkeys.pin)]
+            ["toggle", "ignore_app", "settings", "pin", "curtain"].into_iter().zip(hotkeys.all())
         {
             if let Some(hk) = hk
                 && !seen.insert(hk)
@@ -614,6 +625,7 @@ toggle = "ctrl+alt+cmd+f"
 ignore_app = "ctrl+alt+cmd+e"
 settings = "ctrl+alt+cmd+comma"
 pin = "ctrl+alt+cmd+p"          # pin the window in front so it stays sharp, or unpin it
+curtain = "ctrl+alt+cmd+h"      # hide everything at once, every screen and window; again to show it
 "##,
     r##"
 [guest_lock]
@@ -643,6 +655,7 @@ toggle = "ctrl+alt+shift+f"
 ignore_app = "ctrl+alt+shift+e"
 settings = "ctrl+alt+shift+comma"
 pin = "ctrl+alt+shift+p"        # pin the window in front so it stays sharp, or unpin it
+curtain = "ctrl+alt+shift+h"    # hide everything at once, every screen and window; again to show it
 "##,
     r##"
 [guest_lock]
@@ -670,6 +683,7 @@ toggle = "ctrl+alt+shift+f"
 ignore_app = "ctrl+alt+shift+e"
 settings = "ctrl+alt+shift+comma"
 pin = "ctrl+alt+shift+p"        # pin the window in front so it stays sharp, or unpin it
+curtain = "ctrl+alt+shift+h"    # hide everything at once, every screen and window; again to show it
 "##,
     ""
 );
@@ -916,6 +930,7 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("hotkeys", "ignore_app", s.hotkeys.ignore_app.as_str().into())?;
     set("hotkeys", "settings", s.hotkeys.settings.as_str().into())?;
     set("hotkeys", "pin", s.hotkeys.pin.as_str().into())?;
+    set("hotkeys", "curtain", s.hotkeys.curtain.as_str().into())?;
     // Linux has no Guest Lock yet.
     if cfg!(any(target_os = "macos", windows)) {
         set("guest_lock", "strict", s.guest_lock.strict.into())?;
@@ -1014,6 +1029,32 @@ mod tests {
         let text = format!("[hotkeys]\nignore_app = \"{}\"\n", crate::platform::DEFAULT_HOTKEYS[0]);
         let (_, _, w) = parse(&text).unwrap();
         assert!(w.iter().any(|m| m.contains("already used")), "{w:?}");
+        let text = format!("[hotkeys]\ncurtain = \"{}\"\n", crate::platform::DEFAULT_HOTKEYS[3]);
+        let (_, _, w) = parse(&text).unwrap();
+        assert!(w.iter().any(|m| m.contains("hotkeys.curtain") && m.contains("already used")), "{w:?}");
+    }
+
+    #[test]
+    fn the_curtain_hotkey_is_free_and_in_older_files_too() {
+        let (s, r, w) = parse(DEFAULT_FILE).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        let curtain = r.hotkeys.curtain.expect("a curtain hotkey by default");
+        assert_eq!(s.hotkeys.curtain, crate::platform::DEFAULT_HOTKEYS[4]);
+        // Not one of Focal's other hotkeys, nor the fixed lock hotkey.
+        let lock = crate::hotkey::parse_hotkey(crate::platform::LOCK_HOTKEY).unwrap();
+        assert_eq!(r.hotkeys.all().iter().filter(|h| **h == Some(curtain)).count(), 1);
+        assert_ne!(Some(curtain), lock);
+        // All three of Control, Option (Alt) and Command (Shift on
+        // Windows and Linux), as Focal's others: Cmd-H (Hide) and Cmd-Opt-H
+        // (Hide Others) match their modifiers exactly, so this is a key of
+        // its own.
+        assert!(curtain.ctrl && curtain.alt && (curtain.cmd || curtain.shift), "{curtain}");
+        // A file from before the curtain gets it.
+        let (s, r, _) = parse("[hotkeys]\ntoggle = \"ctrl+alt+cmd+b\"\n").unwrap();
+        assert_eq!(s.hotkeys.curtain, crate::platform::DEFAULT_HOTKEYS[4]);
+        assert!(r.hotkeys.curtain.is_some());
+        let (_, r, _) = parse("[hotkeys]\ncurtain = \"\"\n").unwrap();
+        assert_eq!(r.hotkeys.curtain, None, "\"\" turns it off");
     }
 
     #[test]

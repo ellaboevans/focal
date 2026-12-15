@@ -298,14 +298,14 @@ pub fn swatch_name(i: usize) -> Option<String> {
     PRESETS.get(i - 1).map(|(name, _)| (*name).to_string())
 }
 
-pub const SHORTCUTS: [&str; 4] = ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front"];
+pub const SHORTCUTS: [&str; 5] = ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front", "Hide everything"];
 
 pub fn shortcut_spec(s: &Settings, i: usize) -> &str {
-    [&s.hotkeys.toggle, &s.hotkeys.ignore_app, &s.hotkeys.settings, &s.hotkeys.pin][i]
+    [&s.hotkeys.toggle, &s.hotkeys.ignore_app, &s.hotkeys.settings, &s.hotkeys.pin, &s.hotkeys.curtain][i]
 }
 
 pub fn set_shortcut(s: &mut Settings, i: usize, spec: String) {
-    *[&mut s.hotkeys.toggle, &mut s.hotkeys.ignore_app, &mut s.hotkeys.settings, &mut s.hotkeys.pin][i] = spec;
+    *[&mut s.hotkeys.toggle, &mut s.hotkeys.ignore_app, &mut s.hotkeys.settings, &mut s.hotkeys.pin, &mut s.hotkeys.curtain][i] = spec;
 }
 
 /// A group's title: its name, or its apps' names joined.
@@ -2197,6 +2197,9 @@ mod tests {
         assert_eq!(shortcut_spec(&s, 1), "ctrl+alt+cmd+j");
         set_shortcut(&mut s, 3, "ctrl+alt+cmd+k".into());
         assert_eq!(s.hotkeys.pin, "ctrl+alt+cmd+k");
+        assert_eq!(shortcut_spec(&Settings::default(), 4), "ctrl+alt+cmd+h", "Hide everything");
+        set_shortcut(&mut s, 4, "ctrl+alt+cmd+y".into());
+        assert_eq!(s.hotkeys.curtain, "ctrl+alt+cmd+y");
         assert_eq!(shortcut_text(""), "None");
     }
 }

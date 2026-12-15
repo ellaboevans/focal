@@ -168,6 +168,7 @@ pub fn allowed(request: &Request) -> bool {
                 | Command::PinFocused(_)
                 | Command::TogglePinFocused
                 | Command::UnpinAll
+                | Command::Curtain(_)
                 | Command::CheckForUpdates
         ),
         Request::Edit(e) => !matches!(e, Edit::PhoneRemote(_)),
@@ -213,6 +214,7 @@ const PATHS: &[&str] = &[
     "hotkeys.ignore_app",
     "hotkeys.settings",
     "hotkeys.pin",
+    "hotkeys.curtain",
     "guest_lock.strict",
     "guest_lock.time_limit",
 ];
@@ -301,6 +303,7 @@ pub fn state(status: &Value, view: &Settings, mac: Value) -> Value {
             "blur_unavailable": status["blur_unavailable"],
             "frontmost": frontmost,
             "focused_pinned": status["focused_pinned"],
+            "curtain": status["curtain"],
             "screens": status["screens"],
         },
         "settings": view,
@@ -389,6 +392,9 @@ mod tests {
             "ignore/com.apple.Safari",
             "pin/toggle",
             "unpin/all",
+            "curtain/toggle",
+            "curtain/on",
+            "curtain/off",
             "check-updates",
             "auto-updates/off",
         ] {

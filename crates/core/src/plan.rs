@@ -129,6 +129,10 @@ pub struct Plan {
     pub overlays: Vec<OverlayPlan>,
     pub effect: EffectParams,
     pub bypass: Option<Bypass>,
+    /// The privacy curtain is up (`plan_curtain`): every overlay goes in
+    /// front of every window (`below` is `None`), with no holes, and shows
+    /// at once, with no fade and no sweep from the pointer.
+    pub curtain: bool,
 }
 
 /// System display preferences that change how the effect can be drawn
@@ -219,6 +223,7 @@ pub fn plan_with_pins(settings: &Settings, resolved: &Resolved, snapshot: &Snaps
             .collect(),
         effect,
         bypass,
+        curtain: false,
     };
     if !active {
         return hidden(None);
@@ -275,7 +280,7 @@ pub fn plan_with_pins(settings: &Settings, resolved: &Resolved, snapshot: &Snaps
             OverlayPlan { display: d.id, visible: !filled, below, mask }
         })
         .collect();
-    Plan { overlays, effect, bypass: None }
+    Plan { overlays, effect, bypass: None, curtain: false }
 }
 
 /// The plan during a guest lock (ADR-038): the blur on every display,
@@ -301,7 +306,24 @@ pub fn plan_locked(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot
             OverlayPlan { display: d.id, visible: active, below: None, mask }
         })
         .collect();
-    Plan { overlays, effect, bypass: None }
+    Plan { overlays, effect, bypass: None, curtain: false }
+}
+
+/// The plan while the privacy curtain is up: the blur on every display,
+/// whatever "Blur on" says, in front of every window (the adapter keeps it
+/// there), with no holes. The window in front, pinned windows and group
+/// mates are covered too, and an ignored app or a clicked desktop changes
+/// nothing: it is what a guest lock whose time ran out shows
+/// (`plan_locked` with nothing locked). It looks as a lock does
+/// (`lock::effect`), strong enough that nothing behind it can be read,
+/// and it comes up at once: `fade_ms` is 0. Taking it down is the plan
+/// that follows, at its own fade. `active`: the displays can be drawn on.
+pub fn plan_curtain(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, active: bool) -> Plan {
+    let mut p = plan_locked(settings, resolved, snapshot, &[], &[], active);
+    p.effect = crate::lock::effect(p.effect);
+    p.effect.fade_ms = 0;
+    p.curtain = true;
+    p
 }
 
 /// The plan during a guest lock where the blur sits **under** the locked
@@ -329,7 +351,7 @@ pub fn plan_locked_under(settings: &Settings, resolved: &Resolved, snapshot: &Sn
             OverlayPlan { display: d.id, visible: active, below: top, mask }
         })
         .collect();
-    Plan { overlays, effect, bypass: None }
+    Plan { overlays, effect, bypass: None, curtain: false }
 }
 
 /// Holes in display `d`'s overlay (which sits below window `below`) for
@@ -731,6 +753,41 @@ mod tests {
         let p = plan(&s, &r, &snapshot(100, "com.example.editor"), false);
         assert_eq!(p.bypass, None);
         assert!(p.overlays.iter().all(|o| !o.visible));
+    }
+
+    #[test]
+    fn the_curtain_covers_every_display_and_every_window() {
+        let mut s = Settings::default();
+        // Everything that normally leaves something sharp or unblurred.
+        s.rules.app_wide = true;
+        s.rules.groups.push(group(&["com.example.editor", "com.example.terminal"]));
+        s.displays.blur_on = crate::settings::BlurOn::Chosen;
+        s.displays.chosen = vec!["unplugged".into()];
+        s.gradient.edge = Edge::Top;
+        s.effect.opacity = 30;
+        s.effect.blur_free = true;
+        s.effect.fade_ms = 500;
+        let r = resolved(&mut s);
+        let mut snap = with_ids(keyed(100, "com.example.editor"));
+        snap.desktop_focus = Some(crate::desktop::DesktopFocus::new(100, Some(10), 0.0));
+        // The editor fills display 1: normally there is nothing to blur there.
+        snap.windows[0].frame = Rect::new(0.0, 0.0, 1710.0, 1112.0);
+        let p = plan_curtain(&s, &r, &snap, true);
+        assert!(p.curtain);
+        assert_eq!(p.bypass, None);
+        assert_eq!(p.overlays, vec![
+            OverlayPlan { display: 1, visible: true, below: None, mask: vec![] },
+            OverlayPlan { display: 2, visible: true, below: None, mask: vec![] },
+        ], "every display, in front of everything, no holes");
+        let e = p.effect;
+        assert!(e.gradient.is_none() && e.opacity == 1.0 && !e.blur_free, "nothing behind it can be read");
+        assert_eq!(e.fade_ms, 0, "up at once");
+        // An ignored app in front changes nothing.
+        s.rules.ignored_apps.push("com.example.editor".into());
+        assert!(plan_curtain(&s, &r, &snap, true).overlays.iter().all(|o| o.visible));
+        // Asleep: nothing to draw on.
+        assert!(plan_curtain(&s, &r, &snap, false).overlays.iter().all(|o| !o.visible));
+        assert!(!plan(&s, &r, &snap, true).curtain, "only the curtain's plan says so");
     }
 
     #[test]

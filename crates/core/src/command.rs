@@ -75,6 +75,10 @@ pub enum Command {
     /// Someone signed back in at the system's lock screen. From the
     /// system only.
     OwnerSignedIn,
+    /// The privacy curtain: cover every display at once, the window in
+    /// front and pinned windows too, or lift it. Not a lock: the same
+    /// shortcut lifts it, with no password. Never saved.
+    Curtain(crate::remote::Switch),
     /// Look for a new version of Focal now ("Check for Updates…").
     CheckForUpdates,
     Quit,

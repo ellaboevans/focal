@@ -57,6 +57,34 @@ pub fn locked() -> bool {
     LOCKED.get()
 }
 
+thread_local! {
+    /// The blur goes in front of every ordinary window when its plan says
+    /// `below: None`: during a guest lock, and under the privacy curtain
+    /// (`Plan::curtain`). Apart from `LOCKED`: the curtain lets clicks
+    /// through, as the blur normally does.
+    static ON_TOP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Put overlays with no window to go below in front of every ordinary
+/// window (`true`), or just above the desktop.
+pub fn set_on_top(on: bool) {
+    ON_TOP.set(on);
+}
+
+thread_local! {
+    /// Under the privacy curtain the blur goes higher still: in front of
+    /// topmost windows too, the taskbar and full-screen ones included
+    /// (`place_topmost`). Only while it's up: the curtain is not a lock,
+    /// and nothing else covers the taskbar.
+    static CURTAIN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Put overlays with no window to go below in front of topmost windows
+/// too (`true`), for the privacy curtain.
+pub fn set_curtain(on: bool) {
+    CURTAIN.set(on);
+}
+
 /// Guest Lock (ADR-038): during a lock the overlays take every click (and
 /// each asks for the owner) instead of letting it through. A layered
 /// window with `WS_EX_TRANSPARENT` passes clicks on whatever its hit test
@@ -381,6 +409,8 @@ pub struct Overlay {
     look: Cell<Option<Look>>,
     level: Cell<f32>,
     denied: Cell<bool>,
+    /// The effect last set, kept while it fades out.
+    kept: Cell<Option<(EffectParams, Rgb)>>,
 }
 
 impl Overlay {
@@ -485,10 +515,12 @@ impl Overlay {
             look: Cell::new(None),
             level: Cell::new(0.0),
             denied: Cell::new(false),
+            kept: Cell::new(None),
         })
     }
 
     pub fn set_effect(&self, e: &EffectParams, accent: Rgb) {
+        self.kept.set(Some((*e, accent)));
         let color = match e.tint {
             TintColor::Accent => accent,
             TintColor::Rgb(c) => c,
@@ -631,7 +663,17 @@ impl Overlay {
     /// (the app strip) may sit between the two.
     pub fn place(&self, below: Option<u64>, between: &[HWND]) -> Placed {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-        if below.is_none() && locked() {
+        if below.is_none() && CURTAIN.get() {
+            return self.place_topmost(between);
+        }
+        // Back from the curtain: placing a topmost window after an
+        // ordinary one makes it ordinary, but `HWND_TOP` (a lock) wouldn't.
+        if self.topmost() {
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+            }
+        }
+        if below.is_none() && ON_TOP.get() {
             return self.place_on_top(between);
         }
         let after = match below {
@@ -701,6 +743,32 @@ impl Overlay {
         }
     }
 
+    fn topmost(&self) -> bool {
+        unsafe { GetWindowLongW(self.hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+    }
+
+    /// Under the privacy curtain: in front of every window, topmost ones
+    /// too, so the taskbar and full-screen windows are blurred. Menus stay
+    /// above it (the tray menu's Show Everything must be usable), and so
+    /// do what Windows keeps above every app: Start, Alt+Tab, Task View,
+    /// notifications and the lock screen. A window that comes forward is
+    /// in front until the next look, within `CURTAIN_WATCH`.
+    fn place_topmost(&self, between: &[HWND]) -> Placed {
+        unsafe {
+            let shown = self.is_visible();
+            if !shown {
+                let _ = ShowWindow(self.hwnd, SW_SHOWNA);
+            } else if self.topmost() && shown_above_but_menus(self.hwnd, between).is_none() {
+                return Placed::Already;
+            }
+            if let Err(e) = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) {
+                log::warn!("overlay placement failed: {e}");
+            }
+            raise_menus();
+            Placed::Moved
+        }
+    }
+
     fn refused(&self, target: HWND) -> Placed {
         self.hide();
         if !self.denied.replace(true) {
@@ -736,6 +804,42 @@ fn shown_above(hwnd: HWND, between: &[HWND]) -> Option<HWND> {
         }
     }
     None
+}
+
+/// A menu (a context menu, the tray menu): class `#32768`.
+fn is_menu(hwnd: HWND) -> bool {
+    let mut class = [0u16; 8];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) };
+    n > 0 && String::from_utf16_lossy(&class[..n as usize]) == "#32768"
+}
+
+/// The first window shown above `hwnd` that isn't ours or a menu.
+fn shown_above_but_menus(hwnd: HWND, between: &[HWND]) -> Option<HWND> {
+    let mut w = hwnd;
+    for _ in 0..1024 {
+        w = unsafe { GetWindow(w, GW_HWNDPREV) }.ok().filter(|p| !p.is_invalid())?;
+        if !between.contains(&w) && unsafe { IsWindowVisible(w) }.as_bool() && !windowlist::cloaked(w) && !is_menu(w) {
+            return Some(w);
+        }
+    }
+    None
+}
+
+/// Menus that are open go back in front of the curtain.
+fn raise_menus() {
+    let mut after: Option<HWND> = None;
+    for _ in 0..16 {
+        let Ok(menu) = (unsafe { FindWindowExW(None, after, w!("#32768"), None) }) else { return };
+        if menu.is_invalid() {
+            return;
+        }
+        if unsafe { IsWindowVisible(menu) }.as_bool() {
+            unsafe {
+                let _ = SetWindowPos(menu, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+        after = Some(menu);
+    }
 }
 
 /// The window directly above `hwnd`, passing over those in `between`.
@@ -840,6 +944,14 @@ impl DisplayOverlays {
                 o.set_alpha(0.0);
                 continue;
             }
+            // A slot fading out keeps the look it had, as it keeps its
+            // holes: the curtain or a lock fades out as itself, not as the
+            // weaker blur that follows it.
+            let (effect, accent) = match o.kept.get() {
+                Some(look) if !v.tracks => look,
+                _ => (*effect, accent),
+            };
+            let effect = &effect;
             o.set_effect(effect, accent);
             if v.tracks {
                 o.set_holes(mask);

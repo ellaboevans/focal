@@ -87,11 +87,13 @@ pub enum HotkeyAction {
     Pin = 4,
     /// Lock to the window in front, or ask to unlock (ADR-038).
     Lock = 5,
+    /// Put the privacy curtain up, or take it down.
+    Curtain = 6,
 }
 
 impl HotkeyAction {
     fn from_id(id: u32) -> Option<Self> {
-        [Self::Toggle, Self::IgnoreApp, Self::Settings, Self::Pin, Self::Lock].into_iter().find(|a| *a as u32 == id)
+        [Self::Toggle, Self::IgnoreApp, Self::Settings, Self::Pin, Self::Lock, Self::Curtain].into_iter().find(|a| *a as u32 == id)
     }
 }
 

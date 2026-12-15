@@ -110,6 +110,9 @@ pub enum PanelAction {
     PhoneUseAddress(bool),
     /// Forget the paired phone at this place in the list.
     PhoneRemove(usize),
+    /// The quick page's Hide Everything tile: the privacy curtain, up or
+    /// down.
+    Curtain,
     /// The quick page's Guest Lock tile: open More settings at its card.
     ShowLock,
     /// The Guest Lock card's "Add a window…": show the menu of windows.
@@ -148,6 +151,9 @@ pub struct PanelState {
     pub mono: bool,
     pub gradient: Option<Edge>,
     pub toggle_hint: Option<String>,
+    /// The privacy curtain is up, and its hotkey as the menu writes it.
+    pub curtain: bool,
+    pub curtain_hint: Option<String>,
     /// macOS draws no blur now (Reduce Transparency is on): the overlay is
     /// a tint, so the blur controls are locked.
     pub blur_unavailable: bool,
@@ -484,6 +490,10 @@ define_class!(
         #[unsafe(method(unpinAll:))]
         fn unpin_all(&self, _s: Option<&AnyObject>) {
             app::panel_action(PanelAction::UnpinAll);
+        }
+        #[unsafe(method(curtain:))]
+        fn curtain(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::Curtain);
         }
         #[unsafe(method(showLock:))]
         fn show_lock(&self, _s: Option<&AnyObject>) {
@@ -1029,6 +1039,8 @@ pub struct Panel {
     /// Pinned windows and app groups: icon, title and count.
     pins_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
     groups_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
+    /// Hide Everything (the privacy curtain): icon, title and hotkey.
+    curtain_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
     lock_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
     card: Retained<NSView>,
     sliders: Vec<SliderRow>,
@@ -1059,7 +1071,7 @@ pub struct Panel {
 impl Panel {
     pub fn new(mtm: MainThreadMarker) -> Self {
         let target = Target::new(mtm);
-        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 46.0 + GAP + 46.0 + GAP + 22.0 + PAD;
+        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 22.0 + PAD;
         let frame = rect(0.0, 0.0, WIDTH, height);
         let window_frame = rect(0.0, 0.0, WIDTH + 2.0 * MARGIN, height + 2.0 * MARGIN);
         let window: Retained<KeyPanel> = unsafe {
@@ -1287,8 +1299,31 @@ impl Panel {
         pins_button.0.setAccessibilityHelp(Some(ns_string!("Opens the pinned windows in More settings")));
         groups_button.0.setAccessibilityHelp(Some(ns_string!("Opens the app groups in More settings")));
 
-        // Row 7: Guest Lock (ADR-038), which opens its card in More
-        // settings, where the windows to lock are chosen.
+        // Rows 7 and 8: the two that cover the screen. Hide Everything puts
+        // the privacy curtain up at once (it closes the panel); Guest Lock
+        // (ADR-038) opens its card in More settings, where the windows to
+        // lock are chosen.
+        y += 46.0 + GAP;
+        let curtain_button = {
+            let t = tile(mtm, rect(PAD, y, INNER, 46.0), &target, sel!(curtain:), "Hide Everything");
+            if let Some(layer) = t.layer() {
+                layer.setCornerRadius(23.0);
+            }
+            let g = symbol(mtm, "eye.slash.fill", 15.0);
+            g.setFrame(rect(14.0, 12.0, 22.0, 22.0));
+            let title = label(mtm, "Hide Everything", 13.0, unsafe { NSFontWeightSemibold });
+            title.setFrame(rect(42.0, 14.0, 160.0, 18.0));
+            let hint = label(mtm, "", 13.0, unsafe { NSFontWeightRegular });
+            hint.setAlignment(NSTextAlignment::Right);
+            hint.setFrame(rect(INNER - 14.0 - 100.0, 14.0, 100.0, 18.0));
+            for v in [&*g as &NSView, &title, &hint] {
+                t.addSubview(v);
+            }
+            content.addSubview(&t);
+            ax::quiet_children(&t);
+            ax::switch(&t, "Hide Everything");
+            (t, g, title, hint)
+        };
         y += 46.0 + GAP;
         let lock_button = {
             let t = tile(mtm, rect(PAD, y, INNER, 46.0), &target, sel!(showLock:), "Guest Lock");
@@ -1367,6 +1402,7 @@ impl Panel {
             shake_dot,
             pins_button,
             groups_button,
+            curtain_button,
             lock_button,
             card,
             sliders,
@@ -1804,6 +1840,24 @@ impl Panel {
             };
             t.setToolTip(Some(&NSString::from_str(&spoken)));
             t.setAccessibilityValueDescription(Some(&NSString::from_str(&spoken)));
+        }
+        // Hide Everything: lit while the curtain is up, with its hotkey.
+        {
+            let (t, g, title, hint) = &self.curtain_button;
+            let (ink, glyph) = paint_tile(t, state.curtain, &p);
+            g.setContentTintColor(Some(glyph));
+            title.setTextColor(Some(ink));
+            hint.setTextColor(Some(ink));
+            hint.setAlphaValue(0.7);
+            hint.setStringValue(&NSString::from_str(state.curtain_hint.as_deref().unwrap_or("")));
+            ax::set_on(t, state.curtain);
+            let mut help = "Blurs every screen at once, the window in front and pinned windows too. Nothing to unlock".to_string();
+            match &state.curtain_hint {
+                Some(hk) => help.push_str(&format!(": {} shows everything again.", spoken_shortcut(hk))),
+                None => help.push_str(": press it again to show everything."),
+            }
+            t.setToolTip(Some(&NSString::from_str(&help)));
+            t.setAccessibilityHelp(Some(&NSString::from_str(&help)));
         }
         // Guest Lock: how many windows are chosen, or the hotkey.
         {

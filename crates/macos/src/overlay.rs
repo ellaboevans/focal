@@ -311,6 +311,19 @@ thread_local! {
     /// overlay, so pairs made for a new Space or display during a lock
     /// follow it too.
     static LOCKED: Cell<bool> = const { Cell::new(false) };
+    /// Whether the blur goes in front of every ordinary window instead of
+    /// below the one in use: during a guest lock, and while the privacy
+    /// curtain is up (`Plan::curtain`). Apart from `LOCKED`: the curtain
+    /// places the blur as a lock does, but stays out of Mission Control's
+    /// way as the blur normally does.
+    static ON_TOP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Put every overlay that follows the plan in front of every ordinary
+/// window (`true`), or back below the window in use. Overlays fading out
+/// stay where they are.
+pub fn set_on_top(on: bool) {
+    ON_TOP.with(|t| t.set(on));
 }
 
 /// How the blur takes part in Spaces and Mission Control. The blur is
@@ -368,6 +381,8 @@ pub struct Overlay {
     last_tint: Cell<Option<(Rgb, f64)>>,
     last_gradient: Cell<Option<Option<GradientParams>>>,
     last_texture: Cell<Option<(Texture, f64)>>,
+    /// The look last set, kept while it fades out.
+    look: Cell<Option<(EffectParams, Rgb)>>,
 }
 
 thread_local! {
@@ -541,6 +556,7 @@ impl Overlay {
             last_tint: Cell::new(None),
             last_gradient: Cell::new(None),
             last_texture: Cell::new(None),
+            look: Cell::new(None),
         }
     }
 
@@ -549,6 +565,7 @@ impl Overlay {
     }
 
     pub fn set_effect(&self, e: &EffectParams, accent: Rgb) {
+        self.look.set(Some((*e, accent)));
         self.effect.set_wanted(Backdrop {
             radius: e.blur_radius,
             desaturate: e.desaturate,
@@ -715,18 +732,18 @@ impl Overlay {
 
     /// Order directly below `below` (or behind every window when `None`),
     /// unless the stack shows it is already there. Returns whether it moved.
-    /// `front`: in a guest lock, the frontmost window of another app on
-    /// this overlay's display, if there is one.
+    /// `front`: the frontmost window of another app on this overlay's
+    /// display, if there is one, for when it goes on top (`ON_TOP`).
     pub fn place(&self, below: Option<u64>, stack: &[u64], ours: &[u64], front: Option<u64>) -> bool {
         let me = self.number();
         let visible = self.window.isVisible();
-        // In a guest lock: in front of every other ordinary window on its
-        // display. A window that comes forward (a click on a locked window,
-        // something new) lands above it; the next look at the stack puts it
-        // back on top. Ordered against that display's front window, as
-        // below a window normally: never against a window of another
-        // display, which could be on another Space.
-        if LOCKED.with(Cell::get) {
+        // In a guest lock or under the curtain: in front of every other
+        // ordinary window on its display. A window that comes forward (a
+        // click on a locked window, something new) lands above it; the next
+        // look at the stack puts it back on top. Ordered against that
+        // display's front window, as below a window normally: never against
+        // a window of another display, which could be on another Space.
+        if ON_TOP.with(Cell::get) {
             let _ = ours;
             let at = |n: u64| stack.iter().position(|s| *s == n);
             let on_top = match (at(me), front.and_then(at)) {
@@ -824,6 +841,14 @@ impl DisplayOverlays {
                 o.hide();
                 continue;
             }
+            // A slot fading out keeps the look it had, as it keeps its
+            // holes: the curtain or a lock fades out as itself, not as the
+            // weaker blur that follows it.
+            let (effect, accent) = match o.look.get() {
+                Some(look) if !v.tracks => look,
+                _ => (*effect, accent),
+            };
+            let effect = &effect;
             o.set_effect(effect, accent);
             if v.tracks {
                 o.set_mask(mask);
