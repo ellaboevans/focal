@@ -215,9 +215,10 @@ pub enum Op {
 /// The caller then validates, applies and saves `s`, as for any change to
 /// the settings. `Ok` says what was done.
 ///
-/// Switching to a built-in look here only copies its values. Adapters go
-/// through `controller::look`, which turns Presenter Mode on for
-/// "Presenting", so that turning it off goes back to what was there.
+/// Switching to "Presenting" turns Presenter Mode on (`presenter::start`),
+/// so that turning it off goes back to what was there, wherever it was
+/// asked from: here nobody knows whether the blur is on, so the engine
+/// fills that in (`controller::look` does know, and says).
 pub fn run(s: &mut Settings, op: &Op) -> Result<String, String> {
     run_with(&built_in(s), s, op)
 }
@@ -244,6 +245,10 @@ fn run_with(built_in: &[Look], s: &mut Settings, op: &Op) -> Result<String, Stri
         }
     };
     match op {
+        Op::Apply(name) if crate::presenter::is_look(name) && is_built_in(name.trim()).is_some() => {
+            crate::presenter::start(s, None);
+            Ok(crate::presenter::ON_SAID.to_string())
+        }
         Op::Apply(name) => {
             let name = name.trim();
             let look = built_in.iter().chain(&s.looks).find(|l| same(&l.name, name)).cloned().ok_or_else(|| missing(name))?;
@@ -569,12 +574,20 @@ mod tests {
         crate::presenter::look(&safe.clone()).apply_to(&mut safe);
         assert_eq!(active(&safe), None);
         assert_eq!(active(&s).as_deref(), Some("Warm"));
-        crate::presenter::start(&mut s, true);
+        crate::presenter::start(&mut s, Some(true));
         assert_eq!(active(&s).as_deref(), Some("Presenting"));
         s.effect.blur = 10;
         assert_eq!(active(&s).as_deref(), Some("Presenting"));
         crate::presenter::stop(&mut s);
         assert_eq!(active(&s).as_deref(), Some("Warm"));
+        // Switching to it, from anywhere, is turning Presenter Mode on:
+        // what was there is kept, to go back to.
+        let before = s.clone();
+        assert_eq!(run(&mut s, &Op::Apply(" presenting ".into())), Ok("Presenter Mode is on".into()));
+        assert!(crate::presenter::on(&s) && s.effect.blur >= crate::presenter::MIN_BLUR);
+        assert_eq!(s.presenter.before.as_ref().and_then(|b| b.enabled), None, "nobody here knows whether the blur is on");
+        crate::presenter::stop(&mut s);
+        assert_eq!(s, before);
         // A saved look of that name from an older file is kept, renamed.
         let (s, _, w) = parse("[[looks]]\nname = \"presenting\"\n").unwrap();
         assert_eq!(names(&s), ["presenting 2"]);

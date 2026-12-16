@@ -169,8 +169,8 @@ pub fn look(engine: &Engine, op: &crate::looks::Op) -> Result<(Settings, Resolve
         // turning it off goes back to what was there. Already on: the
         // look is put back as it should be.
         crate::looks::Op::Apply(name) if crate::presenter::is_look(name) => {
-            crate::presenter::start(&mut s, engine.enabled());
-            PRESENTING_ON.to_string()
+            crate::presenter::start(&mut s, Some(engine.enabled()));
+            crate::presenter::ON_SAID.to_string()
         }
         _ => crate::looks::run(&mut s, op)?,
     };
@@ -180,10 +180,6 @@ pub fn look(engine: &Engine, op: &crate::looks::Op) -> Result<(Settings, Resolve
     }
     Ok((s, r, done))
 }
-
-/// Said when Presenter Mode turns on, and off.
-const PRESENTING_ON: &str = "Presenter Mode is on";
-const PRESENTING_OFF: &str = "Presenter Mode is off";
 
 /// Turn Presenter Mode on or off (`presenter`), from wherever it was
 /// asked: the settings after it, validated, ready for
@@ -203,10 +199,10 @@ pub fn present(engine: &Engine, switch: Switch) -> Result<Option<(Settings, Reso
     let mut s = engine.settings().clone();
     let done = if on {
         crate::presenter::stop(&mut s);
-        PRESENTING_OFF
+        crate::presenter::OFF_SAID
     } else {
-        crate::presenter::start(&mut s, engine.enabled());
-        PRESENTING_ON
+        crate::presenter::start(&mut s, Some(engine.enabled()));
+        crate::presenter::ON_SAID
     };
     let (r, warnings) = s.validate();
     for w in warnings {

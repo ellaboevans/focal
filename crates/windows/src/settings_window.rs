@@ -2024,20 +2024,40 @@ mod tests {
     #[test]
     fn saved_looks_are_listed_with_the_one_in_use_ticked() {
         let mut s = Settings::default();
-        assert!(look_rows(&s).is_empty(), "Focal ships with no looks");
+        // Focal ships with no saved looks, and one of its own.
+        let rows = look_rows(&s);
+        assert_eq!(rows.iter().map(|r| (r.name.to_string(), r.built_in, r.active)).collect::<Vec<_>>(), [("Presenting".to_string(), true, false)]);
+        assert_eq!(rows[0].detail, "Built in");
         looks::run(&mut s, &looks::Op::Save("Reading".into())).unwrap();
         s.effect.blur = 20;
         looks::run(&mut s, &looks::Op::Save("Film".into())).unwrap();
         looks::run(&mut s, &looks::Op::Shortcut("Film".into(), "ctrl+alt+shift+1".into())).unwrap();
         let rows = look_rows(&s);
-        assert_eq!(rows.iter().map(|r| r.name.to_string()).collect::<Vec<_>>(), ["Reading", "Film"]);
-        assert!(!rows[0].active && rows[1].active, "the settings match Film");
-        assert_eq!(rows[0].shortcut, "None");
-        assert_eq!(rows[0].detail, "");
-        assert_eq!(rows[1].detail.to_string(), format!("In use · {}", shortcut_text("ctrl+alt+shift+1")));
-        assert_eq!(look_name(&s, 1).as_deref(), Some("Film"));
-        assert_eq!(look_name(&s, 2), None);
+        assert_eq!(rows.iter().map(|r| r.name.to_string()).collect::<Vec<_>>(), ["Presenting", "Reading", "Film"]);
+        assert!(!rows[1].active && rows[2].active, "the settings match Film");
+        assert_eq!(rows[1].shortcut, "None");
+        assert_eq!(rows[1].detail, "");
+        assert_eq!(rows[2].detail.to_string(), format!("In use · {}", shortcut_text("ctrl+alt+shift+1")));
+        assert_eq!(look_name(&s, 0).as_deref(), Some("Presenting"));
+        assert_eq!(look_name(&s, 2).as_deref(), Some("Film"));
+        assert_eq!(look_name(&s, 3), None);
         assert_eq!(look_name(&s, -1), None);
+    }
+
+    #[test]
+    fn applying_presenting_from_the_looks_page_turns_presenter_mode_on() {
+        // The page only has the settings (Focal itself is another process):
+        // what was there is kept in them, and Focal notes whether the blur
+        // was on as it reads the file.
+        let mut s = Settings::default();
+        s.effect.blur = 30;
+        let before = s.clone();
+        looks::run(&mut s, &looks::Op::Apply("Presenting".into())).unwrap();
+        assert!(focal_core::presenter::on(&s));
+        let rows = look_rows(&s);
+        assert!(rows[0].active && rows[0].detail.to_string().starts_with("In use"), "Presenting is the look in use");
+        focal_core::presenter::stop(&mut s);
+        assert_eq!(s, before);
     }
 
     #[test]

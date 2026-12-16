@@ -437,7 +437,7 @@ impl Engine {
             Command::Unpin(id) => self.pins.retain(|(p, _)| *p != id),
             Command::UnpinAll => self.pins.clear(),
             Command::ApplySettings(new) => {
-                let (settings, resolved) = *new;
+                let (mut settings, resolved) = *new;
                 let mut actions = Vec::new();
                 if resolved.hotkeys != self.resolved.hotkeys {
                     actions.push(Action::RegisterHotkeys(resolved.hotkeys.clone()));
@@ -450,6 +450,12 @@ impl Engine {
                 // ends. Off: the blur goes back to how it was before.
                 match (&self.settings.presenter.before, crate::presenter::on(&settings)) {
                     (None, true) => {
+                        // Turned on by something that couldn't tell whether
+                        // the blur was on: it is known here, and saved with
+                        // the rest as the adapter carries out the action.
+                        if let Some(before) = &mut settings.presenter.before {
+                            before.enabled.get_or_insert(self.enabled);
+                        }
                         self.enabled = true;
                         // Nothing left showing what is behind the blur: a
                         // peek or a file drag in progress ends.
@@ -459,7 +465,8 @@ impl Engine {
                         actions.push(Action::Presenting(true));
                     }
                     (Some(before), false) => {
-                        self.enabled = before.enabled;
+                        // Not known (see `Before::enabled`): as it is.
+                        self.enabled = before.enabled.unwrap_or(self.enabled);
                         actions.push(Action::Presenting(false));
                     }
                     _ => {}
@@ -969,7 +976,7 @@ mod tests {
     fn present(e: &mut Engine, on: bool) -> Vec<Action> {
         let mut s = e.settings().clone();
         if on {
-            crate::presenter::start(&mut s, e.enabled());
+            crate::presenter::start(&mut s, Some(e.enabled()));
         } else {
             crate::presenter::stop(&mut s);
         }
@@ -1076,12 +1083,37 @@ mod tests {
     }
 
     #[test]
+    fn turned_on_from_a_settings_file_the_engine_notes_whether_the_blur_was_on() {
+        // A settings window in a process of its own switches to the
+        // Presenting look and writes the file: it can't tell whether the
+        // blur is on. The engine can, as the file is applied.
+        let mut e = engine();
+        e.handle(Command::Off, Source::Menu);
+        let mut s = e.settings().clone();
+        crate::looks::run(&mut s, &crate::looks::Op::Apply("Presenting".into())).unwrap();
+        assert_eq!(s.presenter.before.as_ref().and_then(|b| b.enabled), None);
+        let (r, _) = s.validate();
+        assert_eq!(e.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile), vec![Action::Presenting(true)]);
+        assert!(e.presenting() && e.enabled());
+        assert_eq!(e.settings().presenter.before.as_ref().and_then(|b| b.enabled), Some(false), "noted, to be saved");
+        present(&mut e, false);
+        assert!(!e.enabled(), "off again, as it was");
+        // Never known (a hand-edited file read at start): the blur stays as it is.
+        let mut s = Settings::default();
+        crate::presenter::start(&mut s, None);
+        let (r, _) = s.validate();
+        let mut e = Engine::new(s, r);
+        present(&mut e, false);
+        assert!(e.enabled());
+    }
+
+    #[test]
     fn started_while_presenting_it_is_still_presenting() {
         // What a restart reads from the file: presenting, and
         // "blur when Focal starts" off.
         let mut s = Settings::default();
         s.general.start_enabled = false;
-        crate::presenter::start(&mut s, false);
+        crate::presenter::start(&mut s, Some(false));
         let (r, _) = s.validate();
         let mut e = Engine::new(s, r);
         assert!(e.presenting() && e.enabled(), "the blur is on while presenting, whatever the start setting");

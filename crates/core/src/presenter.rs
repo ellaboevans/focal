@@ -63,8 +63,13 @@ pub struct Presenter {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Before {
-    /// The blur was on. Turning Presenter Mode on turns the blur on.
-    pub enabled: bool,
+    /// Whether the blur was on (turning Presenter Mode on turns it on).
+    /// `None`: whoever turned Presenter Mode on couldn't tell (a settings
+    /// window in a process of its own, a hand-edited file). The engine
+    /// fills it in as it starts presenting; if it never could, the blur
+    /// stays as it is when presenting ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
     pub dark_look: bool,
     pub effect: Effect,
     pub dark: Effect,
@@ -77,12 +82,12 @@ pub struct Before {
 
 impl Default for Before {
     fn default() -> Self {
-        Self::capture(&Settings::default(), true)
+        Self::capture(&Settings::default(), None)
     }
 }
 
 impl Before {
-    fn capture(s: &Settings, enabled: bool) -> Self {
+    fn capture(s: &Settings, enabled: Option<bool>) -> Self {
         Self {
             enabled,
             dark_look: s.general.dark_look,
@@ -148,16 +153,21 @@ pub fn look(s: &Settings) -> Look {
     look
 }
 
+/// Said when Presenter Mode turns on, and off.
+pub const ON_SAID: &str = "Presenter Mode is on";
+pub const OFF_SAID: &str = "Presenter Mode is off";
+
 /// Whether `name` names the Presenting look. Switching to it turns
-/// Presenter Mode on (`controller::look`).
+/// Presenter Mode on, wherever it is asked from (`looks::run`).
 pub fn is_look(name: &str) -> bool {
     name.trim().to_lowercase() == NAME.to_lowercase()
 }
 
 /// Turn Presenter Mode on: keep the settings from before (the first
 /// time: turning it on again keeps what was first kept) and apply the
-/// Presenting look. `enabled`: whether the blur is on now.
-pub fn start(s: &mut Settings, enabled: bool) {
+/// Presenting look. `enabled`: whether the blur is on now, if the caller
+/// can tell (see [`Before::enabled`]).
+pub fn start(s: &mut Settings, enabled: Option<bool>) {
     if s.presenter.before.is_none() {
         s.presenter.before = Some(Before::capture(s, enabled));
     }
@@ -165,12 +175,12 @@ pub fn start(s: &mut Settings, enabled: bool) {
 }
 
 /// Turn Presenter Mode off: put back exactly what was kept. Returns
-/// whether the blur was on before, or `None` if it wasn't presenting.
-pub fn stop(s: &mut Settings) -> Option<bool> {
-    let before = s.presenter.before.take()?;
-    let enabled = before.enabled;
+/// whether it was presenting. (The blur itself goes back to on or off in
+/// the engine, as the settings without `[presenter.before]` are applied.)
+pub fn stop(s: &mut Settings) -> bool {
+    let Some(before) = s.presenter.before.take() else { return false };
     before.restore(s);
-    Some(enabled)
+    true
 }
 
 /// The shortcut to run as presenting starts (`true`) or ends, if one is set.
@@ -194,8 +204,12 @@ const BEFORE_NOTE: &str = "\n# Presenter Mode is on. Focal wrote this: the setti
 /// (macOS only: other platforms have no Shortcuts app, so their files
 /// don't gain the keys), and `[presenter.before]` while presenting.
 pub(crate) fn write(doc: &mut toml_edit::DocumentMut, p: &Presenter) {
+    write_with(doc, p, cfg!(target_os = "macos"));
+}
+
+/// [`write`], with or without the shortcut names (`shortcuts`).
+fn write_with(doc: &mut toml_edit::DocumentMut, p: &Presenter, shortcuts: bool) {
     use toml_edit::{Array, Item, Table, Value};
-    let shortcuts = cfg!(target_os = "macos");
     if !shortcuts && p.before.is_none() && !doc.contains_key("presenter") {
         return;
     }
@@ -228,7 +242,9 @@ pub(crate) fn write(doc: &mut toml_edit::DocumentMut, p: &Presenter) {
     // Focal's own table: written whole each time.
     let mut before = Table::new();
     before.decor_mut().set_prefix(BEFORE_NOTE);
-    put(&mut before, "enabled", b.enabled.into());
+    if let Some(enabled) = b.enabled {
+        put(&mut before, "enabled", enabled.into());
+    }
     put(&mut before, "dark_look", b.dark_look.into());
     put(&mut before, "blur_on", crate::settings::blur_on_name(b.blur_on).into());
     let mut chosen = Array::new();
@@ -309,7 +325,7 @@ mod tests {
         let original = unsafe_settings();
         let mut s = original.clone();
         assert!(!on(&s));
-        start(&mut s, false);
+        start(&mut s, Some(false));
         assert!(on(&s));
         assert!(look(&s).matches(&s), "the Presenting look is what is in use");
         assert_eq!((s.effect.blur, s.displays.blur_on, s.general.app_strip, s.gradient.edge), (MIN_BLUR, BlurOn::All, false, Edge::None));
@@ -325,18 +341,19 @@ mod tests {
         s.dark.blur = 5;
         assert_eq!(s.presenter.before, kept, "what was kept is not touched");
         // On again (a second switch, the look picked again): still the first.
-        start(&mut s, true);
+        start(&mut s, Some(true));
         assert_eq!(s.presenter.before, kept);
+        assert_eq!(kept.as_ref().and_then(|b| b.enabled), Some(false), "the blur was off before");
 
-        assert_eq!(stop(&mut s), Some(false), "the blur was off before");
+        assert!(stop(&mut s));
         assert_eq!(s, original, "exactly as before, whatever was changed meanwhile");
-        assert_eq!(stop(&mut s), None, "not presenting: nothing to put back");
+        assert!(!stop(&mut s), "not presenting: nothing to put back");
     }
 
     #[test]
     fn what_a_look_doesnt_hold_is_left_alone() {
         let mut s = unsafe_settings();
-        start(&mut s, true);
+        start(&mut s, Some(true));
         // Changed while presenting: not Presenter Mode's to undo.
         s.rules.ignored_apps.push("com.example.app".into());
         s.hotkeys.pin = "ctrl+alt+shift+k".into();
@@ -352,7 +369,7 @@ mod tests {
         let original = unsafe_settings();
         let file = set_all(DEFAULT_FILE, &original).unwrap();
         let mut s = original.clone();
-        start(&mut s, true);
+        start(&mut s, Some(true));
         s.effect.blur = 88;
         let presenting = set_all(&file, &s).unwrap();
         assert!(presenting.contains("[presenter.before]") && presenting.contains("# Presenter Mode is on."), "{presenting}");
@@ -368,7 +385,8 @@ mod tests {
         assert!(on(&again));
         assert_eq!(set_all(&presenting, &again).unwrap(), presenting, "writing again changes nothing");
 
-        assert_eq!(stop(&mut again), Some(true));
+        assert_eq!(again.presenter.before.as_ref().and_then(|b| b.enabled), Some(true), "and whether the blur was on");
+        assert!(stop(&mut again));
         assert_eq!(again, original);
         let after = set_all(&presenting, &again).unwrap();
         assert_eq!(after, file, "the file is as it was before presenting, to the byte");
@@ -396,10 +414,40 @@ mod tests {
         let (mut s, _, w) = parse(text).unwrap();
         assert!(on(&s));
         assert_eq!(w.len(), 2, "{w:?}");
-        assert_eq!(stop(&mut s), Some(false));
+        assert_eq!(s.presenter.before.as_ref().and_then(|b| b.enabled), Some(false));
+        assert!(stop(&mut s));
         assert_eq!((s.effect.blur, s.gradient.reach, s.general.app_strip), (100, 0, true));
         assert_eq!(s.effect.tint_opacity, Settings::default().effect.tint_opacity);
         assert!(parse("[presenter.before]\nblur_on = \"some\"\n").is_err(), "a wrong value is a file error, as anywhere");
+        // Written by something that couldn't tell whether the blur was on:
+        // the key is left out, and read back as not known.
+        let mut s = Settings::default();
+        start(&mut s, None);
+        let text = set_all(DEFAULT_FILE, &s).unwrap();
+        assert!(text.contains("[presenter.before]") && !text.lines().any(|l| l.starts_with("enabled")), "{text}");
+        assert_eq!(parse(&text).unwrap().0.presenter.before.and_then(|b| b.enabled), None);
+    }
+
+    /// Windows and Linux files have no `[presenter]` table until Presenter
+    /// Mode is on, and none again after: checked here on every platform.
+    #[test]
+    fn without_shortcut_names_the_table_comes_and_goes_and_leaves_the_file_as_it_was() {
+        let text = "# Mine.\n[effect]\nblur = 40   # the usual\n\n[hotkeys]\ntoggle = \"\"\n";
+        let mut doc: toml_edit::DocumentMut = text.parse().unwrap();
+        write_with(&mut doc, &Presenter::default(), false);
+        assert_eq!(doc.to_string(), text, "not presenting: nothing is written");
+        let mut s = Settings::default();
+        start(&mut s, Some(true));
+        write_with(&mut doc, &s.presenter, false);
+        let presenting = doc.to_string();
+        assert!(presenting.contains("[presenter.before]") && !presenting.contains("start_shortcut"), "{presenting}");
+        assert_eq!(parse(&presenting).unwrap().0.presenter.before, s.presenter.before, "read back whole");
+        // Written again while presenting: the same text.
+        write_with(&mut doc, &s.presenter, false);
+        assert_eq!(doc.to_string(), presenting);
+        stop(&mut s);
+        write_with(&mut doc, &s.presenter, false);
+        assert_eq!(doc.to_string(), text, "off: the file is as it was, to the byte");
     }
 
     #[test]
