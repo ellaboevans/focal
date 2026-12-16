@@ -32,6 +32,7 @@ pub const ID_UNPIN_ALL: u32 = 17;
 pub const ID_LOCK: u32 = 18;
 pub const ID_CURTAIN: u32 = 19;
 pub const ID_SAVE_LOOK: u32 = 20;
+pub const ID_PRESENTER: u32 = 21;
 /// The first item of the Looks menu; the next look's is one more, and so on.
 pub const ID_LOOKS: u32 = 1000;
 
@@ -41,6 +42,12 @@ const GLYPHS: [&[u8]; 3] = [
     include_bytes!("../../macos/assets/menubar-off.png"),
     include_bytes!("../../macos/assets/menubar-paused.png"),
 ];
+
+/// Where a glyph is in `Tray::icons`, with its marks: the three plain
+/// ones, then with the dot, then with the screen, then with both.
+fn index(glyph: usize, dot: bool, presenting: bool) -> usize {
+    glyph + GLYPHS.len() * (usize::from(dot) + 2 * usize::from(presenting))
+}
 
 /// Which glyph: on, off, paused.
 pub fn glyph(status: &Status) -> usize {
@@ -74,15 +81,17 @@ fn light_taskbar() -> bool {
 }
 
 /// An icon from a PNG, scaled to the tray's size, white on a dark taskbar,
-/// and with a dot at its top right when `dot` (an update is waiting).
-fn icon(png: &[u8], white: bool, dot: bool) -> Option<HICON> {
+/// with a dot at its top right when `dot` (an update is waiting) and a
+/// small screen at its bottom right when `screen` (Presenter Mode is on):
+/// a different shape in a different corner, so both can show.
+fn icon(png: &[u8], white: bool, dot: bool, screen: bool) -> Option<HICON> {
     let dpi = unsafe { GetDpiForSystem() };
     let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) };
     let icon = unsafe { CreateIconFromResourceEx(png, true, 0x0003_0000, size, size, LR_DEFAULTCOLOR) }.ok()?;
-    if !white && !dot {
+    if !white && !dot && !screen {
         return Some(icon);
     }
-    // Recolour (every pixel white, keeping its alpha) and draw the dot.
+    // Recolour (every pixel white, keeping its alpha) and draw the marks.
     let mut info = ICONINFO::default();
     unsafe { GetIconInfo(icon, &mut info) }.ok()?;
     let mut bmi = BITMAPINFO {
@@ -122,6 +131,20 @@ fn icon(png: &[u8], white: bool, dot: bool) -> Option<HICON> {
                     if d <= r {
                         *px = [ink, ink, ink, 255];
                     } else if d <= r + s * 0.08 {
+                        *px = [0, 0, 0, 0];
+                    }
+                }
+            }
+            if screen {
+                // A screen, half the icon wide and a third tall, in its
+                // bottom-right corner, with a clear margin round it.
+                let s = size as f64;
+                let (left, top, margin) = (s * 0.5, s * 0.64, s * 0.08);
+                for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let (x, y) = ((i % size as usize) as f64 + 0.5, (i / size as usize) as f64 + 0.5);
+                    if x >= left && y >= top {
+                        *px = [ink, ink, ink, 255];
+                    } else if x >= left - margin && y >= top - margin {
                         *px = [0, 0, 0, 0];
                     }
                 }
@@ -172,9 +195,13 @@ impl Tray {
             }
         }
         let white = !light_taskbar();
-        // The glyphs, then the same with the update dot.
-        self.icons = [false, true].iter().flat_map(|&dot| GLYPHS.iter().filter_map(move |png| icon(png, white, dot))).collect();
-        if self.icons.len() != 2 * GLYPHS.len() {
+        // The glyphs, then the same with each mix of the two marks (see
+        // `index`): the update dot, Presenter Mode's screen, both.
+        self.icons = [(false, false), (true, false), (false, true), (true, true)]
+            .iter()
+            .flat_map(|&(dot, screen)| GLYPHS.iter().filter_map(move |png| icon(png, white, dot, screen)))
+            .collect();
+        if self.icons.len() != 4 * GLYPHS.len() {
             log::warn!("tray icons could not be loaded");
         }
     }
@@ -184,9 +211,14 @@ impl Tray {
     }
 
     /// Show `glyph` with `tip`, adding the icon if it isn't there yet;
-    /// with the update dot when `dot`.
-    pub fn update(&mut self, glyph: usize, dot: bool, tip: &str) {
-        let glyph = if dot { glyph + GLYPHS.len() } else { glyph };
+    /// with the update dot when `dot`, and Presenter Mode's screen when
+    /// `presenting`.
+    pub fn update(&mut self, glyph: usize, dot: bool, presenting: bool, tip: &str) {
+        self.show(index(glyph, dot, presenting), tip);
+    }
+
+    /// Show the icon at `glyph` (a place in `icons`, marks counted) with `tip`.
+    fn show(&mut self, glyph: usize, tip: &str) {
         if self.added && self.shown.as_ref().is_some_and(|(g, t)| *g == glyph && t == tip) {
             return;
         }
@@ -237,8 +269,7 @@ impl Tray {
         self.added = false;
         self.load_icons();
         if let Some((g, t)) = self.shown.take() {
-            // `g` already counts the dot.
-            self.update(g, false, &t);
+            self.show(g, &t);
         }
     }
 
@@ -247,8 +278,7 @@ impl Tray {
     pub fn refresh(&mut self) {
         self.load_icons();
         if let Some((g, t)) = self.shown.take() {
-            // `g` already counts the dot.
-            self.update(g, false, &t);
+            self.show(g, &t);
         }
     }
 

@@ -31,6 +31,9 @@ pub struct Settings {
     pub guest_lock: LockSettings,
     /// Saved looks: `[[looks]]` tables (see `looks`). None to start with.
     pub looks: Vec<crate::looks::Look>,
+    /// Presenter Mode (see `presenter`): what to run as it starts and
+    /// ends, and, while it is on, the settings to go back to.
+    pub presenter: crate::presenter::Presenter,
 }
 
 /// How a guest lock locks (ADR-038). Which windows is chosen each time,
@@ -295,6 +298,8 @@ pub struct Hotkeys {
     pub pin: String,
     /// Put the privacy curtain up over everything, or take it down.
     pub curtain: String,
+    /// Turn Presenter Mode on or off. None to start with.
+    pub present: String,
     /// A shortcut for a saved look, by the look's name: `looks = { "Film" =
     /// "ctrl+alt+shift+1" }`. None to start with.
     pub looks: std::collections::BTreeMap<String, String>,
@@ -314,6 +319,7 @@ impl Default for Settings {
             hotkeys: Hotkeys::default(),
             guest_lock: LockSettings::default(),
             looks: Vec::new(),
+            presenter: Default::default(),
         }
     }
 }
@@ -401,7 +407,7 @@ impl Default for Rules {
 impl Default for Hotkeys {
     fn default() -> Self {
         let [toggle, ignore_app, settings, pin, curtain] = crate::platform::DEFAULT_HOTKEYS.map(String::from);
-        Self { toggle, ignore_app, settings, pin, curtain, looks: Default::default() }
+        Self { toggle, ignore_app, settings, pin, curtain, present: String::new(), looks: Default::default() }
     }
 }
 
@@ -421,6 +427,7 @@ pub struct ResolvedHotkeys {
     pub settings: Option<Hotkey>,
     pub pin: Option<Hotkey>,
     pub curtain: Option<Hotkey>,
+    pub present: Option<Hotkey>,
     /// The looks with a shortcut: each one's name and hotkey.
     pub looks: Vec<(String, Hotkey)>,
 }
@@ -428,8 +435,8 @@ pub struct ResolvedHotkeys {
 impl ResolvedHotkeys {
     /// Focal's own hotkeys of the settings file, set or not (the looks'
     /// are in `looks`).
-    pub fn all(&self) -> [Option<Hotkey>; 5] {
-        [self.toggle, self.ignore_app, self.settings, self.pin, self.curtain]
+    pub fn all(&self) -> [Option<Hotkey>; 6] {
+        [self.toggle, self.ignore_app, self.settings, self.pin, self.curtain, self.present]
     }
 }
 
@@ -445,6 +452,12 @@ impl Settings {
         let dark_tint = self.dark.validate("dark", &mut warnings);
         self.gradient.validate("gradient", &mut warnings);
         crate::looks::validate(self, &mut warnings);
+        if let Some(before) = &mut self.presenter.before {
+            before.validate(&mut warnings);
+        }
+        for name in [&mut self.presenter.start_shortcut, &mut self.presenter.end_shortcut] {
+            *name = crate::presenter::clean_shortcut_name(name);
+        }
         for (name, value, lo, hi) in [
             ("gestures.sensitivity", &mut self.gestures.sensitivity, 1, 10),
             ("guest_lock.time_limit", &mut self.guest_lock.time_limit, 0, MAX_TIME_LIMIT),
@@ -467,13 +480,14 @@ impl Settings {
             settings: hotkey("settings", &self.hotkeys.settings),
             pin: hotkey("pin", &self.hotkeys.pin),
             curtain: hotkey("curtain", &self.hotkeys.curtain),
+            present: hotkey("present", &self.hotkeys.present),
             looks: Vec::new(),
         };
         // A look's shortcut gives way to Focal's own.
         hotkeys.looks = crate::looks::resolve_shortcuts(self, &mut warnings);
         let mut seen = std::collections::HashSet::new();
         for (name, hk) in
-            ["toggle", "ignore_app", "settings", "pin", "curtain"].into_iter().zip(hotkeys.all())
+            ["toggle", "ignore_app", "settings", "pin", "curtain", "present"].into_iter().zip(hotkeys.all())
         {
             if let Some(hk) = hk
                 && !seen.insert(hk)
@@ -651,6 +665,7 @@ ignore_app = "ctrl+alt+cmd+e"
 settings = "ctrl+alt+cmd+comma"
 pin = "ctrl+alt+cmd+p"          # pin the window in front so it stays sharp, or unpin it
 curtain = "ctrl+alt+cmd+h"      # hide everything at once, every screen and window; again to show it
+present = ""                    # turn Presenter Mode on or off; none to start with
 "##,
     r##"
 [guest_lock]
@@ -659,6 +674,12 @@ curtain = "ctrl+alt+cmd+h"      # hide everything at once, every screen and wind
 # lock for guests you trust, not a security boundary.
 strict = false              # true: also block app switching, Spotlight and the app's shortcuts (needs Accessibility)
 time_limit = 0              # minutes until the locked windows are covered too; 0: no limit
+
+[presenter]
+# Presenter Mode makes the screen safe to share: a strong blur over every screen,
+# with no peeking. Turn it on in the menu, the panel or with `focal present on`.
+start_shortcut = ""         # a shortcut in the Shortcuts app to run when Presenter Mode turns on; "" for none
+end_shortcut = ""           # the same, when it turns off
 "##
 );
 
@@ -681,6 +702,7 @@ ignore_app = "ctrl+alt+shift+e"
 settings = "ctrl+alt+shift+comma"
 pin = "ctrl+alt+shift+p"        # pin the window in front so it stays sharp, or unpin it
 curtain = "ctrl+alt+shift+h"    # hide everything at once, every screen and window; again to show it
+present = ""                    # turn Presenter Mode on or off; none to start with
 "##,
     r##"
 [guest_lock]
@@ -709,6 +731,7 @@ ignore_app = "ctrl+alt+shift+e"
 settings = "ctrl+alt+shift+comma"
 pin = "ctrl+alt+shift+p"        # pin the window in front so it stays sharp, or unpin it
 curtain = "ctrl+alt+shift+h"    # hide everything at once, every screen and window; again to show it
+present = ""                    # turn Presenter Mode on or off; none to start with
 "##,
     ""
 );
@@ -949,6 +972,7 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("hotkeys", "settings", s.hotkeys.settings.as_str().into())?;
     set("hotkeys", "pin", s.hotkeys.pin.as_str().into())?;
     set("hotkeys", "curtain", s.hotkeys.curtain.as_str().into())?;
+    set("hotkeys", "present", s.hotkeys.present.as_str().into())?;
     // Linux has no Guest Lock yet.
     if cfg!(any(target_os = "macos", windows)) {
         set("guest_lock", "strict", s.guest_lock.strict.into())?;
@@ -958,6 +982,7 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     // one, so a file with no looks stays as it is.
     let mut doc: toml_edit::DocumentMut = out.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
     set_look_shortcuts(&mut doc, &s.hotkeys.looks);
+    crate::presenter::write(&mut doc, &s.presenter);
     crate::looks::write(&mut doc, &s.looks);
     Ok(doc.to_string())
 }

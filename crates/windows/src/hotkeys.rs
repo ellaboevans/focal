@@ -7,8 +7,13 @@ use focal_core::settings::ResolvedHotkeys;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-/// Hotkey IDs: toggle, ignore app, settings, pin, the curtain, and the lock.
-const IDS: [i32; 6] = [1, 2, 3, 4, 6, LOCK_ID];
+/// Hotkey IDs: toggle, ignore app, settings, pin, the curtain, Presenter
+/// Mode, and the lock.
+const IDS: [i32; 7] = [1, 2, 3, 4, 6, PRESENT_ID, LOCK_ID];
+
+/// Presenter Mode's hotkey, on or off: a change to the settings, so the
+/// controller handles it, not a `Command`.
+pub const PRESENT_ID: i32 = 7;
 
 /// The Guest Lock hotkey (ADR-038): locks, or asks to unlock when locked.
 /// Fixed (`focal_core::platform::LOCK_HOTKEY`), not in the settings file.
@@ -117,7 +122,7 @@ pub fn register(hwnd: HWND, keys: &ResolvedHotkeys) {
         }
     }
     LOOKS.set(keys.looks.len() as i32);
-    let own = IDS.into_iter().zip([keys.toggle, keys.ignore_app, keys.settings, keys.pin, keys.curtain, lock_hotkey(keys)]);
+    let own = IDS.into_iter().zip([keys.toggle, keys.ignore_app, keys.settings, keys.pin, keys.curtain, keys.present, lock_hotkey(keys)]);
     // Each look with a shortcut, by its place among them.
     let looks = (LOOK_IDS..).zip(keys.looks.iter().map(|(_, hk)| Some(*hk)));
     for (id, key) in own.chain(looks) {

@@ -18,6 +18,16 @@ pub fn describe(status: &Status) -> String {
     if status.curtain {
         return "Everything is hidden".into();
     }
+    // Presenter Mode says so, and what the blur is doing: paused while
+    // sharing (an ignored app in front, say) is worth seeing.
+    if status.presenting {
+        return format!("Presenting · {}", blur_state(status));
+    }
+    blur_state(status)
+}
+
+/// What the blur is doing.
+fn blur_state(status: &Status) -> String {
     if !status.enabled {
         return "Blur is off".into();
     }
@@ -58,6 +68,8 @@ fn app_name(status: &Status) -> String {
 pub struct MenuText {
     /// "Turn Blur Off" or "Turn Blur On".
     pub toggle: String,
+    /// Not while presenting: the blur stays on until Presenter Mode is off.
+    pub toggle_enabled: bool,
     pub ignore: String,
     pub ignore_enabled: bool,
     pub pin: String,
@@ -68,11 +80,18 @@ pub struct MenuText {
     pub curtain: String,
     /// Not during a guest lock: the lock covers what it should already.
     pub curtain_enabled: bool,
+    /// "Presenter Mode", ticked while it is on.
+    pub presenter: String,
+    pub presenter_on: bool,
+    /// Not during a guest lock, which holds every settings change.
+    pub presenter_enabled: bool,
 }
 
 pub fn menu_text(status: &Status) -> MenuText {
     let front = status.frontmost.as_ref();
-    let ignored = matches!(status.bypass, Some(Bypass::IgnoredApp(_)));
+    // From the list, not from the blur: while presenting, an ignored app
+    // in front is blurred around all the same.
+    let ignored = status.front_ignored;
     let ignore = match front.and_then(|a| a.name.clone().or_else(|| a.id.clone())) {
         Some(name) if ignored => format!("Stop Ignoring “{name}”"),
         Some(name) => format!("Ignore “{name}”"),
@@ -91,6 +110,7 @@ pub fn menu_text(status: &Status) -> MenuText {
     };
     MenuText {
         toggle: if status.enabled { "Turn Blur Off" } else { "Turn Blur On" }.into(),
+        toggle_enabled: !status.presenting,
         ignore,
         ignore_enabled: front.is_some_and(|a| a.id.is_some()),
         pin,
@@ -99,6 +119,9 @@ pub fn menu_text(status: &Status) -> MenuText {
         unpin_all_enabled: status.pins > 0,
         curtain: if status.curtain { "Show Everything" } else { "Hide Everything" }.into(),
         curtain_enabled: !status.locked,
+        presenter: "Presenter Mode".into(),
+        presenter_on: status.presenting,
+        presenter_enabled: !status.locked,
     }
 }
 
@@ -175,6 +198,7 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         "pinned_windows": status.pins,
         "locked": status.locked,
         "curtain": status.curtain,
+        "presenting": status.presenting,
         "focused_pinned": status.focused_pinned,
         "corner_peek": corner_name(settings.gestures.corner_peek),
         "dark_look": settings.general.dark_look,
@@ -231,6 +255,8 @@ mod tests {
             pins: 0,
             locked: false,
             curtain: false,
+            presenting: false,
+            front_ignored: false,
             look: None,
             displays: Vec::new(),
             active_display: None,
@@ -262,6 +288,7 @@ mod tests {
         assert_eq!((m.toggle.as_str(), m.ignore.as_str(), m.pin.as_str()), ("Turn Blur Off", "Ignore “Editor”", "Pin This “Editor” Window"));
         assert!(m.ignore_enabled && m.pin_enabled && !m.unpin_all_enabled);
         s.bypass = Some(Bypass::IgnoredApp("org.example.Editor".into()));
+        s.front_ignored = true;
         s.pins = 3;
         s.enabled = false;
         let m = menu_text(&s);
@@ -304,15 +331,45 @@ mod tests {
         let mut settings = Settings::default();
         let mut s = status();
         let v = json(&s, &settings);
-        assert_eq!((v["look"].clone(), v["looks"].clone()), (Value::Null, json!([])), "none to start with");
+        assert_eq!(v["look"], Value::Null);
+        assert_eq!(v["looks"], json!([{ "name": "Presenting", "built_in": true, "active": false, "shortcut": null }]), "no saved looks to start with");
         crate::looks::run(&mut settings, &crate::looks::Op::Save("Reading".into())).unwrap();
         crate::looks::run(&mut settings, &crate::looks::Op::Save("Film".into())).unwrap();
         crate::looks::run(&mut settings, &crate::looks::Op::Shortcut("Film".into(), "ctrl+alt+shift+1".into())).unwrap();
         s.look = Some("Film".into());
         let v = json(&s, &settings);
         assert_eq!(v["look"], "Film");
-        assert_eq!(v["looks"][0], json!({ "name": "Reading", "built_in": false, "active": false, "shortcut": null }));
-        assert_eq!((v["looks"][1]["active"].clone(), v["looks"][1]["shortcut"].is_string()), (true.into(), true));
+        assert_eq!(v["looks"][1], json!({ "name": "Reading", "built_in": false, "active": false, "shortcut": null }));
+        assert_eq!((v["looks"][2]["active"].clone(), v["looks"][2]["shortcut"].is_string()), (true.into(), true));
+    }
+
+    #[test]
+    fn presenter_mode_is_reported_with_what_the_blur_is_doing() {
+        let settings = Settings::default();
+        let mut s = status();
+        assert_eq!(json(&s, &settings)["presenting"], false);
+        let m = menu_text(&s);
+        assert_eq!((m.presenter.as_str(), m.presenter_on, m.presenter_enabled), ("Presenter Mode", false, true));
+        s.presenting = true;
+        let v = json(&s, &settings);
+        assert_eq!((v["presenting"].clone(), v["state"].clone()), (true.into(), "on".into()));
+        assert_eq!(v["description"], "Presenting · Blur is on");
+        assert_eq!(tooltip(&s, Some("⌃⌥⌘F")), "Focal: Presenting · Blur is on (⌃⌥⌘F to toggle)");
+        assert!(menu_text(&s).presenter_on);
+        assert!(!menu_text(&s).toggle_enabled, "the blur stays on while presenting");
+        assert!(menu_text(&status()).toggle_enabled);
+        // An ignored app in front is still named as ignored in the menu,
+        // though it is blurred around.
+        s.front_ignored = true;
+        assert_eq!(menu_text(&s).ignore, "Stop Ignoring “Editor”");
+        // Paused while presenting is said: the screen isn't covered.
+        s.bypass = Some(Bypass::IgnoredApp("org.example.Editor".into()));
+        assert_eq!(describe(&s), "Presenting · Paused: Editor is ignored");
+        s.curtain = true;
+        assert_eq!(describe(&s), "Everything is hidden", "the curtain covers more");
+        s.curtain = false;
+        s.locked = true;
+        assert!(!menu_text(&s).presenter_enabled, "not during a guest lock");
     }
 
     #[test]

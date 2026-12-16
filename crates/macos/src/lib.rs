@@ -17,6 +17,7 @@ mod owner;
 mod phone;
 mod panel;
 mod remote;
+mod shortcuts;
 mod statusbar;
 mod updater;
 mod windowlist;

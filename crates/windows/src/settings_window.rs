@@ -337,7 +337,7 @@ slint::slint! {
         in-out property <int> look-renaming: -1;
         in-out property <bool> look-naming;
         in property <string> looks-note;
-        // SHORTCUTS: the five in order, and which one is listening (-1: none).
+        // SHORTCUTS: the six in order, and which one is listening (-1: none).
         in property <[string]> shortcuts;
         in-out property <int> recording: -1;
         in property <string> shortcut-error;
@@ -709,7 +709,7 @@ slint::slint! {
                         Card {
                             title: "SHORTCUTS";
                             note: root.shortcut-error;
-                            for name[i] in ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front", "Hide everything"]: ShortcutRow {
+                            for name[i] in ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front", "Hide everything", "Presenter Mode on or off"]: ShortcutRow {
                                 title: name;
                                 shortcut: root.shortcuts[i];
                                 recording: root.recording == i;
@@ -1573,7 +1573,7 @@ fn push(ui: &SettingsWindow, s: &State) {
     ui.set_tray_click((view.general.menu_bar_click == ClickAction::Menu) as i32);
     ui.set_phone_remote(view.general.phone_remote);
     let h = &view.hotkeys;
-    let shortcuts: Vec<SharedString> = [&h.toggle, &h.ignore_app, &h.settings, &h.pin, &h.curtain].iter().map(|t| shortcut_text(t).into()).collect();
+    let shortcuts: Vec<SharedString> = [&h.toggle, &h.ignore_app, &h.settings, &h.pin, &h.curtain, &h.present].iter().map(|t| shortcut_text(t).into()).collect();
     ui.set_shortcuts(ModelRc::new(VecModel::from(shortcuts)));
     let ignored: Vec<SharedString> = view.rules.ignored_apps.iter().map(SharedString::from).collect();
     ui.set_ignored(ModelRc::new(VecModel::from(ignored)));
@@ -1708,6 +1708,7 @@ fn set_shortcut(s: &mut Settings, index: usize, spec: String) {
         2 => h.settings = spec,
         3 => h.pin = spec,
         4 => h.curtain = spec,
+        5 => h.present = spec,
         _ => {}
     }
 }
@@ -2037,6 +2038,14 @@ mod tests {
         assert_eq!(look_name(&s, 1).as_deref(), Some("Film"));
         assert_eq!(look_name(&s, 2), None);
         assert_eq!(look_name(&s, -1), None);
+    }
+
+    #[test]
+    fn presenter_mode_is_the_sixth_shortcut_with_none_to_start() {
+        let mut s = Settings::default();
+        assert_eq!(s.hotkeys.present, "");
+        set_shortcut(&mut s, 5, "ctrl+alt+shift+m".into());
+        assert_eq!(s.hotkeys.present, "ctrl+alt+shift+m");
     }
 
     #[test]

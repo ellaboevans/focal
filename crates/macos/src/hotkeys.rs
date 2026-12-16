@@ -89,6 +89,8 @@ pub enum HotkeyAction {
     Lock,
     /// Put the privacy curtain up, or take it down.
     Curtain,
+    /// Turn Presenter Mode on or off.
+    Present,
     /// Switch to a saved look: its place among the looks with a shortcut
     /// (`ResolvedHotkeys::looks`).
     Look(u32),
@@ -106,6 +108,7 @@ impl HotkeyAction {
             Self::Pin => 4,
             Self::Lock => 5,
             Self::Curtain => 6,
+            Self::Present => 7,
             Self::Look(i) => LOOK_IDS + i,
         }
     }
@@ -114,7 +117,7 @@ impl HotkeyAction {
         if id >= LOOK_IDS {
             return Some(Self::Look(id - LOOK_IDS));
         }
-        [Self::Toggle, Self::IgnoreApp, Self::Settings, Self::Pin, Self::Lock, Self::Curtain].into_iter().find(|a| a.id() == id)
+        [Self::Toggle, Self::IgnoreApp, Self::Settings, Self::Pin, Self::Lock, Self::Curtain, Self::Present].into_iter().find(|a| a.id() == id)
     }
 }
 
