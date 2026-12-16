@@ -164,6 +164,9 @@ struct Controller {
     guard: LockWatch,
     /// During a lock: the helper that locks the PC if Focal is ended.
     fail_closed: Option<lockguard::Guard>,
+    /// When Task View was last sent Esc while presenting or under the
+    /// curtain (`guard_task_view`).
+    task_view_closed_at: f64,
 }
 
 /// An app's window that came forward during a lock.
@@ -432,6 +435,7 @@ impl Controller {
     }
 
     fn render(&mut self) {
+        self.guard_task_view();
         let plan = self.engine.plan();
         let now = self.now();
         if let Some(left) = self.no_window.wait(plan.no_window, now) {
@@ -471,6 +475,32 @@ impl Controller {
         self.draw(true);
         self.update_click_area();
         self.update_status();
+    }
+
+    /// While presenting or under the curtain, Task View can't open: it shows
+    /// every window sharp, and the shell draws it above windows that stay
+    /// on top, so the blur can't cover it as the Mac covers Mission Control.
+    /// Win+Tab is dropped (`keyfilter::set_task_view`); opened another way
+    /// (the taskbar's button, a swipe), it is closed with Esc as it comes to
+    /// the front, and looked at again until it has gone. A guest lock's
+    /// watchdog does the closing during a lock.
+    fn guard_task_view(&mut self) {
+        let on = self.engine.presenting() || self.engine.curtain();
+        keyfilter::set_task_view(on);
+        if !on || self.engine.lock().locked() {
+            return;
+        }
+        let front = unsafe { GetForegroundWindow() };
+        if front.is_invalid() || !guest::is_task_view(front) {
+            return;
+        }
+        let now = self.now();
+        if now - self.task_view_closed_at >= TASK_VIEW_EVERY {
+            self.task_view_closed_at = now;
+            log::info!("Task View opened while presenting or under the curtain; closing it");
+            guest::close_task_view();
+        }
+        unsafe { SetTimer(Some(self.main), TIMER_OBSERVE, (TASK_VIEW_EVERY * 1000.0) as u32, None) };
     }
 
     /// During a lock the blur takes clicks only where no locked window
@@ -1977,6 +2007,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
         phone_wanted: false,
         guard: LockWatch::default(),
         fail_closed: None,
+        task_view_closed_at: f64::NEG_INFINITY,
     };
     APP.with(|a| *a.borrow_mut() = Some(controller));
 
