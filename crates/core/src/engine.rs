@@ -223,7 +223,15 @@ impl Engine {
     }
 
     pub fn active(&self) -> bool {
-        self.enabled && self.suspensions.is_empty()
+        self.enabled && self.suspensions.iter().all(|s| self.covered(*s))
+    }
+
+    /// Whether suspension `s` leaves the blur as it is because the adapter
+    /// covers it instead: Mission Control while presenting or under the
+    /// curtain. Mission Control draws every window sharp over the blur, so
+    /// only covering the screen hides them (`Plan::cover_mission_control`).
+    fn covered(&self, s: Suspension) -> bool {
+        s == Suspension::MissionControl && !self.lock.locked() && (self.presenting() || self.curtain)
     }
 
     /// Whether the privacy curtain is up.
@@ -322,13 +330,14 @@ impl Engine {
             }
         };
         p.effect = self.environment.adapt(p.effect);
+        p.cover_mission_control = self.suspensions.contains(&Suspension::MissionControl) && self.covered(Suspension::MissionControl);
         p
     }
 
     pub fn status(&self) -> Status {
         Status {
             enabled: self.enabled,
-            suspended: self.suspensions.iter().copied().collect(),
+            suspended: self.suspensions.iter().copied().filter(|s| !self.covered(*s)).collect(),
             bypass: self.plan().bypass,
             frontmost: self.snapshot.frontmost.clone(),
             blur_unavailable: self.environment.blur_unavailable() && !self.settings.effect.blur_free,
@@ -1031,6 +1040,36 @@ mod tests {
         assert_eq!(e.plan().bypass, Some(Bypass::Desktop));
         e.handle(Command::Suspend(Suspension::Peek), Source::Gesture);
         assert_eq!(e.status().suspended, vec![Suspension::Peek]);
+    }
+
+    #[test]
+    fn mission_control_is_covered_while_presenting_or_under_the_curtain() {
+        use crate::remote::Switch;
+        let mc = Suspension::MissionControl;
+        // Normally it pauses the blur, and nothing covers it.
+        let mut e = engine();
+        e.handle(Command::Suspend(mc), Source::System);
+        assert!(!e.plan().overlays[0].visible && !e.plan().cover_mission_control);
+        assert_eq!(e.status().suspended, vec![mc]);
+        // Presenting: the blur stays as it is, and the adapter covers it.
+        present(&mut e, true);
+        let p = e.plan();
+        assert!(p.overlays[0].visible && p.cover_mission_control, "covered, the blur kept underneath");
+        assert!(e.status().suspended.is_empty(), "not a pause");
+        e.handle(Command::Resume(mc), Source::System);
+        assert!(e.plan().overlays[0].visible && !e.plan().cover_mission_control, "closed: uncovered");
+        // Turned off while it is open: it pauses the blur, as it normally does.
+        e.handle(Command::Suspend(mc), Source::System);
+        present(&mut e, false);
+        assert!(!e.plan().cover_mission_control);
+        assert_eq!(e.status().suspended, vec![mc]);
+        e.handle(Command::Resume(mc), Source::System);
+        // Under the curtain too.
+        e.handle(Command::Curtain(Switch::On), Source::Hotkey);
+        e.handle(Command::Suspend(mc), Source::System);
+        assert!(e.plan().overlays[0].visible && e.plan().cover_mission_control);
+        e.handle(Command::Curtain(Switch::Off), Source::Hotkey);
+        assert!(!e.plan().cover_mission_control, "lifted: a pause again");
     }
 
     #[test]

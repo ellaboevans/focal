@@ -38,6 +38,7 @@ use focal_core::shake::{Gestures, Sample};
 use focal_core::{Action, App, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
 
 use crate::barrier::Barrier;
+use crate::mc_cover::{self, McCover};
 use crate::displays::{self, Screen};
 use crate::guard::{self, Guard};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
@@ -169,6 +170,10 @@ struct Controller {
     /// that keeps its holes on the locked windows, and the settings file's
     /// newest text, held until the lock ends.
     barrier: Barrier,
+    /// Over Mission Control while presenting or under the curtain.
+    mc_cover: McCover,
+    /// Reads the window list every `MC_WATCH` while presenting or under the curtain.
+    mc_watch: Option<Retained<NSTimer>>,
     /// While a lock is on and a mouse button is down: keeps the holes on
     /// the locked windows as they are dragged or resized.
     follow_timer: Option<Retained<NSTimer>>,
@@ -505,6 +510,11 @@ const CLOSED_EVERY: f64 = 1.0;
 /// after it closes (s); during a lock their frames are ignored meanwhile.
 /// The logs showed thumbnail frames 2 ms after it closed.
 const MC_SETTLE: f64 = 0.6;
+/// How often the window list is read while presenting or under the
+/// curtain, so Mission Control is covered soon after it opens: it draws
+/// every window sharp from its first frame. A read is 1 to 2 ms off the
+/// main thread (S2).
+const MC_WATCH: f64 = 0.05;
 
 pub fn status_item_clicked(secondary: bool) {
     let mtm = MainThreadMarker::new().expect("main thread");
@@ -1618,6 +1628,7 @@ impl Controller {
     fn render(&mut self) {
         let plan = self.engine.plan();
         self.follow_lock();
+        self.follow_mc_cover(&plan);
         let now = self.now();
         if let Some(left) = self.no_window.wait(plan.no_window, now) {
             // Keep what is on screen; look again when the grace is over.
@@ -2456,7 +2467,10 @@ impl Controller {
                     // the holes keep the last real frames (Mission Control
                     // doesn't move windows), and the blur stays hidden by
                     // the system meanwhile.
-                    if c.engine.lock().locked() && (c.mission_control || c.now() < c.mission_control_closed + MC_SETTLE) {
+                    // So too while presenting and under the curtain, where
+                    // the blur stays up under Mission Control's cover.
+                    let kept = c.engine.lock().locked() || c.engine.presenting() || c.engine.curtain();
+                    if kept && (c.mission_control || c.now() < c.mission_control_closed + MC_SETTLE) {
                         return false;
                     }
                     let locked = c.engine.lock().locked();
@@ -2779,7 +2793,22 @@ impl Controller {
         self.request_observation();
     }
 
-    /// Pause the blur while Mission Control is open (`Suspension::MissionControl`).
+    /// Cover Mission Control while presenting or under the curtain
+    /// (`Plan::cover_mission_control`), and take the cover down after.
+    fn follow_mc_cover(&mut self, plan: &focal_core::Plan) {
+        if plan.cover_mission_control == self.mc_cover.is_up() {
+            return;
+        }
+        if plan.cover_mission_control {
+            let why = if plan.curtain { mc_cover::Why::Curtain } else { mc_cover::Why::Presenting };
+            self.mc_cover.show(self.mtm, &self.screens, &why);
+        } else {
+            self.mc_cover.hide();
+        }
+    }
+
+    /// Pause the blur while Mission Control is open (`Suspension::MissionControl`),
+    /// or cover it while presenting or under the curtain.
     fn follow_mission_control(&mut self, open: bool) {
         if std::mem::replace(&mut self.mission_control, open) == open {
             return;
@@ -2898,7 +2927,26 @@ impl Controller {
         if self.engine.lock().locked() {
             self.lock_tick();
         }
+        self.update_mc_watch();
         self.request_observation();
+    }
+
+    /// Watch for Mission Control often while presenting or under the
+    /// curtain (`MC_WATCH`); at the usual `TICK` otherwise.
+    fn update_mc_watch(&mut self) {
+        let want = (self.engine.presenting() || self.engine.curtain()) && !self.engine.lock().locked();
+        if want == self.mc_watch.is_some() {
+            return;
+        }
+        if let Some(t) = self.mc_watch.take() {
+            t.invalidate();
+        }
+        if want {
+            let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+                with(Controller::request_observation);
+            });
+            self.mc_watch = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(MC_WATCH, true, &block) });
+        }
     }
 
     /// Any environment change: hide now, rebuild once things settle (ADR-021).
@@ -3015,6 +3063,8 @@ pub fn run() {
         phone_timer: None,
         phone_names: std::collections::HashMap::new(),
         barrier: Barrier::new(),
+        mc_cover: McCover::new(),
+        mc_watch: None,
         follow_timer: None,
         held_settings: None,
         lock_choice: Vec::new(),

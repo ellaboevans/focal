@@ -9,6 +9,7 @@ mod displays;
 mod guard;
 mod hotkeys;
 mod keyfilter;
+mod mc_cover;
 pub mod keycodes;
 mod login;
 mod overlay;

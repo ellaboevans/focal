@@ -141,6 +141,11 @@ pub struct Plan {
     /// while it launches or switches: the adapter keeps what is on screen
     /// for `controller::NO_WINDOW_GRACE` before drawing this plan.
     pub no_window: bool,
+    /// Mission Control is open while presenting or under the curtain: the
+    /// adapter covers every display above it, since Mission Control draws
+    /// every window, sharp, over the blur. Nothing else changes: the blur
+    /// stays as it was underneath, ready for when it closes.
+    pub cover_mission_control: bool,
 }
 
 /// System display preferences that change how the effect can be drawn
@@ -234,6 +239,7 @@ pub fn plan_with_pins(settings: &Settings, resolved: &Resolved, snapshot: &Snaps
         bypass,
         curtain: false,
         on_top: false,
+        cover_mission_control: false,
     };
     if !active {
         return hidden(None);
@@ -290,7 +296,7 @@ pub fn plan_with_pins(settings: &Settings, resolved: &Resolved, snapshot: &Snaps
             OverlayPlan { display: d.id, visible: !filled, below, mask }
         })
         .collect();
-    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false }
+    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false, cover_mission_control: false }
 }
 
 /// The plan during a guest lock (ADR-038): the blur on every display,
@@ -316,7 +322,7 @@ pub fn plan_locked(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot
             OverlayPlan { display: d.id, visible: active, below: None, mask }
         })
         .collect();
-    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false }
+    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false, cover_mission_control: false }
 }
 
 /// The plan while the privacy curtain is up: the blur on every display,
@@ -359,7 +365,7 @@ pub fn plan_presenting(settings: &Settings, resolved: &Resolved, snapshot: &Snap
         return p;
     }
     let overlays = snapshot.displays.iter().map(|d| OverlayPlan { display: d.id, visible: true, below: None, mask: Vec::new() }).collect();
-    Plan { overlays, effect: p.effect, bypass: None, curtain: false, on_top: true, no_window: p.no_window }
+    Plan { overlays, effect: p.effect, bypass: None, curtain: false, on_top: true, no_window: p.no_window, cover_mission_control: false }
 }
 
 /// The plan during a guest lock where the blur sits **under** the locked
@@ -387,7 +393,7 @@ pub fn plan_locked_under(settings: &Settings, resolved: &Resolved, snapshot: &Sn
             OverlayPlan { display: d.id, visible: active, below: top, mask }
         })
         .collect();
-    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false }
+    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false, cover_mission_control: false }
 }
 
 /// Holes in display `d`'s overlay (which sits below window `below`) for
