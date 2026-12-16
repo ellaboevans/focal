@@ -17,6 +17,7 @@ pub mod looks;
 pub mod phone;
 pub mod plan;
 pub mod platform;
+pub mod presenter;
 pub mod remote;
 pub mod settings;
 pub mod shake;

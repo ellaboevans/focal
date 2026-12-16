@@ -337,7 +337,9 @@ slint::slint! {
         in-out property <int> look-renaming: -1;
         in-out property <bool> look-naming;
         in property <string> looks-note;
-        // SHORTCUTS: the five in order, and which one is listening (-1: none).
+        // PRESENTER MODE: on while the settings keep what to go back to.
+        in-out property <bool> presenting;
+        // SHORTCUTS: the six in order, and which one is listening (-1: none).
         in property <[string]> shortcuts;
         in-out property <int> recording: -1;
         in property <string> shortcut-error;
@@ -386,6 +388,7 @@ slint::slint! {
         // "apply", "update", "delete", "rename", "save" or "clear-shortcut";
         // the look's place in the list (-1 for a new one); a name.
         callback look-op(string, int, string);
+        callback present-switched();
 
         property <[string]> pages: ["Look", "Saved looks", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Apps", "General", "Phone", "Guest Lock", "About"];
 
@@ -475,6 +478,17 @@ slint::slint! {
 
                     if root.page == 1: Page {
                         heading: "Saved looks";
+                        Card {
+                            title: "PRESENTER MODE";
+                            SwitchRow {
+                                title: "Presenter Mode";
+                                detail: root.presenting
+                                    ? "On: every screen is blurred and the blur stays on. Turn it off to put your settings back as they were"
+                                    : "Before you share your screen: a strong blur over every screen that nothing can turn off or peek behind. Your settings come back when you turn it off";
+                                checked <=> root.presenting;
+                                edited => { root.present-switched(); }
+                            }
+                        }
                         Card {
                             title: "SAVED LOOKS";
                             note: root.looks-note;
@@ -709,7 +723,7 @@ slint::slint! {
                         Card {
                             title: "SHORTCUTS";
                             note: root.shortcut-error;
-                            for name[i] in ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front", "Hide everything"]: ShortcutRow {
+                            for name[i] in ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front", "Hide everything", "Presenter Mode on or off"]: ShortcutRow {
                                 title: name;
                                 shortcut: root.shortcuts[i];
                                 recording: root.recording == i;
@@ -1236,6 +1250,20 @@ fn connect(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         }
     });
 
+    // Presenter Mode, as the tray menu turns it on and off. Whether the
+    // blur was on before is Focal's to record: this window can't see it.
+    let weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_present_switched(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let mut next = st.borrow().current.clone();
+        if !set_presenting(&mut next, ui.get_presenting()) {
+            return;
+        }
+        log::info!("presenter mode {} from the settings window", if ui.get_presenting() { "on" } else { "off" });
+        commit(&ui, &st, next);
+    });
+
     let weak = ui.as_weak();
     let st = state.clone();
     ui.on_choose_screen(move |i, on| {
@@ -1493,6 +1521,18 @@ fn look_rows(current: &Settings) -> Vec<LookView> {
         .collect()
 }
 
+/// Turn Presenter Mode on or off in `s`. `false`: it was already so.
+fn set_presenting(s: &mut Settings, on: bool) -> bool {
+    match (focal_core::presenter::on(s), on) {
+        (false, true) => focal_core::presenter::start(s, true),
+        (true, false) => {
+            focal_core::presenter::stop(s);
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// The name of the look at `index` in the list.
 fn look_name(current: &Settings, index: i32) -> Option<String> {
     let index = usize::try_from(index).ok()?;
@@ -1523,6 +1563,7 @@ fn run_look(ui: &SettingsWindow, state: &Rc<RefCell<State>>, op: &looks::Op) -> 
 }
 
 fn push(ui: &SettingsWindow, s: &State) {
+    ui.set_presenting(focal_core::presenter::on(&s.current));
     ui.set_looks(ModelRc::new(VecModel::from(look_rows(&s.current))));
     let view = s.current.editing_view(s.dark);
     let e = &view.effect;
@@ -1573,7 +1614,7 @@ fn push(ui: &SettingsWindow, s: &State) {
     ui.set_tray_click((view.general.menu_bar_click == ClickAction::Menu) as i32);
     ui.set_phone_remote(view.general.phone_remote);
     let h = &view.hotkeys;
-    let shortcuts: Vec<SharedString> = [&h.toggle, &h.ignore_app, &h.settings, &h.pin, &h.curtain].iter().map(|t| shortcut_text(t).into()).collect();
+    let shortcuts: Vec<SharedString> = [&h.toggle, &h.ignore_app, &h.settings, &h.pin, &h.curtain, &h.present].iter().map(|t| shortcut_text(t).into()).collect();
     ui.set_shortcuts(ModelRc::new(VecModel::from(shortcuts)));
     let ignored: Vec<SharedString> = view.rules.ignored_apps.iter().map(SharedString::from).collect();
     ui.set_ignored(ModelRc::new(VecModel::from(ignored)));
@@ -1708,6 +1749,7 @@ fn set_shortcut(s: &mut Settings, index: usize, spec: String) {
         2 => h.settings = spec,
         3 => h.pin = spec,
         4 => h.curtain = spec,
+        5 => h.present = spec,
         _ => {}
     }
 }
@@ -2023,20 +2065,52 @@ mod tests {
     #[test]
     fn saved_looks_are_listed_with_the_one_in_use_ticked() {
         let mut s = Settings::default();
-        assert!(look_rows(&s).is_empty(), "Focal ships with no looks");
+        // Focal ships with no saved looks, and one of its own.
+        let rows = look_rows(&s);
+        assert_eq!(rows.iter().map(|r| (r.name.to_string(), r.built_in)).collect::<Vec<_>>(), [("Presenting".to_string(), true)]);
+        assert_eq!(rows[0].detail, "Built in");
         looks::run(&mut s, &looks::Op::Save("Reading".into())).unwrap();
         s.effect.blur = 20;
         looks::run(&mut s, &looks::Op::Save("Film".into())).unwrap();
         looks::run(&mut s, &looks::Op::Shortcut("Film".into(), "ctrl+alt+shift+1".into())).unwrap();
         let rows = look_rows(&s);
-        assert_eq!(rows.iter().map(|r| r.name.to_string()).collect::<Vec<_>>(), ["Reading", "Film"]);
-        assert!(!rows[0].active && rows[1].active, "the settings match Film");
-        assert_eq!(rows[0].shortcut, "None");
-        assert_eq!(rows[0].detail, "");
-        assert_eq!(rows[1].detail.to_string(), format!("In use · {}", shortcut_text("ctrl+alt+shift+1")));
-        assert_eq!(look_name(&s, 1).as_deref(), Some("Film"));
-        assert_eq!(look_name(&s, 2), None);
+        assert_eq!(rows.iter().map(|r| r.name.to_string()).collect::<Vec<_>>(), ["Presenting", "Reading", "Film"]);
+        assert!(!rows[0].active && !rows[1].active && rows[2].active, "the settings match Film");
+        assert_eq!(rows[1].shortcut, "None");
+        assert_eq!(rows[1].detail, "");
+        assert_eq!(rows[2].detail.to_string(), format!("In use · {}", shortcut_text("ctrl+alt+shift+1")));
+        assert_eq!(look_name(&s, 2).as_deref(), Some("Film"));
+        assert_eq!(look_name(&s, 3), None);
         assert_eq!(look_name(&s, -1), None);
+        // Picking "Presenting" here turns Presenter Mode on, so it can be
+        // turned off again with nothing lost.
+        let presenting = look_name(&s, 0).unwrap();
+        looks::run(&mut s, &looks::Op::Apply(presenting)).unwrap();
+        assert!(focal_core::presenter::on(&s));
+        assert_eq!(look_rows(&s)[0].detail, "In use · Built in");
+    }
+
+    #[test]
+    fn the_presenter_switch_puts_everything_back() {
+        let mut s = Settings::default();
+        s.effect.blur = 20;
+        s.general.app_strip = true;
+        let before = s.clone();
+        assert!(set_presenting(&mut s, true));
+        assert!(focal_core::presenter::on(&s) && s.effect.blur >= focal_core::presenter::MIN_BLUR && !s.general.app_strip);
+        assert!(!set_presenting(&mut s, true), "already on");
+        s.effect.tint_opacity = 50;
+        assert!(set_presenting(&mut s, false));
+        assert_eq!(s, before, "off puts back what was there, not what changed while presenting");
+        assert!(!set_presenting(&mut s, false), "already off");
+    }
+
+    #[test]
+    fn presenter_mode_is_the_sixth_shortcut_with_none_to_start() {
+        let mut s = Settings::default();
+        assert_eq!(s.hotkeys.present, "");
+        set_shortcut(&mut s, 5, "ctrl+alt+shift+m".into());
+        assert_eq!(s.hotkeys.present, "ctrl+alt+shift+m");
     }
 
     #[test]

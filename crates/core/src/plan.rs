@@ -133,6 +133,19 @@ pub struct Plan {
     /// front of every window (`below` is `None`), with no holes, and shows
     /// at once, with no fade and no sweep from the pointer.
     pub curtain: bool,
+    /// Overlays with no window to go below (`below` is `None`) go in front
+    /// of every window, not behind them all: under the curtain, and while
+    /// presenting with no window in use (`plan_presenting`).
+    pub on_top: bool,
+    /// The app in front has no window on screen, which is often a moment
+    /// while it launches or switches: the adapter keeps what is on screen
+    /// for `controller::NO_WINDOW_GRACE` before drawing this plan.
+    pub no_window: bool,
+    /// Mission Control is open while presenting or under the curtain: the
+    /// adapter covers every display above it, since Mission Control draws
+    /// every window, sharp, over the blur. Nothing else changes: the blur
+    /// stays as it was underneath, ready for when it closes.
+    pub cover_mission_control: bool,
 }
 
 /// System display preferences that change how the effect can be drawn
@@ -221,9 +234,12 @@ pub fn plan_with_pins(settings: &Settings, resolved: &Resolved, snapshot: &Snaps
             .iter()
             .map(|d| OverlayPlan { display: d.id, visible: false, below: None, mask: Vec::new() })
             .collect(),
+        no_window: bypass == Some(Bypass::NoFocusedWindow),
         effect,
         bypass,
         curtain: false,
+        on_top: false,
+        cover_mission_control: false,
     };
     if !active {
         return hidden(None);
@@ -280,7 +296,7 @@ pub fn plan_with_pins(settings: &Settings, resolved: &Resolved, snapshot: &Snaps
             OverlayPlan { display: d.id, visible: !filled, below, mask }
         })
         .collect();
-    Plan { overlays, effect, bypass: None, curtain: false }
+    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false, cover_mission_control: false }
 }
 
 /// The plan during a guest lock (ADR-038): the blur on every display,
@@ -306,7 +322,7 @@ pub fn plan_locked(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot
             OverlayPlan { display: d.id, visible: active, below: None, mask }
         })
         .collect();
-    Plan { overlays, effect, bypass: None, curtain: false }
+    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false, cover_mission_control: false }
 }
 
 /// The plan while the privacy curtain is up: the blur on every display,
@@ -323,7 +339,33 @@ pub fn plan_curtain(settings: &Settings, resolved: &Resolved, snapshot: &Snapsho
     p.effect = crate::lock::effect(p.effect);
     p.effect.fade_ms = 0;
     p.curtain = true;
+    p.on_top = true;
     p
+}
+
+/// The plan while Presenter Mode is on (`presenter`): as `plan_with_pins`,
+/// but nothing lets the screen behind the blur show.
+///
+/// - An ignored app in front doesn't pause the blur.
+/// - A click on the desktop doesn't clear it.
+/// - With no window in use (the app in front has none, or no app is in
+///   front: clicking the desktop brings Finder forward, often with no
+///   window), every display is covered, in front of every window, where
+///   normally the blur would go. `no_window` still says so, so the adapter
+///   waits out an app that is only launching or switching.
+///
+/// "Blur on" and the rest are as the settings say: they are the person's
+/// choice, made while presenting.
+pub fn plan_presenting(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot, pins: &[WindowId], active: bool) -> Plan {
+    let mut safe = settings.clone();
+    safe.rules.ignored_apps.clear();
+    safe.gestures.reveal_desktop = false;
+    let p = plan_with_pins(&safe, resolved, snapshot, pins, active);
+    if !active || !matches!(p.bypass, Some(Bypass::NoFocusedWindow | Bypass::NoFrontmostApp)) {
+        return p;
+    }
+    let overlays = snapshot.displays.iter().map(|d| OverlayPlan { display: d.id, visible: true, below: None, mask: Vec::new() }).collect();
+    Plan { overlays, effect: p.effect, bypass: None, curtain: false, on_top: true, no_window: p.no_window, cover_mission_control: false }
 }
 
 /// The plan during a guest lock where the blur sits **under** the locked
@@ -351,7 +393,7 @@ pub fn plan_locked_under(settings: &Settings, resolved: &Resolved, snapshot: &Sn
             OverlayPlan { display: d.id, visible: active, below: top, mask }
         })
         .collect();
-    Plan { overlays, effect, bypass: None, curtain: false }
+    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false, cover_mission_control: false }
 }
 
 /// Holes in display `d`'s overlay (which sits below window `below`) for
@@ -788,6 +830,64 @@ mod tests {
         // Asleep: nothing to draw on.
         assert!(plan_curtain(&s, &r, &snap, false).overlays.iter().all(|o| !o.visible));
         assert!(!plan(&s, &r, &snap, true).curtain, "only the curtain's plan says so");
+    }
+
+    #[test]
+    fn presenting_never_lets_the_screen_behind_the_blur_show() {
+        let mut s = Settings::default();
+        s.rules.ignored_apps.push("com.example.editor".into());
+        let r = resolved(&mut s);
+        let snap = snapshot(100, "com.example.editor");
+        // Normally the ignored editor in front pauses the blur.
+        assert_eq!(plan(&s, &r, &snap, true).bypass, Some(Bypass::IgnoredApp("com.example.editor".into())));
+        let p = plan_presenting(&s, &r, &snap, &[], true);
+        assert_eq!(p.bypass, None);
+        assert_eq!(p.overlays, plan(&Settings::default(), &r, &snap, true).overlays, "blurred as if it weren't ignored");
+        assert!(!p.on_top && !p.no_window);
+        assert_eq!(s.rules.ignored_apps.last().map(String::as_str), Some("com.example.editor"), "the list itself is left alone");
+
+        // The desktop clicked, with Finder (pid 300) in front: no window in use.
+        let mut desk = snapshot(300, "com.apple.finder");
+        desk.windows.retain(|w| w.pid != 300);
+        desk.desktop_focus = Some(crate::desktop::DesktopFocus::new(300, None, 0.0));
+        // Normally the blur clears: Finder is ignored (on the Mac, by
+        // default), or the desktop click clears it.
+        assert!(plan(&s, &r, &desk, true).overlays.iter().all(|o| !o.visible), "normally: the blur clears");
+        let mut no_desk_click = s.clone();
+        no_desk_click.gestures.reveal_desktop = false;
+        assert!(plan(&no_desk_click, &r, &desk, true).overlays.iter().all(|o| !o.visible), "and even without the desktop click: no window, no blur");
+        let p = plan_presenting(&s, &r, &desk, &[], true);
+        assert_eq!(p.bypass, None);
+        assert!(p.on_top && p.no_window, "in front of everything, after the usual wait for a window");
+        assert_eq!(p.overlays, vec![
+            OverlayPlan { display: 1, visible: true, below: None, mask: vec![] },
+            OverlayPlan { display: 2, visible: true, below: None, mask: vec![] },
+        ]);
+
+        // No app in front at all: covered at once.
+        let mut nobody = snap.clone();
+        nobody.frontmost = None;
+        let p = plan_presenting(&s, &r, &nobody, &[], true);
+        assert!(p.on_top && !p.no_window && p.overlays.iter().all(|o| o.visible && o.below.is_none()));
+
+        // Asleep or displays changing: nothing to draw on, as always.
+        assert!(plan_presenting(&s, &r, &desk, &[], false).overlays.iter().all(|o| !o.visible));
+        // What the person chose while presenting still counts.
+        let mut chosen = s.clone();
+        chosen.displays.blur_on = crate::settings::BlurOn::Chosen;
+        chosen.displays.chosen = vec!["unplugged".into()];
+        assert_eq!(plan_presenting(&chosen, &r, &keyed(100, "x"), &[], true).bypass, Some(Bypass::NoScreenChosen));
+    }
+
+    #[test]
+    fn only_the_curtain_and_a_window_less_present_go_on_top() {
+        let mut s = Settings::default();
+        let r = resolved(&mut s);
+        let snap = snapshot(100, "com.example.editor");
+        assert!(!plan(&s, &r, &snap, true).on_top);
+        assert!(plan_curtain(&s, &r, &snap, true).on_top);
+        assert!(!plan_locked(&s, &r, &snap, &[10], &[], true).on_top, "a lock keeps its own placement");
+        assert!(plan(&s, &r, &snapshot(999, "com.example.windowless"), true).no_window);
     }
 
     #[test]

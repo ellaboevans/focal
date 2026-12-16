@@ -14,9 +14,10 @@
 //! remembers which look was applied; the look "in use" is the one whose
 //! values the settings match exactly.
 //!
-//! Besides the saved looks there can be built-in ones ([`built_in`]):
-//! listed first, applied the same way, never written to the file, and
-//! not to be updated, renamed or deleted. There are none yet.
+//! Besides the saved looks there are built-in ones ([`built_in`]): listed
+//! first, never written to the file, and not to be updated, renamed or
+//! deleted. There is one, "Presenting": switching to it turns Presenter
+//! Mode on (`presenter`).
 
 use serde::{Deserialize, Serialize};
 
@@ -117,13 +118,15 @@ impl Look {
     }
 }
 
-/// The looks Focal comes with: listed before the saved ones, applied the
-/// same way, and read-only (no Update, Rename or Delete). They are never
+/// The looks Focal comes with, for these settings: listed before the
+/// saved ones and read-only (no Update, Rename or Delete). They are never
 /// written to the settings file, and a saved look can't take one's name.
 ///
-/// None yet. Add a look here and every list, menu and command has it.
-pub fn built_in() -> Vec<Look> {
-    Vec::new()
+/// One so far: "Presenting" (`presenter::look`), which is made from the
+/// settings in use (it keeps their tint and texture). Add a look here
+/// and every list, menu and command has it.
+pub fn built_in(s: &Settings) -> Vec<Look> {
+    vec![crate::presenter::look(s)]
 }
 
 /// A look as the menus, the panel, a phone and `focal looks` list it.
@@ -132,7 +135,7 @@ pub struct Entry {
     pub name: String,
     /// One of Focal's own: it can be applied, not changed.
     pub built_in: bool,
-    /// The settings in use match it exactly.
+    /// It is the look in use (see [`active`]).
     pub active: bool,
     /// Its shortcut in settings-file form, if it has one.
     pub shortcut: Option<String>,
@@ -158,20 +161,22 @@ pub fn clean_name(name: &str) -> Result<String, String> {
     Ok(name)
 }
 
-/// The look whose values `s` (the settings themselves, not an editing
-/// view) matches exactly: the first such, built-in ones first.
+/// The look in use, for `s` (the settings themselves, not an editing
+/// view): "Presenting" while Presenter Mode is on (it stays the look in
+/// use until the mode is turned off, whatever is changed meanwhile);
+/// otherwise the first saved look whose values the settings match
+/// exactly.
 pub fn active(s: &Settings) -> Option<String> {
-    active_with(&built_in(), s)
-}
-
-fn active_with(built_in: &[Look], s: &Settings) -> Option<String> {
-    built_in.iter().chain(&s.looks).find(|l| l.matches(s)).map(|l| l.name.clone())
+    if crate::presenter::on(s) {
+        return Some(crate::presenter::NAME.to_string());
+    }
+    s.looks.iter().find(|l| l.matches(s)).map(|l| l.name.clone())
 }
 
 /// Every look, built-in ones first. `active`: the name of the one in use
 /// ([`active`], which needs the settings themselves; `s` may be a view).
 pub fn entries(s: &Settings, active: Option<&str>) -> Vec<Entry> {
-    entries_with(&built_in(), s, active)
+    entries_with(&built_in(s), s, active)
 }
 
 fn entries_with(built_in: &[Look], s: &Settings, active: Option<&str>) -> Vec<Entry> {
@@ -209,8 +214,21 @@ pub enum Op {
 /// Carry out `op` on `s` (the settings themselves, not an editing view).
 /// The caller then validates, applies and saves `s`, as for any change to
 /// the settings. `Ok` says what was done.
+///
+/// Switching to "Presenting" turns Presenter Mode on (`presenter::start`),
+/// wherever it is asked (a menu, a command, Windows' Settings window, which
+/// runs apart from Focal), so that turning it off goes back to what was
+/// there. Picked again while on, the look is put back as it should be.
+/// The blur is taken as on before: the engine puts in what it really was
+/// as it applies the settings (`Engine::handle`, `ApplySettings`).
 pub fn run(s: &mut Settings, op: &Op) -> Result<String, String> {
-    run_with(&built_in(), s, op)
+    if let Op::Apply(name) = op
+        && crate::presenter::is_look(name)
+    {
+        crate::presenter::start(s, true);
+        return Ok(crate::presenter::SAID_ON.to_string());
+    }
+    run_with(&built_in(s), s, op)
 }
 
 fn run_with(built_in: &[Look], s: &mut Settings, op: &Op) -> Result<String, String> {
@@ -293,8 +311,15 @@ fn run_with(built_in: &[Look], s: &mut Settings, op: &Op) -> Result<String, Stri
 
 /// What Focal's own shortcuts do, in the order of
 /// `ResolvedHotkeys::all`, then the fixed Guest Lock one.
-const OWN: [&str; 6] =
-    ["turns the blur on or off", "ignores the app in front", "opens Focal's settings", "pins the window in front", "hides everything", "starts and ends a Guest Lock"];
+const OWN: [&str; 7] = [
+    "turns the blur on or off",
+    "ignores the app in front",
+    "opens Focal's settings",
+    "pins the window in front",
+    "hides everything",
+    "turns Presenter Mode on or off",
+    "starts and ends a Guest Lock",
+];
 
 /// Why `hk` can't be the shortcut of the look `name`: one of Focal's own
 /// shortcuts or another look's has it, or the system uses it. `None`: it
@@ -303,7 +328,7 @@ const OWN: [&str; 6] =
 pub fn shortcut_problem(s: &Settings, name: &str, hk: Hotkey) -> Option<String> {
     let key = |spec: &str| parse_hotkey(spec).ok().flatten();
     let h = &s.hotkeys;
-    let own = [h.toggle.as_str(), h.ignore_app.as_str(), h.settings.as_str(), h.pin.as_str(), h.curtain.as_str(), crate::platform::LOCK_HOTKEY];
+    let own = [h.toggle.as_str(), h.ignore_app.as_str(), h.settings.as_str(), h.pin.as_str(), h.curtain.as_str(), h.present.as_str(), crate::platform::LOCK_HOTKEY];
     if let Some(i) = own.iter().position(|spec| key(spec) == Some(hk)) {
         return Some(format!("{hk} already {}", OWN[i]));
     }
@@ -317,7 +342,7 @@ pub fn shortcut_problem(s: &Settings, name: &str, hk: Hotkey) -> Option<String> 
 /// repair. No look is ever dropped: one with no name, or with a name
 /// another look (or a built-in one) has, is given a free name.
 pub(crate) fn validate(s: &mut Settings, warnings: &mut Vec<String>) {
-    validate_with(&built_in(), s, warnings);
+    validate_with(&built_in(s), s, warnings);
 }
 
 fn validate_with(built_in: &[Look], s: &mut Settings, warnings: &mut Vec<String>) {
@@ -365,7 +390,7 @@ fn validate_with(built_in: &[Look], s: &mut Settings, warnings: &mut Vec<String>
 /// another look or the system already uses is taken out, with a warning:
 /// Focal's own shortcuts come first.
 pub(crate) fn resolve_shortcuts(s: &mut Settings, warnings: &mut Vec<String>) -> Vec<(String, Hotkey)> {
-    resolve_shortcuts_with(&built_in(), s, warnings)
+    resolve_shortcuts_with(&built_in(s), s, warnings)
 }
 
 fn resolve_shortcuts_with(built_in: &[Look], s: &mut Settings, warnings: &mut Vec<String>) -> Vec<(String, Hotkey)> {
@@ -525,14 +550,46 @@ mod tests {
     }
 
     #[test]
-    fn focal_ships_with_no_looks() {
-        assert!(built_in().is_empty());
+    fn focal_ships_with_no_saved_looks_and_one_of_its_own() {
         assert!(Settings::default().looks.is_empty());
         let (s, _, w) = parse(crate::settings::DEFAULT_FILE).unwrap();
         assert!(s.looks.is_empty() && s.hotkeys.looks.is_empty() && w.is_empty());
         assert_eq!(active(&s), None);
-        assert!(entries(&s, None).is_empty());
         assert!(!crate::settings::DEFAULT_FILE.contains("looks"), "nothing about looks in the file until one is saved");
+        // The one Focal comes with: listed, never saved.
+        assert_eq!(built_in(&s).iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Presenting"]);
+        assert_eq!(entries(&s, None), [Entry { name: "Presenting".into(), built_in: true, active: false, shortcut: None }]);
+        assert!(!set_all(crate::settings::DEFAULT_FILE, &s).unwrap().contains("Presenting"));
+    }
+
+    #[test]
+    fn the_presenting_look_is_read_only_and_in_use_while_presenting() {
+        let mut s = warm();
+        run(&mut s, &Op::Save("Warm".into())).unwrap();
+        for op in [Op::Update("presenting".into()), Op::Rename("Presenting".into(), "Mine".into()), Op::Delete("PRESENTING".into())] {
+            assert!(run(&mut s, &op).unwrap_err().contains("built in"), "{op:?}");
+        }
+        assert!(run(&mut s, &Op::Save(" presenting ".into())).unwrap_err().contains("built-in look"));
+        assert!(run(&mut s, &Op::Rename("Warm".into(), "Presenting".into())).is_err());
+        assert_eq!(names(&s), ["Warm"]);
+        // Not in use because the settings happen to match it: only while
+        // Presenter Mode is on, and then whatever is changed meanwhile.
+        let mut safe = Settings::default();
+        crate::presenter::look(&safe.clone()).apply_to(&mut safe);
+        assert_eq!(active(&safe), None);
+        assert_eq!(active(&s).as_deref(), Some("Warm"));
+        // Picking it is turning Presenter Mode on.
+        assert_eq!(run(&mut s, &Op::Apply(" presenting ".into())), Ok("Presenter Mode is on".into()));
+        assert!(crate::presenter::on(&s));
+        assert_eq!(active(&s).as_deref(), Some("Presenting"));
+        s.effect.blur = 10;
+        assert_eq!(active(&s).as_deref(), Some("Presenting"));
+        crate::presenter::stop(&mut s);
+        assert_eq!(active(&s).as_deref(), Some("Warm"));
+        // A saved look of that name from an older file is kept, renamed.
+        let (s, _, w) = parse("[[looks]]\nname = \"presenting\"\n").unwrap();
+        assert_eq!(names(&s), ["presenting 2"]);
+        assert_eq!(w.len(), 1, "{w:?}");
     }
 
     #[test]
@@ -594,7 +651,10 @@ mod tests {
         s.displays.chosen.pop();
         assert_eq!(active(&s), None);
         let listed = entries(&s, Some("Warm"));
-        assert_eq!(listed.iter().map(|e| (e.name.as_str(), e.active, e.built_in)).collect::<Vec<_>>(), [("Warm", true, false), ("Two screens", false, false)]);
+        assert_eq!(
+            listed.iter().map(|e| (e.name.as_str(), e.active, e.built_in)).collect::<Vec<_>>(),
+            [("Presenting", false, true), ("Warm", true, false), ("Two screens", false, false)]
+        );
     }
 
     #[test]
@@ -663,17 +723,16 @@ mod tests {
     }
 
     #[test]
-    fn a_built_in_look_is_applied_like_any_other_and_never_changed() {
+    fn a_built_in_look_is_listed_first_and_never_changed() {
         let mut presenter = Look::capture("Presenter".into(), &warm());
         presenter.effect.blur = 100;
         let built_in = [presenter.clone()];
         let mut s = Settings::default();
         run_with(&built_in, &mut s, &Op::Save("Mine".into())).unwrap();
 
-        // Listed first, marked, and in use when the settings match it.
+        // Its values can be switched to; it is listed first, and marked.
         assert_eq!(run_with(&built_in, &mut s, &Op::Apply("presenter".into())), Ok("Switched to \"Presenter\"".into()));
         assert_eq!(s.effect.blur, 100);
-        assert_eq!(active_with(&built_in, &s).as_deref(), Some("Presenter"));
         let listed = entries_with(&built_in, &s, Some("Presenter"));
         assert_eq!(listed.iter().map(|e| (e.name.as_str(), e.built_in, e.active)).collect::<Vec<_>>(), [("Presenter", true, true), ("Mine", false, false)]);
 
@@ -723,6 +782,9 @@ mod tests {
         run(&mut s, &Op::Save("Reading".into())).unwrap();
         run(&mut s, &Op::Save("Film".into())).unwrap();
         assert!(entries(&s, None).iter().all(|e| e.shortcut.is_none()), "none by default");
+        // Presenter Mode's own shortcut is one of Focal's.
+        s.hotkeys.present = "ctrl+alt+shift+7".into();
+        assert!(run(&mut s, &Op::Shortcut("Film".into(), "ctrl+alt+shift+7".into())).unwrap_err().contains("already turns Presenter Mode on or off"));
         let set = |s: &mut Settings, name: &str, spec: &str| run(s, &Op::Shortcut(name.into(), spec.into()));
         set(&mut s, "reading", "Ctrl+Alt+Shift+1").unwrap();
         assert_eq!(shortcut_of(&s, "Reading"), Some("ctrl+alt+shift+1"), "written the settings file's way");

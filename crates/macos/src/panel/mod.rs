@@ -117,6 +117,11 @@ pub enum PanelAction {
     /// The quick page's Hide Everything tile: the privacy curtain, up or
     /// down.
     Curtain,
+    /// The quick page's Presenter Mode tile: on or off.
+    Presenter,
+    /// A shortcut's name was typed in the Presenter Mode card: the one to
+    /// run when presenting starts (`true`) or ends.
+    PresenterShortcut(bool, String),
     /// The quick page's Looks tile: show the menu of looks.
     LooksMenu,
     /// An item of that menu: switch to the look of this name.
@@ -178,6 +183,8 @@ pub struct PanelState {
     /// The privacy curtain is up, and its hotkey as the menu writes it.
     pub curtain: bool,
     pub curtain_hint: Option<String>,
+    /// Presenter Mode is on.
+    pub presenting: bool,
     /// macOS draws no blur now (Reduce Transparency is on): the overlay is
     /// a tint, so the blur controls are locked.
     pub blur_unavailable: bool,
@@ -280,12 +287,6 @@ pub fn looks_menu(
     use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem};
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(false);
-    if looks.is_empty() {
-        let none = NSMenuItem::new(mtm);
-        none.setTitle(ns_string!("No Saved Looks"));
-        none.setEnabled(false);
-        menu.addItem(&none);
-    }
     for (i, look) in looks.iter().enumerate() {
         // Focal's own looks first, then a line, then the saved ones.
         if i > 0 && looks[i - 1].built_in && !look.built_in {
@@ -305,6 +306,15 @@ pub fn looks_menu(
             item.setAction(Some(pick));
         }
         menu.addItem(&item);
+    }
+    if looks.iter().all(|l| l.built_in) {
+        if !looks.is_empty() {
+            menu.addItem(&NSMenuItem::separatorItem(mtm));
+        }
+        let none = NSMenuItem::new(mtm);
+        none.setTitle(ns_string!("No Saved Looks"));
+        none.setEnabled(false);
+        menu.addItem(&none);
     }
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     let item = NSMenuItem::new(mtm);
@@ -332,6 +342,14 @@ pub fn pop_window_menu(menu: &objc2_app_kit::NSMenu, view: &NSView) {
 
 /// The creator's LinkedIn profile, linked from the About card.
 pub const CREATOR_URL: &str = "https://www.linkedin.com/in/evanselabo";
+
+/// The two half-width switches of the quick page (Hide Everything,
+/// Presenter Mode): their titles, and where each title sits in its tile.
+/// A test checks that both fit.
+const HALF_TITLES: [&str; 2] = ["Hide Everything", "Presenter Mode"];
+const HALF_TITLE_SIZE: CGFloat = 13.0;
+const HALF_TITLE_X: CGFloat = 38.0;
+const HALF_TITLE_PAD: CGFloat = 6.0;
 
 const WIDTH: CGFloat = 344.0;
 const PAD: CGFloat = 14.0;
@@ -574,6 +592,17 @@ define_class!(
         #[unsafe(method(unpinAll:))]
         fn unpin_all(&self, _s: Option<&AnyObject>) {
             app::panel_action(PanelAction::UnpinAll);
+        }
+        #[unsafe(method(presenter:))]
+        fn presenter(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::Presenter);
+        }
+        /// Tagged 0 for "when presenting starts", 1 for "ends".
+        #[unsafe(method(presenterShortcut:))]
+        fn presenter_shortcut(&self, sender: Option<&NSTextField>) {
+            if let Some(f) = sender {
+                app::panel_action(PanelAction::PresenterShortcut(f.tag() == 0, f.stringValue().to_string()));
+            }
         }
         #[unsafe(method(curtain:))]
         fn curtain(&self, _s: Option<&AnyObject>) {
@@ -1180,8 +1209,10 @@ pub struct Panel {
     /// Looks: icon, title and the look in use. The menu of looks drops
     /// from it.
     looks_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
-    /// Hide Everything (the privacy curtain): icon, title and hotkey.
-    curtain_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
+    /// Hide Everything (the privacy curtain) and Presenter Mode, side by
+    /// side: each a switch, with its icon and title.
+    curtain_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>),
+    presenter_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>),
     lock_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
     card: Retained<NSView>,
     sliders: Vec<SliderRow>,
@@ -1465,31 +1496,32 @@ impl Panel {
         pins_button.0.setAccessibilityHelp(Some(ns_string!("Opens the pinned windows in More settings")));
         groups_button.0.setAccessibilityHelp(Some(ns_string!("Opens the app groups in More settings")));
 
-        // Rows 8 and 9: the two that cover the screen. Hide Everything puts
-        // the privacy curtain up at once (it closes the panel); Guest Lock
-        // (ADR-038) opens its card in More settings, where the windows to
-        // lock are chosen.
+        // Row 8: the two switches for when someone else can see the screen.
+        // Hide Everything puts the privacy curtain up at once (it closes the
+        // panel); Presenter Mode makes the screen safe to share, until it is
+        // turned off. Their shortcuts are in their tooltips.
         y += 46.0 + GAP;
-        let curtain_button = {
-            let t = tile(mtm, rect(PAD, y, INNER, 46.0), &target, sel!(curtain:), "Hide Everything");
+        let half_switch = |x: CGFloat, action: Sel, name: &str, icon: &str| {
+            let t = tile(mtm, rect(x, y, half, 46.0), &target, action, name);
             if let Some(layer) = t.layer() {
                 layer.setCornerRadius(23.0);
             }
-            let g = symbol(mtm, "eye.slash.fill", 15.0);
-            g.setFrame(rect(14.0, 12.0, 22.0, 22.0));
-            let title = label(mtm, "Hide Everything", 13.0, unsafe { NSFontWeightSemibold });
-            title.setFrame(rect(42.0, 14.0, 160.0, 18.0));
-            let hint = label(mtm, "", 13.0, unsafe { NSFontWeightRegular });
-            hint.setAlignment(NSTextAlignment::Right);
-            hint.setFrame(rect(INNER - 14.0 - 100.0, 14.0, 100.0, 18.0));
-            for v in [&*g as &NSView, &title, &hint] {
-                t.addSubview(v);
-            }
+            let g = symbol(mtm, icon, 15.0);
+            g.setFrame(rect(12.0, 12.0, 22.0, 22.0));
+            let title = label(mtm, name, HALF_TITLE_SIZE, unsafe { NSFontWeightSemibold });
+            title.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
+            title.setFrame(rect(HALF_TITLE_X, 14.0, half - HALF_TITLE_X - HALF_TITLE_PAD, 18.0));
+            t.addSubview(&g);
+            t.addSubview(&title);
             content.addSubview(&t);
             ax::quiet_children(&t);
-            ax::switch(&t, "Hide Everything");
-            (t, g, title, hint)
+            ax::switch(&t, name);
+            (t, g, title)
         };
+        let curtain_button = half_switch(PAD, sel!(curtain:), HALF_TITLES[0], "eye.slash.fill");
+        let presenter_button = half_switch(PAD + half + GAP, sel!(presenter:), HALF_TITLES[1], "rectangle.inset.filled.and.person.filled");
+        // Row 9: Guest Lock (ADR-038), which opens its card in More
+        // settings, where the windows to lock are chosen.
         y += 46.0 + GAP;
         let lock_button = {
             let t = tile(mtm, rect(PAD, y, INNER, 46.0), &target, sel!(showLock:), "Guest Lock");
@@ -1570,6 +1602,7 @@ impl Panel {
             groups_button,
             looks_button,
             curtain_button,
+            presenter_button,
             lock_button,
             card,
             sliders,
@@ -2011,6 +2044,15 @@ impl Panel {
         }
 
         self.iris.show(state.enabled, state.blur, &p);
+        // While presenting the blur stays on: the power button says so,
+        // and pressing it only beeps and says why.
+        let power_help = if state.presenting {
+            "Presenter Mode is on, so the blur stays on. Turn Presenter Mode off first."
+        } else {
+            "Turns the blur on or off."
+        };
+        self.iris.button.setToolTip(state.presenting.then(|| NSString::from_str(power_help)).as_deref());
+        self.iris.button.setAccessibilityHelp(Some(&NSString::from_str(power_help)));
 
         paint(&self.ignore, &p.tile, &p.tile_edge);
         let (title, app_name) = match &state.front {
@@ -2089,7 +2131,8 @@ impl Panel {
             title.setTextColor(Some(ink));
             current.setTextColor(Some(ink));
             current.setAlphaValue(0.7);
-            let (shown, spoken) = match (in_use, state.looks.len()) {
+            let saved = state.looks.iter().filter(|l| !l.built_in).count();
+            let (shown, spoken) = match (in_use, saved) {
                 (Some(l), _) => (l.name.clone(), format!("The look in use is {}", l.name)),
                 (None, 0) => ("None saved".to_string(), "No saved looks".to_string()),
                 (None, 1) => ("1 saved".to_string(), "1 saved look; the settings match none".to_string()),
@@ -2099,15 +2142,26 @@ impl Panel {
             t.setToolTip(Some(&NSString::from_str(&spoken)));
             t.setAccessibilityValueDescription(Some(&NSString::from_str(&spoken)));
         }
-        // Hide Everything: lit while the curtain is up, with its hotkey.
+        // Presenter Mode: lit while it is on.
         {
-            let (t, g, title, hint) = &self.curtain_button;
+            let (t, g, title) = &self.presenter_button;
+            let (ink, glyph) = paint_tile(t, state.presenting, &p);
+            g.setContentTintColor(Some(glyph));
+            title.setTextColor(Some(ink));
+            ax::set_on(t, state.presenting);
+            let mut help = "Makes the screen safe to share: a strong blur over every screen, with no peeking. Turning it off goes back to the settings from before.".to_string();
+            if let Some(hk) = parse_hotkey(&state.settings.hotkeys.present).ok().flatten() {
+                help.push_str(&format!(" {} turns it on or off.", spoken_shortcut(&hk.to_string())));
+            }
+            t.setToolTip(Some(&NSString::from_str(&help)));
+            t.setAccessibilityHelp(Some(&NSString::from_str(&help)));
+        }
+        // Hide Everything: lit while the curtain is up.
+        {
+            let (t, g, title) = &self.curtain_button;
             let (ink, glyph) = paint_tile(t, state.curtain, &p);
             g.setContentTintColor(Some(glyph));
             title.setTextColor(Some(ink));
-            hint.setTextColor(Some(ink));
-            hint.setAlphaValue(0.7);
-            hint.setStringValue(&NSString::from_str(state.curtain_hint.as_deref().unwrap_or("")));
             ax::set_on(t, state.curtain);
             let mut help = "Blurs every screen at once, the window in front and pinned windows too. Nothing to unlock".to_string();
             match &state.curtain_hint {
@@ -2291,5 +2345,27 @@ impl Iris {
             root.setShadowOpacity(0.0);
         }
         ax::set_on(&self.button, on);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The titles of the two half-width switches fit their tiles, so
+    /// neither is cut short with an ellipsis.
+    #[test]
+    fn the_half_width_switches_titles_fit() {
+        let font = NSFont::systemFontOfSize_weight(HALF_TITLE_SIZE, unsafe { NSFontWeightSemibold });
+        // `NSFontAttributeName` is the string "NSFont".
+        let attributes: Retained<NSObject> = unsafe { msg_send![objc2::class!(NSDictionary), dictionaryWithObject: &*font, forKey: ns_string!("NSFont")] };
+        let half = (INNER - GAP) / 2.0;
+        // A label keeps 2 points clear of its text at each end.
+        let room = half - HALF_TITLE_X - HALF_TITLE_PAD - 4.0;
+        for title in HALF_TITLES {
+            let size: NSSize = unsafe { msg_send![&*NSString::from_str(title), sizeWithAttributes: &*attributes] };
+            println!("{title}: {:.1} of {room:.1}", size.width);
+            assert!(size.width <= room, "\"{title}\" is {:.1} points wide; the tile has room for {room:.1}", size.width);
+        }
     }
 }

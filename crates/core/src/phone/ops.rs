@@ -158,7 +158,7 @@ impl Op {
 pub fn allowed(request: &Request) -> bool {
     match request {
         // Looks: a paired phone does what the panel does.
-        Request::Status | Request::Peek(_) | Request::IgnoreFrontmost(_) | Request::Looks | Request::Look(_) => true,
+        Request::Status | Request::Peek(_) | Request::IgnoreFrontmost(_) | Request::Looks | Request::Look(_) | Request::Present(_) => true,
         Request::Command(c) => matches!(
             c,
             Command::Toggle
@@ -216,6 +216,7 @@ const PATHS: &[&str] = &[
     "hotkeys.settings",
     "hotkeys.pin",
     "hotkeys.curtain",
+    "hotkeys.present",
     "guest_lock.strict",
     "guest_lock.time_limit",
 ];
@@ -305,6 +306,7 @@ pub fn state(status: &Value, view: &Settings, mac: Value) -> Value {
             "frontmost": frontmost,
             "focused_pinned": status["focused_pinned"],
             "curtain": status["curtain"],
+            "presenting": status["presenting"],
             "look": status["look"],
             "looks": status["looks"],
             "screens": status["screens"],
@@ -398,6 +400,9 @@ mod tests {
             "curtain/toggle",
             "curtain/on",
             "curtain/off",
+            "present/toggle",
+            "present/on",
+            "present/off",
             "looks",
             "look/Movie%20night",
             "look/save/Movie%20night",
@@ -421,6 +426,10 @@ mod tests {
         }
         assert!(op(r#"{"op":"set","path":"general.phone_remote","value":false}"#).is_err());
         assert!(op(r#"{"op":"set","path":"version","value":9}"#).is_err());
+        // A phone may turn Presenter Mode on, which runs the shortcut the
+        // owner chose; it may not choose which shortcut runs on the computer.
+        assert!(op(r#"{"op":"set","path":"presenter.start_shortcut","value":"Anything"}"#).is_err());
+        assert!(op(r#"{"op":"set","path":"presenter.before","value":null}"#).is_err());
         assert!(op(r#"{"op":"reset","card":3}"#).is_err());
         assert!(op(r#"{"op":"launch-missiles"}"#).is_err());
         // Guest Lock, as the panel's card does it. Nothing can unlock.

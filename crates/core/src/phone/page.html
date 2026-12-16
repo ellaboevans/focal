@@ -596,6 +596,7 @@ const ICONS = {
   chev: '<path d="M9 5l7 7-7 7"/>',
   eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  present: '<rect x="3.5" y="4.5" width="17" height="11.5" rx="2"/><path d="M12 16v3.5M8 19.5h8"/><path d="M8.5 12.5l2.5-3 2 2 2.5-3"/>',
   more: '<circle cx="6" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="18" cy="12" r="1.4" fill="currentColor"/>',
   hide: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 4l16 16"/>',
   mono: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>',
@@ -1157,6 +1158,7 @@ function buildFocus(v) {
   // The blur's own card: its state, its strength, and why.
   const stateWord = h("span", { class: "eye" }), stateBadge = h("span", { class: "badge-pause", "aria-hidden": "true" }, icon("pause"));
   const peek = h("button", { type: "button", class: "chip", onclick: () => {
+    if (S.status.presenting) return toast("Presenter Mode is on, so peeking is off.");
     if (!S.status.enabled) return toast("The blur is off, so there's nothing to peek behind.");
     cmd("peek/5");
   } }, icon("eye"), "Peek");
@@ -1179,11 +1181,11 @@ function buildFocus(v) {
     heroCard.classList.toggle("off", off);
     heroCard.style.color = paused ? "var(--ink)" : "";
     stateBadge.hidden = !paused;
-    stateWord.textContent = off ? "Blur is off" : paused ? "Paused" : st.state === "peeking" ? "Peeking" : "Blur is on";
+    stateWord.textContent = off ? "Blur is off" : paused ? "Paused" : st.state === "peeking" ? "Peeking" : st.presenting ? "Presenting" : "Blur is on";
     stateWord.style.color = paused ? "var(--ink)" : "";
     peek.hidden = paused;
     peek.disabled = off;
-    offInstead.hidden = !paused;
+    offInstead.hidden = !paused || !!st.presenting;
     range.disabled = !!st.blur_unavailable;
     numLabel.textContent = noBlur ? "strength · blur-free" : "strength";
     why.style.color = paused ? "var(--ink2)" : "";
@@ -1223,8 +1225,16 @@ function buildFocus(v) {
     tile("Guest Lock", "lock", null, () => "Hand over your " + PC + " with only the windows you choose", () => go("lock"), { link: true, wide: true, show: () => !!S.mac.lock }),
     // The privacy curtain: every screen of the computer at once, the window
     // in front too. Tap again to show it all.
+    // Presenter Mode: safe to share until it is turned off, which goes
+    // back to the settings from before.
+    tile("Presenter Mode", "present", () => S.status.presenting, () => S.status.presenting ? "On · strong blur on every screen, no peeking" : "Make your " + PC + "'s screen safe to share", () => {
+      const on = !S.status.presenting;
+      S.status.presenting = on;
+      render();
+      cmd("present/" + (on ? "on" : "off"), "present");
+    }, { wide: true }),
     tile("Hide Everything", "hide", () => S.status.curtain, () => S.status.curtain ? "On · every screen is covered" : "Cover every screen of your " + PC + " at once", () => cmd("curtain/toggle"), { wide: true }),
-    tile("Looks", "look", null, () => S.status.look ? "In use · " + S.status.look : looks().length ? looks().length + " saved · tap to switch" : "Save the look you have now", () => go("look", "l-looks"), { link: true, wide: true }),
+    tile("Looks", "look", null, () => { const saved = looks().filter(l => !l.built_in).length; return S.status.look ? "In use · " + S.status.look : saved ? saved + " saved · tap to switch" : "Save the look you have now"; }, () => go("look", "l-looks"), { link: true, wide: true }),
     tile("Monochrome", "mono", () => get("effect.monochrome") > 0, () => get("effect.monochrome") > 0 ? "On · " + pct(get("effect.monochrome")) : "Off", () => cmd("mono/toggle")),
     tile("Gradient", "gradient", () => get("gradient.edge") !== "none", () => get("gradient.edge") === "none" ? "Off · even blur" : "From the " + get("gradient.edge"), () => cmd("mode/toggle")),
     tile("Texture", "grain", null, () => get("effect.texture") === "none" ? "None" : cap(get("effect.texture")) + " · " + get("effect.texture_strength"), () => go("look", "l-texture"), { link: true }),
@@ -1334,7 +1344,7 @@ function buildLook(v) {
           h("span", { class: "d", style: "display:block" }, l.active ? "In use" : l.built_in ? "Comes with Focal" : "Tap to switch to it")),
         l.shortcut ? keycaps(l.shortcut) : null),
       h("button", { type: "button", class: "ibtn", "data-f": "more-" + l.name, "aria-label": "More for " + l.name, onclick: () => lookSheet(l.name) }, icon("more"))));
-    if (!rows.length) rows.push(h("p", { class: "hint", style: "padding:14px 16px" }, "A look is the blur, tint, texture, gradient, screens, app-wide focus and app strip, under a name. Set Focal up the way you like it, then save it to switch back in one tap."));
+    if (!looks().some(l => !l.built_in)) rows.push(h("p", { class: "hint", style: "padding:14px 16px" }, "A look is the blur, tint, texture, gradient, screens, app-wide focus and app strip, under a name. Set Focal up the way you like it, then save it to switch back in one tap."));
     rows.push(addRow("Save Current Look…", saveLookSheet, "save-look"));
     return rows;
   });
@@ -1618,7 +1628,7 @@ const KEYS = [..."abcdefghijklmnopqrstuvwxyz0123456789", ...Array.from({ length:
 const KEYCAP = { ...(WIN ? { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Win" } : { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" }), space: "Space", tab: "⇥", return: "↩", escape: "⎋", delete: "⌫", left: "←", right: "→", up: "↑", down: "↓",
   comma: ",", period: ".", minus: "-", equal: "=", slash: "/" };
 const KEYWORD = { ctrl: "Control", alt: WIN ? "Alt" : "Option", shift: "Shift", cmd: WIN ? "Windows" : "Command", comma: "Comma", period: "Period", minus: "Minus", equal: "Equals", slash: "Slash" };
-const SHORTCUTS = [["toggle", "Turn the blur on or off"], ["ignore_app", "Ignore the app in front"], ["settings", "Open settings"], ["pin", "Pin the window in front"], ["curtain", "Hide everything"]];
+const SHORTCUTS = [["toggle", "Turn the blur on or off"], ["ignore_app", "Ignore the app in front"], ["settings", "Open settings"], ["pin", "Pin the window in front"], ["curtain", "Hide everything"], ["present", "Presenter Mode on or off"]];
 function parseSpec(spec) {
   const parts = String(spec || "").toLowerCase().split("+").map(s => s.trim()).filter(Boolean);
   const norm = { control: "ctrl", opt: "alt", option: "alt", command: "cmd", super: "cmd", win: "cmd", windows: "cmd", enter: "return", esc: "escape", backspace: "delete", equals: "equal" };
@@ -1823,7 +1833,7 @@ function paintChrome() {
   power.disabled = !online;
   power.setAttribute("aria-pressed", String(!!st.enabled));
   power.classList.toggle("paused", online && st.enabled && st.state === "paused");
-  power.setAttribute("aria-label", !online ? `Blur, unavailable while your ${PC} can't be reached` : st.state === "paused" ? "Blur, on but paused" : "Blur");
+  power.setAttribute("aria-label", !online ? `Blur, unavailable while your ${PC} can't be reached` : st.presenting ? "Blur, kept on by Presenter Mode" : st.state === "paused" ? "Blur, on but paused" : "Blur");
   power.firstChild.replaceChildren(icon(online && st.enabled && st.state === "paused" ? "pause" : "power"));
   const locking = tab === "lock" && !!S.mac.lock;
   $("lockbar").hidden = !locking || !online;
@@ -1854,6 +1864,8 @@ function build() {
   for (const [id, label] of TABS) tabs.append(h("button", { type: "button", id: "tab-" + id, onclick: () => { go(id); $("title").focus({ preventScroll: true }); } }, icon(id), h("span", {}, label)));
   $("power").addEventListener("click", () => {
     if (!S) return;
+    // The blur stays on while presenting: say so, and change nothing.
+    if (S.status.presenting) return toast("Presenter Mode is on, so the blur stays on. Turn Presenter Mode off first.");
     S.status.enabled = !S.status.enabled;
     S.status.state = S.status.enabled ? "on" : "off";
     render();

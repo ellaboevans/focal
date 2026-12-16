@@ -35,9 +35,10 @@ use focal_core::looks;
 use focal_core::remote::{Request, Switch};
 use focal_core::settings::{self, Edge, Reveal, ScreenCorner, SettingsFile, Texture};
 use focal_core::shake::{Gestures, Sample};
-use focal_core::{Action, App, Bypass, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
+use focal_core::{Action, App, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
 
 use crate::barrier::Barrier;
+use crate::mc_cover::{self, McCover};
 use crate::displays::{self, Screen};
 use crate::guard::{self, Guard};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
@@ -169,6 +170,10 @@ struct Controller {
     /// that keeps its holes on the locked windows, and the settings file's
     /// newest text, held until the lock ends.
     barrier: Barrier,
+    /// Over Mission Control while presenting or under the curtain.
+    mc_cover: McCover,
+    /// Reads the window list every `MC_WATCH` while presenting or under the curtain.
+    mc_watch: Option<Retained<NSTimer>>,
     /// While a lock is on and a mouse button is down: keeps the holes on
     /// the locked windows as they are dragged or resized.
     follow_timer: Option<Retained<NSTimer>>,
@@ -262,8 +267,8 @@ struct DragWatch {
 }
 
 /// What the menu-bar item last showed: the status line, Launch at Login,
-/// the toggle's hotkey, the app in front, and the looks.
-type StatusShown = (String, bool, Option<String>, String, Vec<looks::Entry>);
+/// the hotkeys, the app in front, and the looks.
+type StatusShown = (String, bool, statusbar::Hints, String, Vec<looks::Entry>);
 
 thread_local! {
     static APP: RefCell<Option<Controller>> = const { RefCell::new(None) };
@@ -336,6 +341,10 @@ pub fn hotkey_pressed(action: HotkeyAction) {
         HotkeyAction::Pin => Command::TogglePinFocused,
         // One key up and down, with nothing to verify: it is not a lock.
         HotkeyAction::Curtain => Command::Curtain(Switch::Toggle),
+        HotkeyAction::Present => {
+            present_action(Switch::Toggle);
+            return;
+        }
         HotkeyAction::Look(i) => {
             let name = with(|c| c.engine.resolved().hotkeys.looks.get(i as usize).map(|(name, _)| name.clone()));
             match name {
@@ -357,6 +366,27 @@ pub fn hotkey_pressed(action: HotkeyAction) {
         },
     };
     send(command, Source::Hotkey);
+}
+
+/// Turn Presenter Mode on or off, now, or on the next main-queue turn if
+/// the controller is busy (a menu is tracking, say). From a hotkey, a
+/// menu or the panel: what was done, or why not, is said for VoiceOver.
+pub fn present_action(switch: Switch) {
+    let done = with(|c| {
+        match c.present(switch) {
+            Ok(Some(done)) => panel::announce(c.mtm, &format!("{done}.")),
+            Ok(None) => {}
+            Err(why) => {
+                log::info!("presenter mode: {why}");
+                objc2_app_kit::NSBeep();
+                panel::announce(c.mtm, &why);
+            }
+        }
+        c.update_status(true);
+    });
+    if done.is_none() {
+        DispatchQueue::main().exec_async(move || present_action(switch));
+    }
 }
 
 /// Switch to a look, or change the saved looks, now, or on the next
@@ -480,6 +510,11 @@ const CLOSED_EVERY: f64 = 1.0;
 /// after it closes (s); during a lock their frames are ignored meanwhile.
 /// The logs showed thumbnail frames 2 ms after it closed.
 const MC_SETTLE: f64 = 0.6;
+/// How often the window list is read while presenting or under the
+/// curtain, so Mission Control is covered soon after it opens: it draws
+/// every window sharp from its first frame. A read is 1 to 2 ms off the
+/// main thread (S2).
+const MC_WATCH: f64 = 0.05;
 
 pub fn status_item_clicked(secondary: bool) {
     let mtm = MainThreadMarker::new().expect("main thread");
@@ -712,6 +747,14 @@ fn accent() -> Rgb {
 impl Controller {
     fn handle(&mut self, command: Command, source: Source) {
         self.engine.tick(self.now());
+        // While presenting the blur stays on. Someone who pressed a key or
+        // a button hears why; a shake is only logged (the engine refuses it).
+        if let Some(why) = self.engine.presenting_refusal(&command)
+            && matches!(source, Source::Hotkey | Source::Menu)
+        {
+            objc2_app_kit::NSBeep();
+            panel::announce(self.mtm, why);
+        }
         if matches!(command, Command::Lock | Command::LockWindows(_)) && !self.engine.lock().locked() {
             // A lock nobody could end must not start: on a Mac with no
             // login password the system can't verify anyone.
@@ -1020,6 +1063,7 @@ impl Controller {
                     (HotkeyAction::Settings, h.settings),
                     (HotkeyAction::Pin, h.pin),
                     (HotkeyAction::Curtain, h.curtain),
+                    (HotkeyAction::Present, h.present),
                     (HotkeyAction::Lock, self.lock_hotkey(&h)),
                 ];
                 // Each look with a shortcut, by its place among them.
@@ -1044,6 +1088,7 @@ impl Controller {
             Action::VerifyOwner => owner::verify(owner_answered),
             Action::LockEnded(summary) => self.lock_ended(summary),
             Action::Curtain(up) => self.curtain_changed(up),
+            Action::Presenting(on) => self.presenting_changed(on),
             Action::Quit => {
                 self.barrier.take_down();
                 for d in &self.overlays {
@@ -1509,6 +1554,30 @@ impl Controller {
         panel::announce(self.mtm, "Unlocked.");
     }
 
+    /// Presenter Mode turned on or off. The settings just applied draw it;
+    /// this is the rest: the person's shortcut, if they chose one.
+    fn presenting_changed(&mut self, on: bool) {
+        log::info!("presenter mode {}", if on { "on" } else { "off" });
+        if on {
+            // A desktop clicked before doesn't keep the blur clear.
+            self.desktop_focus = None;
+        }
+        // The menu-bar icon gains or loses its mark, whatever else it says.
+        self.status_cache = None;
+        // Saved now, not after the usual short wait: the settings to go
+        // back to are in the file before anything else happens. (The engine
+        // has the new settings by the time it hands out this action.)
+        match self.file.write_all(self.engine.settings()) {
+            Ok(text) => self.written.saved(text),
+            Err(e) => log::error!("presenter mode: could not save settings: {e}"),
+        }
+        let when = if on { "presenting started" } else { "presenting ended" };
+        match focal_core::presenter::shortcut(self.engine.settings(), on) {
+            Some(name) => crate::shortcuts::run(name, when),
+            None => log::debug!("presenter mode: no shortcut to run ({when})"),
+        }
+    }
+
     /// The privacy curtain went up or came down. The plan draws it: up at
     /// once over everything, down with the usual fade. This is the rest.
     fn curtain_changed(&mut self, up: bool) {
@@ -1559,8 +1628,9 @@ impl Controller {
     fn render(&mut self) {
         let plan = self.engine.plan();
         self.follow_lock();
+        self.follow_mc_cover(&plan);
         let now = self.now();
-        if let Some(left) = self.no_window.wait(plan.bypass == Some(Bypass::NoFocusedWindow), now) {
+        if let Some(left) = self.no_window.wait(plan.no_window, now) {
             // Keep what is on screen; look again when the grace is over.
             if self.grace_timer.is_none() {
                 let block = RcBlock::new(|_t: NonNull<NSTimer>| {
@@ -1573,9 +1643,10 @@ impl Controller {
             }
             return;
         }
-        // During a lock and under the curtain the blur goes in front of
-        // every window (`below` is `None`), not behind them all.
-        overlay::set_on_top(self.engine.lock().locked() || plan.curtain);
+        // During a lock, under the curtain and while presenting with no
+        // window in use, the blur goes in front of every window (`below` is
+        // `None`), not behind them all.
+        overlay::set_on_top(self.engine.lock().locked() || plan.on_top);
         let cursor = sweeps(self.engine.settings());
         let mut sweep_started = false;
         for op in &plan.overlays {
@@ -1614,7 +1685,7 @@ impl Controller {
         let accent = accent();
         // During a lock and under the curtain the blur shows whether it was
         // on or not, on the other desktops too.
-        let active = if self.engine.lock().locked() || plan.curtain { plan.overlays.iter().any(|o| o.visible) } else { self.engine.active() };
+        let active = if self.engine.lock().locked() || plan.on_top { plan.overlays.iter().any(|o| o.visible) } else { self.engine.active() };
         for d in &mut self.overlays {
             if !active {
                 d.hide_others(now);
@@ -1777,6 +1848,7 @@ impl Controller {
             gradient: (s.gradient.edge != Edge::None).then_some(s.gradient.edge),
             toggle_hint: self.engine.resolved().hotkeys.toggle.map(|h| h.to_string()),
             curtain: status.curtain,
+            presenting: status.presenting,
             curtain_hint: self.engine.resolved().hotkeys.curtain.map(|h| h.to_string()),
             blur_unavailable: status.blur_unavailable,
             settings: s.clone(),
@@ -1806,6 +1878,12 @@ impl Controller {
     fn remote(&mut self, request: Request, source: Source) -> Result<serde_json::Value, String> {
         // `focal://quit` typed in a locked browser must do nothing (ADR-038).
         self.engine.lock().check_request(&request)?;
+        // `focal off` while presenting says why it did nothing.
+        if let Request::Command(command) = &request
+            && let Some(why) = self.engine.presenting_refusal(command)
+        {
+            return Err(why.into());
+        }
         match request {
             Request::Status => {}
             Request::Looks => {
@@ -1814,6 +1892,9 @@ impl Controller {
             }
             Request::Look(op) => {
                 self.look(&op)?;
+            }
+            Request::Present(switch) => {
+                self.present(switch)?;
             }
             Request::Command(Command::Lock) => {
                 self.handle(Command::Lock, source);
@@ -1872,6 +1953,24 @@ impl Controller {
         match action {
             PanelAction::Power => self.handle(Command::Toggle, Source::Menu),
             PanelAction::Curtain => self.handle(Command::Curtain(Switch::Toggle), Source::Menu),
+            PanelAction::Presenter => match self.present(Switch::Toggle) {
+                Ok(Some(done)) => panel::announce(self.mtm, &format!("{done}.")),
+                Ok(None) => {}
+                Err(why) => {
+                    objc2_app_kit::NSBeep();
+                    panel::announce(self.mtm, &why);
+                }
+            },
+            PanelAction::PresenterShortcut(start, name) => {
+                let name = focal_core::presenter::clean_shortcut_name(&name);
+                let mut view = self.editable();
+                let slot = if start { &mut view.presenter.start_shortcut } else { &mut view.presenter.end_shortcut };
+                if *slot == name {
+                    return;
+                }
+                *slot = name;
+                self.change_settings(view);
+            }
             PanelAction::IgnoreFront => self.handle(Command::ToggleIgnoreFrontmost, Source::Menu),
             // Shown outside the app's state: see `panel_action`.
             PanelAction::LooksMenu => return,
@@ -2202,6 +2301,15 @@ impl Controller {
         self.panel.update(&state);
     }
 
+    /// Turn Presenter Mode on or off (`focal_core::presenter`): a change to
+    /// the settings, applied now and saved shortly, with the settings from
+    /// before kept in them. `Ok(None)`: it was already as asked.
+    fn present(&mut self, switch: Switch) -> Result<Option<String>, String> {
+        let Some((s, r, done)) = controller::present(&self.engine, switch)? else { return Ok(None) };
+        self.apply_and_save(s, r);
+        Ok(Some(done))
+    }
+
     /// Switch to a saved look, or save, update, rename or delete one, or
     /// set its shortcut. Switching is a change to the settings like any
     /// other: applied now, saved shortly. `Ok`: what was done.
@@ -2286,16 +2394,20 @@ impl Controller {
         }
         let status = self.engine.status();
         let login = self.engine.settings().general.launch_at_login;
-        let hint = self.engine.resolved().hotkeys.toggle.map(|h| h.to_string());
+        let keys = &self.engine.resolved().hotkeys;
+        let hints = statusbar::Hints {
+            toggle: keys.toggle.map(|h| h.to_string()),
+            curtain: keys.curtain.map(|h| h.to_string()),
+            present: keys.present.map(|h| h.to_string()),
+        };
         let front = status.frontmost.as_ref().and_then(|a| a.name.clone()).unwrap_or_default();
         let listed = looks::entries(self.engine.settings(), status.look.as_deref());
-        let key = (focal_core::status::describe(&status), login, hint.clone(), front, listed.clone());
+        let key = (focal_core::status::describe(&status), login, hints.clone(), front, listed.clone());
         if self.status_cache.as_ref().map(|k| &k.0) != Some(&key.0) {
             log::info!("{}", key.0);
         }
         if force || self.status_cache.as_ref() != Some(&key) {
-            let curtain = self.engine.resolved().hotkeys.curtain.map(|h| h.to_string());
-            self.status.update(self.mtm, &status, login, hint, curtain, &listed);
+            self.status.update(self.mtm, &status, login, &hints, &listed);
             self.status_cache = Some(key);
         }
     }
@@ -2355,7 +2467,10 @@ impl Controller {
                     // the holes keep the last real frames (Mission Control
                     // doesn't move windows), and the blur stays hidden by
                     // the system meanwhile.
-                    if c.engine.lock().locked() && (c.mission_control || c.now() < c.mission_control_closed + MC_SETTLE) {
+                    // So too while presenting and under the curtain, where
+                    // the blur stays up under Mission Control's cover.
+                    let kept = c.engine.lock().locked() || c.engine.presenting() || c.engine.curtain();
+                    if kept && (c.mission_control || c.now() < c.mission_control_closed + MC_SETTLE) {
                         return false;
                     }
                     let locked = c.engine.lock().locked();
@@ -2602,7 +2717,8 @@ impl Controller {
     /// blur clears (F24); a click on a window gives focus back to windows.
     /// The hit test reads the window list, so it runs off the main thread.
     fn check_desktop_click(&mut self) {
-        if !self.engine.settings().gestures.reveal_desktop || !self.engine.enabled() {
+        // While presenting a desktop click doesn't clear the blur.
+        if !self.engine.settings().gestures.reveal_desktop || !self.engine.enabled() || self.engine.presenting() {
             return;
         }
         let p = NSEvent::mouseLocation();
@@ -2623,7 +2739,8 @@ impl Controller {
     /// its count until the button comes up. Global monitors don't see the
     /// events of a drag in progress, so this polls rather than listens.
     fn watch_for_drag(&mut self) {
-        if !self.engine.settings().gestures.hide_on_file_drag || !self.engine.enabled() {
+        // While presenting a drag doesn't hide the blur: nothing to watch.
+        if !self.engine.settings().gestures.hide_on_file_drag || !self.engine.enabled() || self.engine.presenting() {
             return;
         }
         if let Some(w) = self.drag_watch.take() {
@@ -2676,7 +2793,22 @@ impl Controller {
         self.request_observation();
     }
 
-    /// Pause the blur while Mission Control is open (`Suspension::MissionControl`).
+    /// Cover Mission Control while presenting or under the curtain
+    /// (`Plan::cover_mission_control`), and take the cover down after.
+    fn follow_mc_cover(&mut self, plan: &focal_core::Plan) {
+        if plan.cover_mission_control == self.mc_cover.is_up() {
+            return;
+        }
+        if plan.cover_mission_control {
+            let why = if plan.curtain { mc_cover::Why::Curtain } else { mc_cover::Why::Presenting };
+            self.mc_cover.show(self.mtm, &self.screens, &why);
+        } else {
+            self.mc_cover.hide();
+        }
+    }
+
+    /// Pause the blur while Mission Control is open (`Suspension::MissionControl`),
+    /// or cover it while presenting or under the curtain.
     fn follow_mission_control(&mut self, open: bool) {
         if std::mem::replace(&mut self.mission_control, open) == open {
             return;
@@ -2749,7 +2881,7 @@ impl Controller {
             self.handle(command, Source::Gesture);
         }
         let corner = self.engine.settings().gestures.corner_peek;
-        let command = if corner == ScreenCorner::Off || !self.engine.enabled() || self.engine.curtain() {
+        let command = if corner == ScreenCorner::Off || !self.engine.enabled() || self.engine.curtain() || self.engine.presenting() {
             self.corner.stop()
         } else {
             let displays: Vec<focal_core::Rect> = self.screens.iter().map(|s| s.cg_frame).collect();
@@ -2795,7 +2927,26 @@ impl Controller {
         if self.engine.lock().locked() {
             self.lock_tick();
         }
+        self.update_mc_watch();
         self.request_observation();
+    }
+
+    /// Watch for Mission Control often while presenting or under the
+    /// curtain (`MC_WATCH`); at the usual `TICK` otherwise.
+    fn update_mc_watch(&mut self) {
+        let want = (self.engine.presenting() || self.engine.curtain()) && !self.engine.lock().locked();
+        if want == self.mc_watch.is_some() {
+            return;
+        }
+        if let Some(t) = self.mc_watch.take() {
+            t.invalidate();
+        }
+        if want {
+            let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+                with(Controller::request_observation);
+            });
+            self.mc_watch = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(MC_WATCH, true, &block) });
+        }
     }
 
     /// Any environment change: hide now, rebuild once things settle (ADR-021).
@@ -2912,6 +3063,8 @@ pub fn run() {
         phone_timer: None,
         phone_names: std::collections::HashMap::new(),
         barrier: Barrier::new(),
+        mc_cover: McCover::new(),
+        mc_watch: None,
         follow_timer: None,
         held_settings: None,
         lock_choice: Vec::new(),

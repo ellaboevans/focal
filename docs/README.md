@@ -57,6 +57,7 @@ Prepared 5 December 2026. Research only: this folder contains no code, by reques
 | `11-testing-strategy.md` | How to test overlay/z-order/multi-monitor behaviour |
 | `12-sources.md` | Every source consulted, with notes on reliability |
 | `guest-lock-research.md` | Locking the computer to chosen windows: platform facts, threat model, design (Guest Lock, ADR-038) |
+| `screen-sharing-detection-research.md` | How an app could tell that the screen is being shared, on macOS 14+ and Windows 11: public and private signals, what other apps do (input for a later spike; Presenter Mode is a manual switch) |
 | `adr/` | **32 Architecture Decision Records** plus a template (index in `adr/README.md`) |
 
 ## Confidence labels used throughout

@@ -299,14 +299,17 @@ pub fn swatch_name(i: usize) -> Option<String> {
     PRESETS.get(i - 1).map(|(name, _)| (*name).to_string())
 }
 
-pub const SHORTCUTS: [&str; 5] = ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front", "Hide everything"];
+pub const SHORTCUTS: [&str; 6] =
+    ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front", "Hide everything", "Presenter Mode on or off"];
 
 pub fn shortcut_spec(s: &Settings, i: usize) -> &str {
-    [&s.hotkeys.toggle, &s.hotkeys.ignore_app, &s.hotkeys.settings, &s.hotkeys.pin, &s.hotkeys.curtain][i]
+    let h = &s.hotkeys;
+    [&h.toggle, &h.ignore_app, &h.settings, &h.pin, &h.curtain, &h.present][i]
 }
 
 pub fn set_shortcut(s: &mut Settings, i: usize, spec: String) {
-    *[&mut s.hotkeys.toggle, &mut s.hotkeys.ignore_app, &mut s.hotkeys.settings, &mut s.hotkeys.pin, &mut s.hotkeys.curtain][i] = spec;
+    let h = &mut s.hotkeys;
+    *[&mut h.toggle, &mut h.ignore_app, &mut h.settings, &mut h.pin, &mut h.curtain, &mut h.present][i] = spec;
 }
 
 /// A group's title: its name, or its apps' names joined.
@@ -653,6 +656,10 @@ pub struct More {
     lock_time: Segments,
     /// "Add a window…": the window menu drops from it.
     pub lock_picker: Option<Retained<Tile>>,
+    /// The Presenter Mode card: a shortcut to run as presenting starts,
+    /// and one for when it ends. Built once; the fields show the settings.
+    presenter_card: Card,
+    presenter_fields: [Retained<NSTextField>; 2],
     /// The phone card (ADR-037) is rebuilt when the phone remote changes.
     phone_card: Card,
     phone_shown: Option<PhonePanel>,
@@ -1046,6 +1053,64 @@ impl More {
         let lock_time = Segments::with_action(mtm, "Time limit", &TIME_LIMIT_NAMES, target, ROW_W, 30.0, sel!(lockTime:), 0);
         lock_card.view.addSubview(&lock_strength.track);
         lock_card.view.addSubview(&lock_time.track);
+        // Presenter Mode: what it does, and a shortcut from the Shortcuts
+        // app to run when presenting starts and when it ends.
+        let presenter_card = new_card("PRESENTER MODE");
+        subs.push(presenter_card.title.clone());
+        let presenter_fields = {
+            const NOTE: CGFloat = 50.0;
+            const ROW: CGFloat = 34.0;
+            const CAPTION: CGFloat = 34.0;
+            let h = CARD_PAD * 2.0 + NOTE + 2.0 * ROW + CAPTION;
+            presenter_card.view.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
+            let mut wrapped = |text: &str, top: CGFloat, height: CGFloat| {
+                let l = label(mtm, text, 12.0, unsafe { NSFontWeightRegular });
+                l.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByWordWrapping);
+                l.setMaximumNumberOfLines(3);
+                l.setFrame(rect(CARD_PAD, h - top - height, ROW_W, height));
+                presenter_card.view.addSubview(&l);
+                subs.push(l.clone());
+                l
+            };
+            wrapped(
+                "Makes the screen safe to share: a strong blur over every screen, with no peeking. Turning it off goes back to the settings from before.",
+                CARD_PAD,
+                NOTE - 6.0,
+            );
+            let mut field = |i: usize, name: &str| {
+                let top = CARD_PAD + NOTE + i as CGFloat * ROW;
+                let l = label(mtm, name, 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+                l.setFrame(rect(CARD_PAD, h - top - 23.0, 150.0, 19.0));
+                inks.push(l.clone());
+                ax::decorative(&l);
+                let f = NSTextField::initWithFrame(mtm.alloc(), rect(CARD_PAD + ROW_W - 150.0, h - top - 26.0, 150.0, 26.0));
+                f.setPlaceholderString(Some(ns_string!("Shortcut name")));
+                f.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightRegular })));
+                f.setBezeled(true);
+                f.setBezelStyle(objc2_app_kit::NSTextFieldBezelStyle::RoundedBezel);
+                f.setTag(i as isize);
+                f.setAccessibilityLabel(Some(&NSString::from_str(&format!("Shortcut to run {}", name.to_lowercase()))));
+                f.setAccessibilityHelp(Some(ns_string!("The name of a shortcut in the Shortcuts app. Leave it empty to run nothing.")));
+                // Return or clicking away saves it.
+                if let Some(c) = f.cell() {
+                    c.setSendsActionOnEndEditing(true);
+                }
+                unsafe {
+                    f.setTarget(Some(target));
+                    f.setAction(Some(sel!(presenterShortcut:)));
+                }
+                presenter_card.view.addSubview(&l);
+                presenter_card.view.addSubview(&f);
+                f
+            };
+            let fields = [field(0, "When presenting starts"), field(1, "When presenting ends")];
+            wrapped(
+                "Type the name of a shortcut from the Shortcuts app, to run each time. If it can't be run, Focal says so in its log and carries on.",
+                CARD_PAD + NOTE + 2.0 * ROW + 2.0,
+                CAPTION - 2.0,
+            );
+            fields
+        };
         // The phone remote: rows built in `show_phone`.
         let phone_card = new_card("PHONE");
         subs.push(phone_card.title.clone());
@@ -1064,6 +1129,8 @@ impl More {
                 doc.addSubview(&pins_card.view);
                 doc.addSubview(&lock_card.title);
                 doc.addSubview(&lock_card.view);
+                doc.addSubview(&presenter_card.title);
+                doc.addSubview(&presenter_card.view);
                 doc.addSubview(&phone_card.title);
                 doc.addSubview(&phone_card.view);
             }
@@ -1141,6 +1208,8 @@ impl More {
             lock_strength,
             lock_time,
             lock_picker: None,
+            presenter_card,
+            presenter_fields,
             phone_card,
             phone_shown: None,
             phone_rows: Vec::new(),
@@ -1156,13 +1225,13 @@ impl More {
     }
 
     /// Stack the cards top to bottom: the saved looks, the settings cards,
-    /// then ignored apps, app groups, pinned windows, Guest Lock and the
-    /// phone, then shortcuts and about.
+    /// then ignored apps, app groups, pinned windows, Guest Lock, Presenter
+    /// Mode and the phone, then shortcuts and about.
     fn layout(&self) {
         // Room above the first heading for its Reset chip, which stands a
         // little taller than the heading.
         let mut y = 10.0;
-        let lists = [&self.ignored_card, &self.groups_card, &self.pins_card, &self.lock_card, &self.phone_card];
+        let lists = [&self.ignored_card, &self.groups_card, &self.pins_card, &self.lock_card, &self.presenter_card, &self.phone_card];
         let order = std::iter::once(&self.looks_card).chain(self.cards.iter().take(6)).chain(lists).chain(self.cards.iter().skip(6));
         for c in order {
             c.title.setFrame(rect(PAD + 14.0, y, CARD_W - 28.0, 15.0));
@@ -2031,7 +2100,9 @@ impl More {
         let block = |i: usize, look: &Entry| LINE + if open == Some(i) { if look.built_in { ROW } else { 2.0 * ROW } } else { 0.0 } + GAP;
         let blocks: CGFloat = looks.iter().enumerate().map(|(i, l)| block(i, l)).sum();
         let error = self.look_error.clone().filter(|_| self.naming_look);
-        let h = CARD_PAD * 2.0 + if looks.is_empty() { HINT } else { blocks } + 28.0 + if error.is_some() { ERROR } else { 0.0 };
+        // With none saved yet, what a look is comes first, above Focal's own.
+        let none_saved = looks.iter().all(|l| l.built_in);
+        let h = CARD_PAD * 2.0 + if none_saved { HINT } else { 0.0 } + blocks + 28.0 + if error.is_some() { ERROR } else { 0.0 };
         card.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
         // Rows go top-down; the card is not flipped.
         let at = |top: CGFloat, height: CGFloat| h - top - height;
@@ -2052,7 +2123,7 @@ impl More {
             tl.setTextColor(Some(&p.ink));
             (t, tl)
         };
-        if looks.is_empty() {
+        if none_saved {
             let text = "A look is the blur, tint, texture, gradient, screens, app-wide focus and app strip, under a name. Set Focal up the way you like it, save that as a look, and switch between looks in one click.";
             let l = wrapped(text, rect(CARD_PAD, at(top, 62.0), ROW_W, 62.0), 4);
             l.setTextColor(Some(&p.sub));
@@ -2229,7 +2300,7 @@ impl More {
             for i in &self.icons {
                 i.setContentTintColor(Some(&p.ink));
             }
-            for c in self.cards.iter().chain([&self.looks_card, &self.ignored_card, &self.groups_card, &self.pins_card, &self.lock_card, &self.phone_card]) {
+            for c in self.cards.iter().chain([&self.looks_card, &self.ignored_card, &self.groups_card, &self.pins_card, &self.lock_card, &self.presenter_card, &self.phone_card]) {
                 super::paint(&c.view, &p.tile, &p.tile_edge);
             }
             self.lock_strength.paint(p);
@@ -2375,6 +2446,12 @@ impl More {
             self.show_phone(phone, p);
             self.phone_shown = Some(phone.clone());
         }
+        // The shortcut names, unless one is being typed.
+        for (f, name) in self.presenter_fields.iter().zip([&s.presenter.start_shortcut, &s.presenter.end_shortcut]) {
+            if f.currentEditor().is_none() && f.stringValue().to_string() != *name {
+                f.setStringValue(&NSString::from_str(name));
+            }
+        }
         let shown: LooksShown = (looks.to_vec(), self.open_look, self.naming_look, self.look_error.clone(), self.recording);
         if self.looks_shown.as_ref() != Some(&shown) && !self.naming() {
             self.show_looks(looks, p);
@@ -2440,6 +2517,9 @@ mod tests {
         set_shortcut(&mut s, 3, "ctrl+alt+cmd+k".into());
         assert_eq!(s.hotkeys.pin, "ctrl+alt+cmd+k");
         assert_eq!(shortcut_spec(&Settings::default(), 4), "ctrl+alt+cmd+h", "Hide everything");
+        assert_eq!(shortcut_spec(&Settings::default(), 5), "", "Presenter Mode: none to start with");
+        set_shortcut(&mut s, 5, "ctrl+alt+cmd+m".into());
+        assert_eq!(s.hotkeys.present, "ctrl+alt+cmd+m");
         set_shortcut(&mut s, 4, "ctrl+alt+cmd+y".into());
         assert_eq!(s.hotkeys.curtain, "ctrl+alt+cmd+y");
         assert_eq!(shortcut_text(""), "None");
