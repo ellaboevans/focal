@@ -337,6 +337,8 @@ slint::slint! {
         in-out property <int> look-renaming: -1;
         in-out property <bool> look-naming;
         in property <string> looks-note;
+        // PRESENTER MODE: on while the settings keep what to go back to.
+        in-out property <bool> presenting;
         // SHORTCUTS: the six in order, and which one is listening (-1: none).
         in property <[string]> shortcuts;
         in-out property <int> recording: -1;
@@ -386,6 +388,7 @@ slint::slint! {
         // "apply", "update", "delete", "rename", "save" or "clear-shortcut";
         // the look's place in the list (-1 for a new one); a name.
         callback look-op(string, int, string);
+        callback present-switched();
 
         property <[string]> pages: ["Look", "Saved looks", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Apps", "General", "Phone", "Guest Lock", "About"];
 
@@ -475,6 +478,17 @@ slint::slint! {
 
                     if root.page == 1: Page {
                         heading: "Saved looks";
+                        Card {
+                            title: "PRESENTER MODE";
+                            SwitchRow {
+                                title: "Presenter Mode";
+                                detail: root.presenting
+                                    ? "On: every screen is blurred and the blur stays on. Turn it off to put your settings back as they were"
+                                    : "Before you share your screen: a strong blur over every screen that nothing can turn off or peek behind. Your settings come back when you turn it off";
+                                checked <=> root.presenting;
+                                edited => { root.present-switched(); }
+                            }
+                        }
                         Card {
                             title: "SAVED LOOKS";
                             note: root.looks-note;
@@ -1236,6 +1250,20 @@ fn connect(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         }
     });
 
+    // Presenter Mode, as the tray menu turns it on and off. Whether the
+    // blur was on before is Focal's to record: this window can't see it.
+    let weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_present_switched(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let mut next = st.borrow().current.clone();
+        if !set_presenting(&mut next, ui.get_presenting()) {
+            return;
+        }
+        log::info!("presenter mode {} from the settings window", if ui.get_presenting() { "on" } else { "off" });
+        commit(&ui, &st, next);
+    });
+
     let weak = ui.as_weak();
     let st = state.clone();
     ui.on_choose_screen(move |i, on| {
@@ -1493,6 +1521,18 @@ fn look_rows(current: &Settings) -> Vec<LookView> {
         .collect()
 }
 
+/// Turn Presenter Mode on or off in `s`. `false`: it was already so.
+fn set_presenting(s: &mut Settings, on: bool) -> bool {
+    match (focal_core::presenter::on(s), on) {
+        (false, true) => focal_core::presenter::start(s, true),
+        (true, false) => {
+            focal_core::presenter::stop(s);
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// The name of the look at `index` in the list.
 fn look_name(current: &Settings, index: i32) -> Option<String> {
     let index = usize::try_from(index).ok()?;
@@ -1523,6 +1563,7 @@ fn run_look(ui: &SettingsWindow, state: &Rc<RefCell<State>>, op: &looks::Op) -> 
 }
 
 fn push(ui: &SettingsWindow, s: &State) {
+    ui.set_presenting(focal_core::presenter::on(&s.current));
     ui.set_looks(ModelRc::new(VecModel::from(look_rows(&s.current))));
     let view = s.current.editing_view(s.dark);
     let e = &view.effect;
@@ -2047,6 +2088,21 @@ mod tests {
         looks::run(&mut s, &looks::Op::Apply(presenting)).unwrap();
         assert!(focal_core::presenter::on(&s));
         assert_eq!(look_rows(&s)[0].detail, "In use · Built in");
+    }
+
+    #[test]
+    fn the_presenter_switch_puts_everything_back() {
+        let mut s = Settings::default();
+        s.effect.blur = 20;
+        s.general.app_strip = true;
+        let before = s.clone();
+        assert!(set_presenting(&mut s, true));
+        assert!(focal_core::presenter::on(&s) && s.effect.blur >= focal_core::presenter::MIN_BLUR && !s.general.app_strip);
+        assert!(!set_presenting(&mut s, true), "already on");
+        s.effect.tint_opacity = 50;
+        assert!(set_presenting(&mut s, false));
+        assert_eq!(s, before, "off puts back what was there, not what changed while presenting");
+        assert!(!set_presenting(&mut s, false), "already off");
     }
 
     #[test]

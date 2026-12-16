@@ -1,6 +1,6 @@
 # Detecting screen sharing automatically: research note
 
-Prepared 15 December 2026. Research only: no code was written or run for this note, so nothing in it has been tried on a Mac or a PC. Platform facts are from the sources in [Sources](#sources), marked `[M1]`, `[W1]` and so on; anything that could not be confirmed is in [Not confirmed](#not-confirmed). Automatic detection is **not** part of Presenter Mode yet: Presenter Mode is a manual switch (`crates/core/src/presenter.rs`), and this note is input for a later spike.
+Prepared 15 December 2026. Research only: no code was written or run for this note, so nothing in it has been tried on a Mac or a PC, apart from the Windows measurements added on 16 December ([Measured on Windows 11](#measured-on-windows-11)). Platform facts are from the sources in [Sources](#sources), marked `[M1]`, `[W1]` and so on; anything that could not be confirmed is in [Not confirmed](#not-confirmed). Automatic detection is **not** part of Presenter Mode yet: Presenter Mode is a manual switch (`crates/core/src/presenter.rs`), and this note is input for a later spike.
 
 **How far to trust it:** most of what is known here comes from other projects' code, issues and write-ups, not from Apple or Microsoft. A source marked † was seen only as a search result's summary: the page itself was not opened, so treat what it is cited for as a lead. The three sources the recommendations rest on ([M1], [W5], [A1]) were looked up a second time when the note was reviewed, and say what is reported here.
 
@@ -12,7 +12,7 @@ Prepared 15 December 2026. Research only: no code was written or run for this no
 
 - **Neither platform has a documented API that says "another app is capturing the screen".** No such call was found in ScreenCaptureKit or `Windows.Graphics.Capture`; developers asking Apple for one got no answer in the threads found [M4][M9][W4].
 - **macOS has a private flag that does exactly this, with no permission.** `CGSIsScreenWatcherPresent` (also exported as `SLSIsScreenWatcherPresent`) is what Catalyst's `UIScreen.isCaptured` is built on. Two open-source apps reported it working in 2026, one with Zoom sharing and one with a `screencapture` recording [M1][M2][M3]. It is private, and it cannot say which app is capturing.
-- **Windows keeps an undocumented record of capture sessions in the registry, readable without elevation.** The `graphicsCaptureProgrammatic` and `graphicsCaptureWithoutBorder` keys under `ConsentStore` hold a start and stop time per app; a stop time of zero means a capture is open [W5][W6]. Microsoft does not document this.
+- **Windows keeps an undocumented record of capture sessions in the registry, readable without elevation.** The `graphicsCaptureProgrammatic` and `graphicsCaptureWithoutBorder` keys under `ConsentStore` hold a start and stop time per app; a stop time of zero means a capture is open [W5][W6]. Microsoft does not document this. **On the one Windows 11 build measured (26300), they recorded neither a Meet share in Chrome nor a Snipping Tool recording** ([Measured on Windows 11](#measured-on-windows-11)).
 - **What is documented only covers mirroring and presentation settings**, not sharing in a call: `CGDisplayIsInMirrorSet` on the Mac [M10], `QueryDisplayConfig` and `SHQueryUserNotificationState` on Windows [W1][W2][W3].
 - **Camera or microphone in use is readable without permission on both platforms**, but it means "in a call", not "sharing" [M12][M13][W7].
 - **Recognising each meeting app by its windows works but is fragile**, and on the Mac the window titles it relies on need Screen Recording permission [M7][M14][W8].
@@ -21,7 +21,7 @@ Prepared 15 December 2026. Research only: no code was written or run for this no
 **What a spike should test first:**
 
 1. **Mac: the screen-watcher flag**, looked up with `dlsym` so a missing symbol just switches the feature off. It is the only signal found that covers sharing and recording with no prompt. The spike must measure false positives (DisplayLink, screenshot tools).
-2. **Windows: the `ConsentStore` capture keys**, watched with `RegNotifyChangeKeyValue`. Same reasons: one signal for many apps, no prompt, no elevation. The spike must handle the browser picker, which opens a capture before anything is shared [W5].
+2. **Windows: the `ConsentStore` capture keys**, watched with `RegNotifyChangeKeyValue`. Same reasons: one signal for many apps, no prompt, no elevation. The spike must handle the browser picker, which opens a capture before anything is shared [W5]. Measure first whether they record anything on current builds: on build 26300 they didn't; the share bar windows did ([Measured on Windows 11](#measured-on-windows-11)).
 3. **Both: the documented mirroring signal** (`CGDisplayIsInMirrorSet`, `QueryDisplayConfig`). It carries no private-API risk and covers projectors, which the first two may not.
 
 Camera or microphone in use is the fallback if either of the first two fails: public on the Mac, but a much weaker signal.
@@ -96,6 +96,24 @@ Notes:
 - **Capture sessions.** The Graphics Capture documentation describes the yellow border drawn around a captured item [W4]. The border is for the user; no documented call was found that lists sessions or reports the border. The separate `graphicsCaptureWithoutBorder` capability shows that apps can capture without it [W5].
 - **Do Not Disturb.** The WNF state is read with `NtQueryWnfStateData`; the name comes from reverse engineering, and a Microsoft Q&A answer uses the same undocumented route [W9]. `FocusSessionManager` is the documented API, but Microsoft warns that it may not be available even where Focus exists [W10].
 
+## Measured on Windows 11
+
+Measured on 16 December 2026 on one PC: Windows 11 26H2, build 26300, with the current Chrome and Snipping Tool. A watcher script compared, every 250 ms, the `ConsentStore` capture keys (both), the visible, uncloaked top-level windows (process, class, title) and `SHQueryUserNotificationState`, and logged each change with the time. It only read; it needed no elevation.
+
+| Test | Windows that appeared and went with it | Capture keys |
+|---|---|---|
+| Meet in Chrome, sharing the entire screen, about 4½ minutes | `chrome.exe`, class `Chrome_WidgetWin_1`, titled `meet.google.com is sharing your screen.`: shown as sharing started, gone as it stopped | No change |
+| Snipping Tool, recording the screen, about 40 seconds | `SnippingTool.exe`: `XamlWindow` titled `Recording toolbar`, and a `RecordingAreaIndicatorWindow`, for exactly the recording | No change |
+| Teams, Zoom, OBS, Edge; sharing one window or one tab | Not measured: Teams was skipped, Zoom and OBS aren't installed on that PC | Not measured |
+
+What it showed:
+
+- **The capture keys recorded neither capture.** Both keys exist, but their newest entries (Slack, Snipping Tool, Chrome) were from November. Neither the Meet share nor the recording added or updated an entry, and no stop time was ever zero. On this build they don't tell that a capture is open. They may record only some captures (perhaps an app's first, or one without the yellow border); that wasn't established. This differs from [W5] and [W6], so the keys need checking on other builds before a spike relies on them.
+- **Each app's own indicator window tracked its capture,** within the 250 ms poll at both ends: Chrome's bar, and Snipping Tool's toolbar and area indicator. Listing windows needs no permission on Windows. These signals are per app, and Chrome's title is localised [W6].
+- **`NarratorHelperWindow` (`svchost.exe`) is not a signal.** It came and went with Chrome's bar and Snipping Tool's toolbar, but also with Snipping Tool's selection overlay before any recording.
+- **`SHQueryUserNotificationState` doesn't see sharing.** It read "accepts notifications" through the share and the recording, and "busy" only for moments (0.4 to 4 s) while a full-screen overlay opened.
+- **Presenter Mode during the Meet share** (manual, as built): the viewer, on a phone, saw the whole screen with the window in use sharp and everything else blurred, across both screens as windows moved between them.
+
 ---
 
 ## Recognising each app
@@ -152,7 +170,8 @@ All of this comes from other projects' code and issues, not from the vendors. Ea
 - Whether a share toolbar can be recognised without titles, from owner, layer and bounds alone.
 - Where Windows presentation settings keep their on/off state in the registry. No source was found; `SHQueryUserNotificationState` is the documented way to read it.
 - Whether any public API lists Desktop Duplication clients. None was found; this is absence of evidence.
-- Whether Windows' `ConsentStore` capture keys exist and behave the same on every Windows 11 build. The sources are two third-party projects.
+- Whether Windows' `ConsentStore` capture keys record shares on any current Windows 11 build. The sources are two third-party projects; on build 26300 they recorded neither a Meet share nor a Snipping Tool recording ([Measured on Windows 11](#measured-on-windows-11)).
+- Which captures the `ConsentStore` capture keys do record, and when.
 - Whether `FocusSessionManager` works from an unpackaged Win32 process, and whether it reports Do Not Disturb or only Focus sessions.
 - Whether the macOS "notifications off when sharing" setting changes anything an app can read.
 - Whether `UIScreen.isCaptured` is deprecated. Apple's documentation data appeared to say so; it was not cross-checked.
