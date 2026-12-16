@@ -22,8 +22,9 @@
 | Open Settings | ⌃⌥⌘, | Ctrl+Alt+Shift+, |
 | Pin the window in front so it stays sharp (or unpin it) | ⌃⌥⌘P | Ctrl+Alt+Shift+P |
 | Guest Lock to the window in front (or unlock) | ⌃⌥⌘L | Ctrl+Alt+Shift+L |
+| Hide everything (or show it again) | ⌃⌥⌘H | Ctrl+Alt+Shift+H |
 
-You can change every shortcut in Settings › Shortcuts.
+You can change every shortcut in Settings › Shortcuts. Presenter Mode and each saved look can have a shortcut too; none is set by default.
 
 ## Features
 
@@ -38,6 +39,9 @@ You can change every shortcut in Settings › Shortcuts.
 - **Click the desktop to see it.** A click on bare desktop clears the blur until you pick a window again.
 - **Hides while you drag a file.** The blur fades out when a drag starts, so you can see where to drop, and comes back when you let go. On Windows this works for any drag that shows an image.
 - **Two windows, sharp.** Put apps in an **app group** so their front windows stay sharp together, or **pin** one window so it stays sharp whatever app you use, until you unpin it or quit Focal.
+- **Hide Everything.** One shortcut blurs the whole screen at once, the window you're using and pinned windows included, for when someone walks up behind you. The same shortcut, or **Show Everything** in the menu, brings it back; there's no password, as it isn't a lock. Peeking, shaking and clicking the desktop don't open it, and Focal always starts with it down. On the Mac the menu bar and the Dock stay above it; on Windows it also covers the taskbar and full-screen windows, but not Start, Alt+Tab, Task View or notifications.
+- **Presenter Mode.** One switch makes the screen safe to share. It applies the built-in look **Presenting** (a strong, fully opaque blur over the whole of every screen, no gradient, no list of apps) and keeps the window you're using sharp. While it's on, nothing uncovers the screen: Peek, shake, clicking the desktop, dragging a file and ignored apps leave the blur in place, and the blur can't be turned off. Turning Presenter Mode off puts back exactly the settings from before, even after a restart. It's in Focal's menu, the Mac's panel, Windows' Settings › Saved looks page, the phone and `focal present on`. On the Mac, Mission Control is covered while it's on, and a shortcut from the Shortcuts app can run as presenting starts and ends (More settings › Presenter Mode). Focal can't detect that a call app is sharing, so turn it on yourself.
+- **Saved looks.** Save the look under a name and switch between looks in one click. A look holds the blur, tint, texture, monochrome, gradient, the dark-mode look, which screens to blur, app-wide focus and the app strip; never ignored apps, groups, pins or shortcuts. Save and pick them from the **Looks** menu, More settings › Saved Looks (Mac) or Settings › Saved looks (Windows), the phone's Look tab, or `focal look`. Each can have a shortcut.
 - **Ignored apps.** Apps that turn the blur off while they're in front. Finder (Mac) and File Explorer (Windows) are ignored by default.
 - **Which screens.** With more than one screen, **Blur on** in Settings › Displays (More settings on the Mac) chooses where the blur goes: **All screens** (the default), **Screen in use** (only the screen with the window you're using; the blur follows you), or **I choose**, with a switch for each screen. Focal remembers your screens when you unplug them. Guest Lock always covers every screen.
 - **Apps behind the blur.** A small glass strip on the blur lists each app with a window behind it; click one to bring it forward. It lists apps rather than window previews, because previews would need Screen Recording access. Turn it off in Settings › Displays or with `focal app-strip off`.
@@ -88,6 +92,11 @@ focal screens active          # blur all screens, the screen in use, or the chos
 focal screen 2 off            # choose a screen by number, name or key (on, off, toggle)
 focal pin                     # keep the window in front sharp (unpin, pin toggle, unpin all)
 focal lock                    # Guest Lock to the window in front and the pinned windows
+focal curtain on              # hide everything (off, toggle)
+focal present on              # Presenter Mode (off, toggle)
+focal looks                   # the saved looks, as JSON
+focal look "Movie night"      # apply a look
+focal look save "Reading"     # save the current look (update, rename, delete, shortcut)
 focal phone on                # turn on control from your phone
 focal check-updates           # look for a new version now
 focal auto-updates off        # stop the daily update check

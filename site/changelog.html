@@ -335,7 +335,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
   <div class="wrap intro">
     <p class="eyebrow load" style="--d:0"><i aria-hidden="true"></i>Changelog</p>
     <h1 class="h1 load" style="--d:1">What's <span class="hl hl-v">new</span> in Focal.</h1>
-    <p class="lede load" style="--d:2">Every release, newest first. The current version is <b data-current-version>1.7.0</b>. Each release lists what changed and who helped, and the end of the page explains when and how releases are made.</p>
+    <p class="lede load" style="--d:2">Every release, newest first. The current version is <b data-current-version>1.8.0</b>. Each release lists what changed and who helped, and the end of the page explains when and how releases are made.</p>
     <section class="yours load" style="--d:3" id="yours" hidden aria-labelledby="yours-title">
       <span class="yours-dot" aria-hidden="true"></span>
       <div class="yours-text">
@@ -355,10 +355,32 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
            is-current off it, and update the version in the intro and the
            side card. -->
       <div class="releases">
-        <article class="release is-current" id="v1.7.0" data-version="1.7.0" data-date="15 December 2026" aria-labelledby="v1.7.0-title">
+        <article class="release is-current" id="v1.8.0" data-version="1.8.0" data-date="16 December 2026" aria-labelledby="v1.8.0-title">
+          <div class="rel-head">
+            <a class="version" href="#v1.8.0">1.8.0</a>
+            <span class="badge current">Current</span>
+            <time datetime="2026-12-16">16 December 2026</time>
+          </div>
+          <h2 class="rel-title" id="v1.8.0-title">Hide everything, saved looks and Presenter Mode</h2>
+          <p class="rel-summary">Hide the whole screen with one key, switch between looks you've saved, and share your screen without showing what's behind your window. On 1.5.0 or later, choose <b>Update to Focal 1.8.0…</b> in Focal's menu.</p>
+          <h4>New</h4>
+          <ul>
+            <li><b>Hide Everything.</b> One shortcut blurs the whole screen at once, the window you're using included, for when someone walks up behind you: <kbd>⌃⌥⌘H</kbd> on the Mac, <kbd>Ctrl+Alt+Shift+H</kbd> on Windows. The same shortcut brings it back, with no password. It's also in Focal's menu, on the phone's Focus tab and in the command line (<code>focal curtain on</code>). Peeking, shaking and clicking the desktop don't open it, and it's never saved: Focal always starts with it down.</li>
+            <li><b>Saved looks.</b> Save the blur, tint, texture, gradient, which screens to blur and app-wide focus under a name, such as "Reading" or "Movie night", and switch between them in one click. Find them in the <b>Looks</b> menu, More settings › Saved Looks on the Mac, Settings › Saved looks on Windows, and your phone's Look tab. Each look can have its own shortcut, and <code>focal look "Movie night"</code> applies one.</li>
+            <li><b>Presenter Mode.</b> One switch makes your screen safe to share: a strong blur over everything but the window you're using, on every screen, without the list of apps. While it's on, nothing uncovers the screen. Peek, shake, clicking the desktop, dragging a file and ignored apps all leave the blur in place, and the blur can't be turned off until Presenter Mode is. Turning it off puts back exactly the settings you had, even after a restart. It's in Focal's menu, on your phone and in the command line (<code>focal present on</code>), and you can give it a shortcut.</li>
+            <li><b>On the Mac,</b> Hide Everything and Presenter Mode each have a tile in the panel, and the menu-bar icon shows a small screen while you present. Mission Control, which would show every window sharp, is covered while either is on. Presenter Mode can also run a shortcut from the Shortcuts app when it starts or ends, to turn on Do Not Disturb, say (More settings › Presenter Mode).</li>
+            <li><b>On Windows,</b> Hide Everything also covers the taskbar and full-screen windows, while the tray menu stays usable to bring everything back. Presenter Mode has a switch on the Saved looks page in Settings.</li>
+          </ul>
+          <h4>Fixed</h4>
+          <ul>
+            <li>When a Guest Lock ends, the blur now fades out as it was, instead of turning weaker first.</li>
+          </ul>
+          <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.8.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.7.0...v1.8.0">Every change since 1.7.0</a></p>
+        </article>
+        <article class="release" id="v1.7.0" data-version="1.7.0" data-date="15 December 2026" aria-labelledby="v1.7.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.7.0">1.7.0</a>
-            <span class="badge current">Current</span>
+            <span class="badge current" hidden>Current</span>
             <time datetime="2026-12-15">15 December 2026</time>
           </div>
           <h2 class="rel-title" id="v1.7.0-title">Choose your screens, and a Guest Lock that holds the page</h2>
@@ -533,14 +555,15 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
         <div class="now">
           <img src="img/icon-256.png" width="48" height="48" alt="">
           <div>
-            <div class="now-version" data-current-version>1.7.0</div>
-            <div class="now-date" data-current-date>Released 15 December 2026</div>
+            <div class="now-version" data-current-version>1.8.0</div>
+            <div class="now-date" data-current-date>Released 16 December 2026</div>
           </div>
         </div>
       </div>
       <nav class="card" aria-label="Releases">
         <div class="card-label">Releases</div>
         <ul class="toc">
+          <li><a href="#v1.8.0"><span class="v">1.8.0</span><span>Hide everything, saved looks and Presenter Mode</span></a></li>
           <li><a href="#v1.7.0"><span class="v">1.7.0</span><span>Choose your screens, and a Guest Lock that holds the page</span></a></li>
           <li><a href="#v1.6.0"><span class="v">1.6.0</span><span>Guest Lock, and Focal from your phone</span></a></li>
           <li><a href="#v1.5.0"><span class="v">1.5.0</span><span>Focal updates itself</span></a></li>

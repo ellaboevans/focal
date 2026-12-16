@@ -48,6 +48,8 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 | 037 | Control from a phone on the same network, paired by QR code | Inputs | Real phones | Proposed (Mac built; partly supersedes 016) |
 | 038 | Guest Lock: a privacy lock for trusted guests, not a security boundary | Inputs / rendering | S11 (guest-lock) | Proposed (Mac Basic lock built; amends 003, 005, 009, 016, 037) |
 | 039 | Choose which screens Focal blurs | Product | — | Proposed |
+| 040 | A privacy curtain that hides everything with one shortcut | Product | — | Proposed |
+| 041 | Saved looks, named sets of the look settings | Product | — | Proposed |
 
 ## Decision map (how the ADRs relate)
 - **Foundation**: 001 → 002 → 019.
@@ -57,6 +59,7 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 - **Inputs**: 010, 011, 016, 018, 037 feed the command bus.
 - **Guest Lock**: 038, on 003 (overlays), 009 (permissions), 016 and 037 (commands refused during a lock), 033.
 - **Displays**: 039, on 013 (what stays sharp) and 038 (a lock blurs every screen).
+- **Privacy**: 040 (the curtain, drawn as 038 draws a lock with nothing locked), 041 (saved looks) and 027 (Presenter Mode, a built-in look).
 - **Cross-cutting**: 009, 020, 021, 024, 026, 027, 030, 031, 032.
 - **macOS UI**: 034, 035 (the strip follows 009 and 033).
 - **Delivery and legal**: 025, 029, 036 (updates; replaces part of 026).
