@@ -166,6 +166,8 @@ pub enum Request {
     Looks,
     /// Switch to a saved look, or save, update, rename or delete one.
     Look(crate::looks::Op),
+    /// Turn Presenter Mode on or off (`presenter`).
+    Present(Switch),
 }
 
 /// The longest peek a command can ask for.
@@ -210,6 +212,9 @@ pub fn parse(input: &str) -> Result<Request, String> {
         // Ending a lock is never a command: it needs the owner at the
         // system's own prompt (ADR-038).
         ["lock"] => Request::Command(Command::Lock),
+        // Presenter Mode: on its own, the shortcut's toggle.
+        ["present" | "presenter"] => Request::Present(Switch::Toggle),
+        ["present" | "presenter", s] => Request::Present(switch(s)?),
         // Saved looks. A name keeps its case and may be URL-encoded
         // (`look/Movie%20night`); several words are one name.
         ["looks"] => Request::Looks,
@@ -423,6 +428,10 @@ With no command, Focal starts. With one, it is sent to the running Focal.
   curtain on|off|toggle      hide everything at once: every screen, the
                              window in front and pinned ones too, whatever
                              the blur is doing; off shows it all again
+  present on|off|toggle      Presenter Mode: make the screen safe to share,
+                             with a strong blur over every screen and no
+                             peeking; off goes back to the settings from
+                             before
   looks                      the saved looks, as JSON
   look <name>                switch to a saved look: its blur, tint,
                              texture, gradient, screens, app-wide and
@@ -581,6 +590,11 @@ mod tests {
         assert_eq!(parse("curtain"), Ok(Request::Command(Command::Curtain(Switch::Toggle))));
         assert!(parse("curtain/half").is_err());
         assert!(parse("unlock").is_err(), "no command ends a lock");
+        assert_eq!(parse("focal://present/toggle"), Ok(Request::Present(Switch::Toggle)));
+        assert_eq!(parse("present/ON"), Ok(Request::Present(Switch::On)));
+        assert_eq!(parse("present/off"), Ok(Request::Present(Switch::Off)));
+        assert_eq!(parse("present"), Ok(Request::Present(Switch::Toggle)));
+        assert!(parse("present/maybe").is_err());
         assert_eq!(parse("looks"), Ok(Request::Looks));
         let look = |path: &str| match parse(path) {
             Ok(Request::Look(op)) => op,

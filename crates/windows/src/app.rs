@@ -14,7 +14,7 @@ use focal_core::remote::Request;
 use focal_core::settings::{Reveal, ScreenCorner};
 use focal_core::shake::{Gestures, Sample};
 use focal_core::settings::{self, SettingsFile};
-use focal_core::{Action, Bypass, Command, Engine, Snapshot, Source, Suspension, Target};
+use focal_core::{Action, Command, Engine, Snapshot, Source, Suspension, Target};
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Compositor;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -283,7 +283,7 @@ impl Controller {
             self.handle(command, Source::Gesture);
         }
         let corner = self.engine.settings().gestures.corner_peek;
-        let command = if corner == ScreenCorner::Off || !self.engine.enabled() || self.engine.curtain() {
+        let command = if corner == ScreenCorner::Off || !self.engine.enabled() || self.engine.curtain() || self.engine.presenting() {
             self.corner.stop()
         } else {
             let displays: Vec<focal_core::Rect> = displays::as_displays(&self.screens).into_iter().map(|d| d.frame).collect();
@@ -314,7 +314,8 @@ impl Controller {
     }
 
     fn watches_drags(&self) -> bool {
-        self.engine.settings().gestures.hide_on_file_drag && self.engine.enabled()
+        // While presenting a drag doesn't hide the blur: nothing to watch.
+        self.engine.settings().gestures.hide_on_file_drag && self.engine.enabled() && !self.engine.presenting()
     }
 
     /// Start, stop or change the rate of pointer sampling.
@@ -354,6 +355,17 @@ impl Controller {
             Action::LockStarted(strength) => self.lock_started(strength),
             Action::VerifyOwner => owner::verify(self.main, WM_OWNER),
             Action::LockEnded(summary) => self.lock_ended(summary),
+            // Presenter Mode turned on or off. The settings just applied draw
+            // it; they are saved now, not after the usual short wait, so the
+            // settings to go back to are in the file before anything else
+            // happens. (Windows has no Shortcuts app to run a shortcut in.)
+            Action::Presenting(on) => {
+                log::info!("presenter mode {}", if on { "on" } else { "off" });
+                match self.file.write_all(self.engine.settings()) {
+                    Ok(text) => self.written.saved(text),
+                    Err(e) => log::error!("presenter mode: could not save settings: {e}"),
+                }
+            }
             Action::Curtain(up) => {
                 unsafe {
                     if up {
@@ -422,7 +434,7 @@ impl Controller {
     fn render(&mut self) {
         let plan = self.engine.plan();
         let now = self.now();
-        if let Some(left) = self.no_window.wait(plan.bypass == Some(Bypass::NoFocusedWindow), now) {
+        if let Some(left) = self.no_window.wait(plan.no_window, now) {
             // Keep what is on screen; look again when the grace is over.
             if !self.grace_pending {
                 self.grace_pending = true;
@@ -432,7 +444,7 @@ impl Controller {
         }
         // During a lock and under the curtain, an overlay with no window to
         // go below goes in front of every window.
-        overlay::set_on_top(self.engine.lock().locked() || plan.curtain);
+        overlay::set_on_top(self.engine.lock().locked() || plan.on_top);
         // Under the curtain, in front of topmost windows too: the taskbar
         // and full-screen windows.
         overlay::set_curtain(plan.curtain);
@@ -650,7 +662,7 @@ impl Controller {
         if let Some(v) = &waiting {
             tip.push_str(&format!("\nFocal {v} is available: it's in the menu"));
         }
-        self.tray.update(tray::glyph(&status), waiting.is_some(), &tip);
+        self.tray.update(tray::glyph(&status), waiting.is_some(), status.presenting, &tip);
     }
 
     /// The tray menu for the state now.
@@ -666,13 +678,24 @@ impl Controller {
         vec![
             Item::Text(focal_core::status::describe(&status)),
             Item::Separator,
-            action(tray::ID_TOGGLE, toggle, true),
+            // Greyed while presenting: the blur stays on until it is off.
+            action(tray::ID_TOGGLE, toggle, m.toggle_enabled),
             self.looks_menu(&status),
             Item::Separator,
             action(tray::ID_IGNORE, m.ignore, m.ignore_enabled),
             action(tray::ID_PIN, m.pin, m.pin_enabled),
             action(tray::ID_UNPIN_ALL, m.unpin_all, m.unpin_all_enabled),
             Item::Separator,
+            // Ticked while it is on.
+            Item::Action {
+                id: tray::ID_PRESENTER,
+                label: match self.engine.resolved().hotkeys.present {
+                    Some(hk) => format!("{}\t{hk}", m.presenter),
+                    None => m.presenter,
+                },
+                enabled: m.presenter_enabled,
+                checked: m.presenter_on,
+            },
             action(
                 tray::ID_CURTAIN,
                 match self.engine.resolved().hotkeys.curtain {
@@ -717,23 +740,27 @@ impl Controller {
     /// which holds the settings.
     fn looks_menu(&self, status: &focal_core::Status) -> Item {
         let looks = focal_core::looks::entries(self.engine.settings(), status.look.as_deref());
-        let mut items: Vec<Item> = looks
-            .iter()
-            .enumerate()
-            .map(|(i, l)| {
-                let hint = l.shortcut.as_deref().and_then(|s| focal_core::hotkey::parse_hotkey(s).ok().flatten());
-                Item::Action {
-                    id: tray::ID_LOOKS + i as u32,
-                    label: match hint {
-                        Some(hk) => format!("{}\t{hk}", l.name),
-                        None => l.name.clone(),
-                    },
-                    enabled: true,
-                    checked: l.active,
-                }
-            })
-            .collect();
-        if items.is_empty() {
+        let mut items: Vec<Item> = Vec::new();
+        for (i, l) in looks.iter().enumerate() {
+            // Focal's own looks first, then a line, then the saved ones.
+            if i > 0 && looks[i - 1].built_in && !l.built_in {
+                items.push(Item::Separator);
+            }
+            let hint = l.shortcut.as_deref().and_then(|s| focal_core::hotkey::parse_hotkey(s).ok().flatten());
+            items.push(Item::Action {
+                id: tray::ID_LOOKS + i as u32,
+                label: match hint {
+                    Some(hk) => format!("{}\t{hk}", l.name),
+                    None => l.name.clone(),
+                },
+                enabled: true,
+                checked: l.active,
+            });
+        }
+        if looks.iter().all(|l| l.built_in) {
+            if !looks.is_empty() {
+                items.push(Item::Separator);
+            }
             items.push(Item::Text("No Saved Looks".into()));
         }
         items.push(Item::Separator);
@@ -756,6 +783,7 @@ impl Controller {
             tray::ID_LOCK => self.handle(Command::Lock, Source::Menu),
             tray::ID_SAVE_LOOK => open_settings(Some("looks")),
             tray::ID_CURTAIN => self.handle(Command::Curtain(focal_core::remote::Switch::Toggle), Source::Menu),
+            tray::ID_PRESENTER => self.present_quietly(focal_core::remote::Switch::Toggle),
             tray::ID_LOGIN => {
                 let next = !self.engine.settings().general.launch_at_login;
                 if let Err(e) = self.file.write_bool("general", "launch_at_login", next) {
@@ -1206,6 +1234,24 @@ impl Controller {
         Ok(done)
     }
 
+    /// Turn Presenter Mode on or off (`focal_core::presenter`): a change to
+    /// the settings, applied now and saved, with the settings from before
+    /// kept in them. `Ok(None)`: it was already as asked.
+    fn present(&mut self, switch: focal_core::remote::Switch) -> std::result::Result<Option<String>, String> {
+        let Some((s, r, done)) = controller::present(&self.engine, switch)? else { return Ok(None) };
+        self.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+        unsafe { SetTimer(Some(self.main), TIMER_SAVE, (SAVE_DELAY * 1000.0) as u32, None) };
+        Ok(Some(done))
+    }
+
+    /// Presenter Mode from a hotkey or the tray menu, where there is no
+    /// one to answer: why not goes to the log.
+    fn present_quietly(&mut self, switch: focal_core::remote::Switch) {
+        if let Err(why) = self.present(switch) {
+            log::info!("presenter mode: {why}");
+        }
+    }
+
     /// A look from a hotkey or the tray menu, where there is no one to
     /// answer: why not goes to the log.
     fn look_quietly(&mut self, op: &focal_core::looks::Op) {
@@ -1217,6 +1263,12 @@ impl Controller {
     /// A request from a URL or the command line (ADR-016). Replies with
     /// the state afterwards.
     fn remote(&mut self, request: Request, source: Source) -> std::result::Result<serde_json::Value, String> {
+        // `focal off` while presenting says why it did nothing.
+        if let Request::Command(command) = &request
+            && let Some(why) = self.engine.presenting_refusal(command)
+        {
+            return Err(why.into());
+        }
         match request {
             Request::Status => {}
             Request::Looks => {
@@ -1225,6 +1277,9 @@ impl Controller {
             }
             Request::Look(op) => {
                 self.look(&op)?;
+            }
+            Request::Present(switch) => {
+                self.present(switch)?;
             }
             // Reply first: quitting ends the process.
             Request::Command(Command::Quit) => unsafe {
@@ -1703,6 +1758,8 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 });
             } else if let Some(command) = hotkeys::command(wparam.0 as i32) {
                 with(|c| c.handle(command, Source::Hotkey));
+            } else if wparam.0 as i32 == hotkeys::PRESENT_ID {
+                with(|c| c.present_quietly(focal_core::remote::Switch::Toggle));
             } else if let Some(i) = hotkeys::look(wparam.0 as i32) {
                 // A saved look's shortcut: switch to it.
                 with(|c| {

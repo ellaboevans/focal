@@ -145,6 +145,9 @@ pub fn start_peek(engine: &Engine) -> Result<Command, String> {
     if engine.curtain() {
         return Err("everything is hidden; take the curtain down to see what's behind it".into());
     }
+    if engine.presenting() {
+        return Err("Presenter Mode is on, so peeking is off".into());
+    }
     if !engine.enabled() {
         return Err("the blur is off, so there is nothing to peek behind".into());
     }
@@ -161,12 +164,43 @@ pub fn look(engine: &Engine, op: &crate::looks::Op) -> Result<(Settings, Resolve
         return Err(crate::lock::REFUSAL.into());
     }
     let mut s = engine.settings().clone();
+    // Switching to "Presenting" turns Presenter Mode on (`looks::run`).
     let done = crate::looks::run(&mut s, op)?;
     let (r, warnings) = s.validate();
     for w in warnings {
         log::warn!("settings: {w}");
     }
     Ok((s, r, done))
+}
+
+/// Turn Presenter Mode on or off (`presenter`), from wherever it was
+/// asked: the settings after it, validated, ready for
+/// `Command::ApplySettings` and to be saved, and what was done, to say.
+/// `None`: it is already as asked. Turning it on keeps the settings from
+/// before in the settings themselves, so they are saved with it; turning
+/// it off puts exactly those back. Not during a guest lock, which holds
+/// every settings change.
+pub fn present(engine: &Engine, switch: Switch) -> Result<Option<(Settings, Resolved, String)>, String> {
+    if engine.lock().locked() {
+        return Err(crate::lock::REFUSAL.into());
+    }
+    let on = engine.presenting();
+    if switch.resolve(on) == on {
+        return Ok(None);
+    }
+    let mut s = engine.settings().clone();
+    let done = if on {
+        crate::presenter::stop(&mut s);
+        crate::presenter::SAID_OFF
+    } else {
+        crate::presenter::start(&mut s, engine.enabled());
+        crate::presenter::SAID_ON
+    };
+    let (r, warnings) = s.validate();
+    for w in warnings {
+        log::warn!("settings: {w}");
+    }
+    Ok(Some((s, r, done.to_string())))
 }
 
 /// The changelog, told which version is running. Focal makes no network
@@ -307,6 +341,8 @@ mod tests {
             pins: 0,
             locked: false,
             curtain: false,
+            presenting: false,
+            front_ignored: false,
             look: None,
             displays: Vec::new(),
             active_display: None,
@@ -462,6 +498,67 @@ mod tests {
         });
         engine.handle(Command::Lock, crate::command::Source::Hotkey);
         assert_eq!(look(&engine, &Op::Apply("Default".into())), Err(crate::lock::REFUSAL.to_string()));
+    }
+
+    #[test]
+    fn presenter_mode_is_a_settings_change_that_can_be_undone() {
+        use crate::looks::Op;
+        let (s, r, _) = settings::parse("[effect]\nblur = 30\ntint = \"red\"\n[general]\napp_strip = true\n").unwrap();
+        let original = s.clone();
+        let mut engine = Engine::new(s, r);
+        let apply = |engine: &mut Engine, s: Settings, r: Resolved| engine.handle(Command::ApplySettings(Box::new((s, r))), crate::command::Source::Menu);
+        assert_eq!(present(&engine, Switch::Off), Ok(None), "already off");
+        let (s, r, said) = present(&engine, Switch::Toggle).unwrap().unwrap();
+        assert_eq!(said, "Presenter Mode is on");
+        assert_eq!(apply(&mut engine, s, r), vec![crate::engine::Action::Presenting(true)]);
+        assert!(engine.presenting());
+        assert_eq!((engine.settings().effect.blur, engine.settings().effect.tint.as_str(), engine.settings().general.app_strip), (crate::presenter::MIN_BLUR, "red", false));
+        assert_eq!(present(&engine, Switch::On), Ok(None), "already on");
+        assert!(start_peek(&engine).unwrap_err().contains("Presenter Mode"));
+
+        // A change while presenting, then a look, change the settings in
+        // use only.
+        let (s, r, _) = look(&engine, &Op::Save("While presenting".into())).unwrap();
+        apply(&mut engine, s, r);
+        let mut s = engine.settings().clone();
+        s.effect.tint = "blue".into();
+        let (r, _) = s.validate();
+        apply(&mut engine, s, r);
+        let (s, r, said) = present(&engine, Switch::Off).unwrap().unwrap();
+        assert_eq!(said, "Presenter Mode is off");
+        assert_eq!(apply(&mut engine, s, r), vec![crate::engine::Action::Presenting(false)]);
+        let mut expected = original.clone();
+        expected.looks = engine.settings().looks.clone();
+        assert_eq!(engine.settings(), &expected, "as before, but for the look saved meanwhile");
+        assert_eq!(engine.settings().looks.len(), 1);
+
+        // Switching to the Presenting look is turning Presenter Mode on.
+        let (s, r, said) = look(&engine, &Op::Apply("presenting".into())).unwrap();
+        assert_eq!(said, "Presenter Mode is on");
+        assert_eq!(apply(&mut engine, s, r), vec![crate::engine::Action::Presenting(true)]);
+        assert_eq!(engine.status().look.as_deref(), Some("Presenting"));
+        // Picked again after a change: the look is put back; what was kept stays.
+        let mut s = engine.settings().clone();
+        s.effect.blur = 5;
+        let (r, _) = s.validate();
+        apply(&mut engine, s, r);
+        let (s, r, _) = look(&engine, &Op::Apply("Presenting".into())).unwrap();
+        assert!(apply(&mut engine, s, r).is_empty(), "still on: nothing started");
+        assert_eq!(engine.settings().effect.blur, crate::presenter::MIN_BLUR);
+        let (s, r, _) = present(&engine, Switch::Off).unwrap().unwrap();
+        apply(&mut engine, s, r);
+        assert_eq!(engine.settings(), &expected);
+
+        // A guest lock holds every settings change.
+        engine.allow_guest_lock();
+        engine.observe(crate::geometry::Snapshot {
+            displays: vec![crate::geometry::Display::new(1, crate::geometry::Rect::new(0.0, 0.0, 800.0, 600.0))],
+            windows: vec![crate::geometry::Window { id: 7, pid: 42, frame: crate::geometry::Rect::new(0.0, 0.0, 300.0, 200.0) }],
+            frontmost: Some(App { pid: 42, id: None, name: None }),
+            ..Default::default()
+        });
+        engine.handle(Command::Lock, crate::command::Source::Hotkey);
+        assert_eq!(present(&engine, Switch::On), Err(crate::lock::REFUSAL.to_string()));
     }
 
     #[test]

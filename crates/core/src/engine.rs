@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use crate::command::{Command, Source, Suspension};
 use crate::geometry::{App, Snapshot, WindowId};
 use crate::lock::{GuestLock, Strength, Summary};
-use crate::plan::{Bypass, Environment, Plan, plan_curtain, plan_locked, plan_locked_under, plan_with_pins};
+use crate::plan::{Bypass, Environment, Plan, plan_curtain, plan_locked, plan_locked_under, plan_presenting, plan_with_pins};
 use crate::settings::{Resolved, ResolvedHotkeys, Settings};
 
 /// Side effects the adapter must carry out.
@@ -35,6 +35,10 @@ pub enum Action {
     /// what to draw; this is for what goes with it (close the panel, keep
     /// the blur in front of new windows, tell VoiceOver).
     Curtain(bool),
+    /// Presenter Mode turned on (`true`) or off (`presenter`): the
+    /// settings applied say what to draw; this is for what goes with it
+    /// (run the person's shortcut, tell VoiceOver).
+    Presenting(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,8 +58,12 @@ pub struct Status {
     pub locked: bool,
     /// The privacy curtain is up: every display is covered.
     pub curtain: bool,
-    /// The look in use: the one whose values the settings match exactly
-    /// (`looks::active`), if any.
+    /// Presenter Mode is on (`presenter`).
+    pub presenting: bool,
+    /// The app in front is on the ignore list (while presenting it is
+    /// blurred around all the same).
+    pub front_ignored: bool,
+    /// The look in use (`looks::active`), if any.
     pub look: Option<String>,
     /// The connected screens, and the one with the window in use.
     pub displays: Vec<crate::geometry::Display>,
@@ -103,7 +111,9 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(settings: Settings, resolved: Resolved) -> Self {
-        let enabled = settings.general.start_enabled;
+        // Started while presenting (the file says so): the blur is on,
+        // whatever "blur when Focal starts" says.
+        let enabled = settings.general.start_enabled || crate::presenter::on(&settings);
         Self {
             settings,
             resolved,
@@ -221,6 +231,20 @@ impl Engine {
         self.curtain
     }
 
+    /// Whether Presenter Mode is on (`presenter`). It lives in the
+    /// settings, so it is still on after a restart.
+    pub fn presenting(&self) -> bool {
+        crate::presenter::on(&self.settings)
+    }
+
+    /// Why `command` is refused while presenting, if it is: turning the
+    /// blur off (a shake, the toggle hotkey, the menu, the panel, a URL,
+    /// the command line, a phone). The blur stays on until Presenter Mode
+    /// is turned off. The adapter says why where someone asked.
+    pub fn presenting_refusal(&self, command: &Command) -> Option<&'static str> {
+        (self.presenting() && matches!(command, Command::Off | Command::Toggle)).then_some(crate::presenter::BLUR_STAYS_ON)
+    }
+
     pub fn observe(&mut self, snapshot: Snapshot) {
         self.snapshot = snapshot;
     }
@@ -254,10 +278,8 @@ impl Engine {
         let dark = self.settings.dark_look_in_use(self.environment.dark);
         let view = dark.then(|| self.settings.editing_view(true));
         let dark_resolved = dark.then(|| Resolved { tint: self.resolved.dark_tint, ..self.resolved.clone() });
-        let (settings, resolved) = match (&view, &dark_resolved) {
-            (Some(v), Some(r)) => (v, r),
-            _ => (&self.settings, &self.resolved),
-        };
+        let settings = view.as_ref().unwrap_or(&self.settings);
+        let resolved = dark_resolved.as_ref().unwrap_or(&self.resolved);
         let mut p = if self.lock.locked() {
             // Guest Lock (ADR-038): the blur shows whether it was on or not,
             // whatever is in front, until the displays can't be drawn on.
@@ -292,7 +314,12 @@ impl Engine {
             plan_curtain(settings, resolved, &self.snapshot, !paused)
         } else {
             let pins: Vec<WindowId> = self.pins.iter().map(|(id, _)| *id).collect();
-            plan_with_pins(settings, resolved, &self.snapshot, &pins, self.active())
+            if self.presenting() {
+                // Nothing lets the screen behind the blur show.
+                plan_presenting(settings, resolved, &self.snapshot, &pins, self.active())
+            } else {
+                plan_with_pins(settings, resolved, &self.snapshot, &pins, self.active())
+            }
         };
         p.effect = self.environment.adapt(p.effect);
         p
@@ -309,6 +336,8 @@ impl Engine {
             pins: self.pins.len(),
             locked: self.lock.locked(),
             curtain: self.curtain,
+            presenting: self.presenting(),
+            front_ignored: self.snapshot.frontmost.as_ref().and_then(|a| a.id.as_deref()).is_some_and(|id| self.settings.is_ignored(id)),
             look: crate::looks::active(&self.settings),
             displays: self.snapshot.displays.clone(),
             active_display: self.snapshot.focused_window().and_then(|w| self.snapshot.display_of(w)),
@@ -321,6 +350,10 @@ impl Engine {
             other => log::debug!("command {other:?} from {source:?}"),
         }
         if let Err(why) = self.lock.check_command(&command, source) {
+            log::info!("command from {source:?} refused: {why}");
+            return Vec::new();
+        }
+        if let Some(why) = self.presenting_refusal(&command) {
             log::info!("command from {source:?} refused: {why}");
             return Vec::new();
         }
@@ -404,7 +437,7 @@ impl Engine {
             Command::Unpin(id) => self.pins.retain(|(p, _)| *p != id),
             Command::UnpinAll => self.pins.clear(),
             Command::ApplySettings(new) => {
-                let (settings, resolved) = *new;
+                let (mut settings, resolved) = *new;
                 let mut actions = Vec::new();
                 if resolved.hotkeys != self.resolved.hotkeys {
                     actions.push(Action::RegisterHotkeys(resolved.hotkeys.clone()));
@@ -412,13 +445,41 @@ impl Engine {
                 if settings.general.launch_at_login != self.settings.general.launch_at_login {
                     actions.push(Action::SetLaunchAtLogin(settings.general.launch_at_login));
                 }
+                // Presenter Mode turned on or off (it lives in the
+                // settings). On: the blur comes on, and a peek in progress
+                // ends. Off: the blur goes back to how it was before.
+                match (&self.settings.presenter.before, crate::presenter::on(&settings)) {
+                    (None, true) => {
+                        // Whether the blur was on before is the engine's to
+                        // say: settings made elsewhere (Windows' Settings
+                        // window, a hand edit) can't know. The adapter saves
+                        // this at once.
+                        if let Some(before) = &mut settings.presenter.before {
+                            before.enabled = self.enabled;
+                        }
+                        self.enabled = true;
+                        // Nothing left showing what is behind the blur: a
+                        // peek or a file drag in progress ends.
+                        for s in [Suspension::Peek, Suspension::CornerPeek, Suspension::FileDrag] {
+                            self.suspensions.remove(&s);
+                        }
+                        actions.push(Action::Presenting(true));
+                    }
+                    (Some(before), false) => {
+                        self.enabled = before.enabled;
+                        actions.push(Action::Presenting(false));
+                    }
+                    _ => {}
+                }
                 self.settings = settings;
                 self.resolved = resolved;
                 return actions;
             }
             // Peeking only makes sense while the blur is on, and never
-            // behind the curtain.
-            Command::Suspend(Suspension::Peek | Suspension::CornerPeek) if !self.enabled || self.curtain => {}
+            // behind the curtain or while presenting.
+            Command::Suspend(Suspension::Peek | Suspension::CornerPeek) if !self.enabled || self.curtain || self.presenting() => {}
+            // While presenting a file drag doesn't hide the blur.
+            Command::Suspend(Suspension::FileDrag) if self.presenting() => {}
             Command::Suspend(reason) => {
                 self.suspensions.insert(reason);
             }
@@ -909,6 +970,148 @@ mod tests {
         e.handle(Command::SystemLocked, Source::System);
         e.handle(Command::OwnerSignedIn, Source::System);
         assert_eq!(e.handle(Command::Curtain(Switch::Toggle), Source::Hotkey), vec![Action::Curtain(true)]);
+    }
+
+    /// Turn Presenter Mode on or off the way the adapters do.
+    fn present(e: &mut Engine, on: bool) -> Vec<Action> {
+        let mut s = e.settings().clone();
+        if on {
+            crate::presenter::start(&mut s, e.enabled());
+        } else {
+            crate::presenter::stop(&mut s);
+        }
+        let (r, _) = s.validate();
+        e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu)
+    }
+
+    #[test]
+    fn presenter_mode_turns_the_blur_on_and_puts_it_back() {
+        let mut e = engine();
+        e.handle(Command::Off, Source::Menu);
+        assert!(!e.presenting() && !e.status().presenting);
+        assert_eq!(present(&mut e, true), vec![Action::Presenting(true)]);
+        assert!(e.presenting() && e.status().presenting && e.enabled(), "one switch: the blur comes on");
+        assert!(e.plan().overlays[0].visible);
+        assert_eq!(e.plan().effect.blur_radius, crate::plan::blur_radius(crate::presenter::MIN_BLUR));
+        assert_eq!(e.status().look.as_deref(), Some("Presenting"));
+        // Any other settings change while presenting says nothing.
+        let mut s = e.settings().clone();
+        s.effect.blur = 90;
+        let (r, _) = s.validate();
+        assert!(e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu).is_empty());
+        assert_eq!(present(&mut e, false), vec![Action::Presenting(false)]);
+        assert!(!e.presenting() && !e.enabled(), "off again, as it was");
+        assert_eq!(e.settings().effect.blur, Settings::default().effect.blur);
+        // With the blur on before, it stays on after.
+        e.handle(Command::On, Source::Menu);
+        present(&mut e, true);
+        present(&mut e, false);
+        assert!(e.enabled());
+    }
+
+    #[test]
+    fn nothing_shows_behind_the_blur_while_presenting() {
+        let mut e = engine();
+        e.handle(Command::Suspend(Suspension::Peek), Source::Gesture);
+        present(&mut e, true);
+        assert!(e.status().suspended.is_empty(), "a peek in progress ends");
+        for s in [Suspension::Peek, Suspension::CornerPeek] {
+            e.handle(Command::Suspend(s), Source::Gesture);
+        }
+        assert!(e.status().suspended.is_empty() && e.plan().overlays[0].visible, "no peeking");
+        // A click on the desktop doesn't clear the blur.
+        let mut snap = e.snapshot().clone();
+        snap.desktop_focus = Some(crate::desktop::DesktopFocus::new(42, Some(7), 0.0));
+        e.observe(snap);
+        assert!(e.settings().gestures.reveal_desktop, "the setting itself is left alone");
+        assert_eq!(e.plan().bypass, None);
+        assert!(e.plan().overlays[0].visible);
+        // Off: both work again.
+        present(&mut e, false);
+        assert_eq!(e.plan().bypass, Some(Bypass::Desktop));
+        e.handle(Command::Suspend(Suspension::Peek), Source::Gesture);
+        assert_eq!(e.status().suspended, vec![Suspension::Peek]);
+    }
+
+    #[test]
+    fn the_blur_cant_be_turned_off_while_presenting_from_anywhere() {
+        let mut e = engine();
+        present(&mut e, true);
+        let sources = [Source::Gesture, Source::Hotkey, Source::Menu, Source::Url, Source::Cli, Source::Phone];
+        for source in sources {
+            for command in [Command::Off, Command::Toggle] {
+                assert_eq!(e.presenting_refusal(&command), Some(crate::presenter::BLUR_STAYS_ON));
+                assert!(e.handle(command.clone(), source).is_empty());
+                assert!(e.enabled() && e.plan().overlays[0].visible, "{command:?} from {source:?}");
+            }
+        }
+        assert_eq!(e.presenting_refusal(&Command::On), None, "on is fine");
+        e.handle(Command::On, Source::Cli);
+        assert_eq!(e.presenting_refusal(&Command::TogglePinFocused), None, "only turning the blur off is held");
+        // Off again, it works as before.
+        present(&mut e, false);
+        assert_eq!(e.presenting_refusal(&Command::Toggle), None);
+        e.handle(Command::Toggle, Source::Gesture);
+        assert!(!e.enabled(), "a shake turns the blur off again");
+    }
+
+    #[test]
+    fn a_file_drag_or_an_ignored_app_doesnt_uncover_the_screen_while_presenting() {
+        let mut e = engine();
+        e.handle(Command::ToggleIgnoreFrontmost, Source::Menu);
+        assert!(e.status().front_ignored);
+        assert_eq!(e.plan().bypass, Some(Bypass::IgnoredApp("com.example.editor".into())));
+        e.handle(Command::Suspend(Suspension::FileDrag), Source::System);
+        present(&mut e, true);
+        assert!(e.status().suspended.is_empty(), "a drag in progress no longer hides it");
+        assert_eq!(e.plan().bypass, None, "the ignored editor in front is blurred around");
+        assert!(e.plan().overlays[0].visible && e.status().front_ignored);
+        e.handle(Command::Suspend(Suspension::FileDrag), Source::System);
+        assert!(e.status().suspended.is_empty() && e.plan().overlays[0].visible, "a new drag doesn't hide it");
+        e.handle(Command::Resume(Suspension::FileDrag), Source::System);
+        // The desktop clicked: Finder in front, with no window.
+        let mut snap = e.snapshot().clone();
+        snap.frontmost = Some(App { pid: 99, id: Some("com.apple.finder".into()), name: Some("Finder".into()) });
+        snap.desktop_focus = Some(crate::desktop::DesktopFocus::new(99, None, 0.0));
+        e.observe(snap);
+        let p = e.plan();
+        assert!(p.on_top && p.overlays[0].visible && p.overlays[0].below.is_none(), "everything covered");
+        present(&mut e, false);
+        assert!(!e.plan().overlays[0].visible, "off: the desktop click clears the blur again");
+        e.handle(Command::Suspend(Suspension::FileDrag), Source::System);
+        assert_eq!(e.status().suspended, vec![Suspension::FileDrag], "and a drag hides it again");
+    }
+
+    #[test]
+    fn presenting_turned_on_elsewhere_still_goes_back_to_the_blur_as_it_was() {
+        // Windows' Settings window picks "Presenting" in a process of its
+        // own, which can't know the blur is off here.
+        let mut e = engine();
+        e.handle(Command::Off, Source::Menu);
+        let mut s = e.settings().clone();
+        crate::looks::run(&mut s, &crate::looks::Op::Apply("Presenting".into())).unwrap();
+        assert_eq!(s.presenter.before.as_ref().map(|b| b.enabled), Some(true), "it guessed on");
+        let (r, _) = s.validate();
+        assert_eq!(e.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile), vec![Action::Presenting(true)]);
+        assert_eq!(e.settings().presenter.before.as_ref().map(|b| b.enabled), Some(false), "the engine knows better");
+        assert!(e.enabled());
+        assert_eq!(present(&mut e, false), vec![Action::Presenting(false)]);
+        assert!(!e.enabled(), "off again, as it was");
+    }
+
+    #[test]
+    fn started_while_presenting_it_is_still_presenting() {
+        // What a restart reads from the file: presenting, and
+        // "blur when Focal starts" off.
+        let mut s = Settings::default();
+        s.general.start_enabled = false;
+        crate::presenter::start(&mut s, false);
+        let (r, _) = s.validate();
+        let mut e = Engine::new(s, r);
+        assert!(e.presenting() && e.enabled(), "the blur is on while presenting, whatever the start setting");
+        assert_eq!(present(&mut e, false), vec![Action::Presenting(false)]);
+        assert!(!e.enabled(), "and off again after, as it was before");
+        assert_eq!(e.settings(), &{ let mut d = Settings::default(); d.general.start_enabled = false; d });
     }
 
     #[test]

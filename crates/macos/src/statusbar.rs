@@ -69,6 +69,11 @@ define_class!(
             app::new_look();
         }
 
+        #[unsafe(method(present:))]
+        fn present(&self, _sender: Option<&AnyObject>) {
+            app::present_action(focal_core::remote::Switch::Toggle);
+        }
+
         #[unsafe(method(curtain:))]
         fn curtain(&self, _sender: Option<&AnyObject>) {
             app::dispatch(Command::Curtain(focal_core::remote::Switch::Toggle));
@@ -110,6 +115,15 @@ impl Target {
     }
 }
 
+/// How Focal's hotkeys read in the menu ("⌃⌥⌘F"), for those that are set:
+/// the blur's toggle, the privacy curtain's and Presenter Mode's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Hints {
+    pub toggle: Option<String>,
+    pub curtain: Option<String>,
+    pub present: Option<String>,
+}
+
 pub struct StatusBar {
     item: Retained<NSStatusItem>,
     menu: Retained<NSMenu>,
@@ -121,38 +135,54 @@ pub struct StatusBar {
     pin: Retained<NSMenuItem>,
     unpin_all: Retained<NSMenuItem>,
     curtain: Retained<NSMenuItem>,
+    /// "Presenter Mode", ticked while it is on.
+    presenter: Retained<NSMenuItem>,
     lock: Retained<NSMenuItem>,
     login: Retained<NSMenuItem>,
     updates: Retained<NSMenuItem>,
-    /// The iris glyph: on, off, paused (`assets/icon/make_icons.py`).
-    glyphs: [Option<Retained<NSImage>>; 3],
-    /// The same with a dot: an update is waiting (see `updater`).
-    badged: [Option<Retained<NSImage>>; 3],
+    /// The iris glyph: on, off, paused (`assets/icon/make_icons.py`), plain
+    /// and with each mix of its two marks (see [`marked`]): a dot (an
+    /// update is waiting, see `updater`) and a screen (Presenter Mode is
+    /// on). By `usize::from(dot) + 2 * usize::from(screen)`.
+    glyphs: [[Option<Retained<NSImage>>; 3]; 4],
     _target: Retained<Target>,
 }
 
-/// `image` with a dot at its top right, cut clear of the glyph, as a
-/// template like it: an update is waiting.
-fn with_dot(image: &NSImage) -> Retained<NSImage> {
+/// `image` with small marks in its corners, each cut clear of the glyph,
+/// as a template like it. `dot`: a dot at the top right, an update is
+/// waiting. `screen`: a small screen at the bottom right, Presenter Mode
+/// is on (a different shape in a different corner, so the two can't be
+/// taken for each other, and both can show).
+fn marked(image: &NSImage, dot: bool, screen: bool) -> Retained<NSImage> {
     let size = image.size();
     let image = image.retain();
     let draw = block2::RcBlock::new(move |bounds: NSRect| -> Bool {
         image.drawInRect(bounds);
-        let d = 7.0;
-        let dot = NSRect::new(NSPoint::new(bounds.size.width - d, bounds.size.height - d), NSSize::new(d, d));
-        let ring = NSRect::new(NSPoint::new(dot.origin.x - 1.5, dot.origin.y - 1.5), NSSize::new(d + 3.0, d + 3.0));
-        if let Some(ctx) = NSGraphicsContext::currentContext() {
-            ctx.setCompositingOperation(NSCompositingOperation::Clear);
-            NSBezierPath::bezierPathWithOvalInRect(ring).fill();
-            ctx.setCompositingOperation(NSCompositingOperation::SourceOver);
+        // Clear a margin round `shape`, then fill it.
+        let stamp = |shape: NSRect, radius: f64| {
+            let ring = NSRect::new(NSPoint::new(shape.origin.x - 1.5, shape.origin.y - 1.5), NSSize::new(shape.size.width + 3.0, shape.size.height + 3.0));
+            if let Some(ctx) = NSGraphicsContext::currentContext() {
+                ctx.setCompositingOperation(NSCompositingOperation::Clear);
+                NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(ring, radius + 1.5, radius + 1.5).fill();
+                ctx.setCompositingOperation(NSCompositingOperation::SourceOver);
+            }
+            NSColor::blackColor().setFill();
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(shape, radius, radius).fill();
+        };
+        if dot {
+            let d = 7.0;
+            stamp(NSRect::new(NSPoint::new(bounds.size.width - d, bounds.size.height - d), NSSize::new(d, d)), d / 2.0);
         }
-        NSColor::blackColor().setFill();
-        NSBezierPath::bezierPathWithOvalInRect(dot).fill();
+        if screen {
+            // A screen: wider than tall, with squarer corners than the dot.
+            let (w, h) = (9.0, 6.5);
+            stamp(NSRect::new(NSPoint::new(bounds.size.width - w, 0.0), NSSize::new(w, h)), 1.5);
+        }
         Bool::YES
     });
-    let badged = NSImage::imageWithSize_flipped_drawingHandler(size, false, &draw);
-    badged.setTemplate(true);
-    badged
+    let marked = NSImage::imageWithSize_flipped_drawingHandler(size, false, &draw);
+    marked.setTemplate(true);
+    marked
 }
 
 /// An 18 pt template image from a 36 px PNG drawn for @2x.
@@ -197,6 +227,10 @@ impl StatusBar {
         let ignore = item(mtm, "Ignore App", Some(sel!(ignore:)), &target);
         let pin = item(mtm, "Pin This Window", Some(sel!(pin:)), &target);
         let unpin_all = item(mtm, "Unpin All Windows", Some(sel!(unpinAll:)), &target);
+        let presenter = item(mtm, "Presenter Mode", Some(sel!(present:)), &target);
+        presenter.setToolTip(Some(ns_string!(
+            "Makes the screen safe to share: a strong blur over every screen, with no peeking. Turning it off goes back to the settings from before."
+        )));
         let curtain = item(mtm, "Hide Everything", Some(sel!(curtain:)), &target);
         curtain.setToolTip(Some(ns_string!(
             "Blurs every screen at once, the window in front and pinned windows too. The same shortcut shows everything again; nothing to unlock."
@@ -211,38 +245,32 @@ impl StatusBar {
         let updates = item(mtm, "Check for Updates…", Some(sel!(checkUpdates:)), &target);
         updates.setToolTip(Some(ns_string!("Looks for a newer version of Focal")));
         let quit = item(mtm, "Quit Focal", Some(sel!(quit:)), &target);
-        for (i, mi) in [&state, &toggle, &looks, &ignore, &pin, &unpin_all, &curtain, &lock, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
-            if matches!(i, 1 | 3 | 6 | 8 | 10) {
+        for (i, mi) in [&state, &toggle, &looks, &presenter, &ignore, &pin, &unpin_all, &curtain, &lock, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
+            if matches!(i, 1 | 4 | 7 | 9 | 11) {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }
             menu.addItem(mi);
         }
-        let glyphs = [
+        let plain = [
             glyph(mtm, include_bytes!("../assets/menubar-on.png")),
             glyph(mtm, include_bytes!("../assets/menubar-off.png")),
             glyph(mtm, include_bytes!("../assets/menubar-paused.png")),
         ];
-        let badged = glyphs.each_ref().map(|g| g.as_deref().map(with_dot));
-        Self { item: status_item, menu, state, toggle, looks, ignore, pin, unpin_all, curtain, lock, login, updates, glyphs, badged, _target: target }
+        let with = |dot: bool, screen: bool| plain.each_ref().map(|g| g.as_deref().map(|g| marked(g, dot, screen)));
+        let glyphs = [plain.clone(), with(true, false), with(false, true), with(true, true)];
+        Self { item: status_item, menu, state, toggle, looks, ignore, pin, unpin_all, curtain, presenter, lock, login, updates, glyphs, _target: target }
     }
 
-    /// Refresh the icon, tooltip and menu titles. The hints: how the
-    /// toggle and curtain hotkeys read ("⌃⌥⌘F"), if set. `looks`: every
-    /// look, with the one in use, for the Looks menu.
-    pub fn update(
-        &self,
-        mtm: MainThreadMarker,
-        status: &Status,
-        launch_at_login: bool,
-        toggle_hint: Option<String>,
-        curtain_hint: Option<String>,
-        looks: &[focal_core::looks::Entry],
-    ) {
+    /// Refresh the icon, tooltip and menu titles. `looks`: every look,
+    /// with the one in use, for the Looks menu.
+    pub fn update(&self, mtm: MainThreadMarker, status: &Status, launch_at_login: bool, hints: &Hints, looks: &[focal_core::looks::Entry]) {
+        let (toggle_hint, curtain_hint, present_hint) = (&hints.toggle, &hints.curtain, &hints.present);
         let text = describe(status);
         // Under the curtain everything is blurred: the icon says so.
         let active = status.curtain || (status.enabled && status.suspended.is_empty() && status.bypass.is_none());
         let waiting = crate::updater::waiting();
-        let glyphs = if waiting.is_some() { &self.badged } else { &self.glyphs };
+        // A dot: an update is waiting. A small screen: Presenter Mode is on.
+        let glyphs = &self.glyphs[usize::from(waiting.is_some()) + 2 * usize::from(status.presenting)];
         let glyph = match (status.enabled || status.curtain, active) {
             (false, _) => &glyphs[1],
             (true, true) => &glyphs[0],
@@ -283,6 +311,8 @@ impl StatusBar {
             None => m.toggle,
         };
         self.toggle.setTitle(&NSString::from_str(&toggle));
+        // Greyed while presenting: the blur stays on until Presenter Mode is off.
+        self.toggle.setEnabled(m.toggle_enabled);
         // Looks: each one, ticked if the settings match it, then "Save
         // Current Look…". Not during a guest lock, which holds the settings.
         let menu = crate::panel::looks_menu(mtm, looks, &self._target, sel!(look:), sel!(saveLook:));
@@ -294,6 +324,15 @@ impl StatusBar {
         self.pin.setEnabled(m.pin_enabled);
         self.unpin_all.setTitle(&NSString::from_str(&m.unpin_all));
         self.unpin_all.setEnabled(m.unpin_all_enabled);
+        // Ticked while it is on. Not during a guest lock, which holds the
+        // settings.
+        let presenter = match &present_hint {
+            Some(hk) => format!("{}    {hk}", m.presenter),
+            None => m.presenter,
+        };
+        self.presenter.setTitle(&NSString::from_str(&presenter));
+        self.presenter.setState(if m.presenter_on { NSControlStateValueOn } else { NSControlStateValueOff });
+        self.presenter.setEnabled(m.presenter_enabled);
         let curtain = match &curtain_hint {
             Some(hk) => format!("{}    {hk}", m.curtain),
             None => m.curtain,
