@@ -10,6 +10,16 @@
     <description>New versions of Focal for the Mac</description>
     <language>en</language>
     <item>
+      <title>Focal 1.8.0</title>
+      <pubDate>Wed, 16 Dec 2026 21:19:42 GMT</pubDate>
+      <sparkle:version>275.1797453627</sparkle:version>
+      <sparkle:shortVersionString>1.8.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://tryfocal.elabo.me/changelog</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[<h2>Hide everything, saved looks and Presenter Mode</h2> <p>Hide the whole screen with one key, switch between looks you've saved, and share your screen without showing what's behind your window. On 1.5.0 or later, choose <b>Update to Focal 1.8.0…</b> in Focal's menu.</p> <h4>New</h4> <ul> <li><b>Hide Everything.</b> One shortcut blurs the whole screen at once, the window you're using included, for when someone walks up behind you: ⌃⌥⌘H on the Mac, Ctrl+Alt+Shift+H on Windows. The same shortcut brings it back, with no password. It's also in Focal's menu, on the phone's Focus tab and in the command line (<code>focal curtain on</code>). Peeking, shaking and clicking the desktop don't open it, and it's never saved: Focal always starts with it down.</li> <li><b>Saved looks.</b> Save the blur, tint, texture, gradient, which screens to blur and app-wide focus under a name, such as "Reading" or "Movie night", and switch between them in one click. Find them in the <b>Looks</b> menu, More settings › Saved Looks on the Mac, Settings › Saved looks on Windows, and your phone's Look tab. Each look can have its own shortcut, and <code>focal look "Movie night"</code> applies one.</li> <li><b>Presenter Mode.</b> One switch makes your screen safe to share: a strong blur over everything but the window you're using, on every screen, without the list of apps. While it's on, nothing uncovers the screen. Peek, shake, clicking the desktop, dragging a file and ignored apps all leave the blur in place, and the blur can't be turned off until Presenter Mode is. Turning it off puts back exactly the settings you had, even after a restart. It's in Focal's menu, on your phone and in the command line (<code>focal present on</code>), and you can give it a shortcut.</li> <li><b>On the Mac,</b> Hide Everything and Presenter Mode each have a tile in the panel, and the menu-bar icon shows a small screen while you present. Mission Control, which would show every window sharp, is covered while either is on. Presenter Mode can also run a shortcut from the Shortcuts app when it starts or ends, to turn on Do Not Disturb, say (More settings › Presenter Mode).</li> </ul> <h4>Fixed</h4> <ul> <li>When a Guest Lock ends, the blur now fades out as it was, instead of turning weaker first.</li> </ul>]]></description>
+      <enclosure url="https://github.com/ellaboevans/focal/releases/download/v1.8.0/Focal.dmg" length="8103047" type="application/octet-stream" sparkle:edSignature="s16X8qVVn7BYjm0raUa059eq6BCJzoPZP+oLI2D6tcU17/g1OYC5P7zrvgCVDb2IicClzN3UZvGD8LVgtHnIBg=="/>
+    </item>
+    <item>
       <title>Focal 1.7.0</title>
       <pubDate>Tue, 15 Dec 2026 15:31:41 GMT</pubDate>
       <sparkle:version>252.1797347873</sparkle:version>
