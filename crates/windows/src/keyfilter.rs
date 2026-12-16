@@ -13,6 +13,11 @@
 //! - the slowest call took 3.7 ms; Windows removes a hook that takes
 //!   about a second, without a word, so the hook only looks at the key.
 //!
+//! While presenting or under the privacy curtain it runs too, for one
+//! shortcut only: Win+Tab, since Task View shows every window sharp above
+//! the blur, and the shell draws it above windows that stay on top, so no
+//! overlay can cover it (`set_task_view`).
+//!
 //! Plain typing (no Ctrl, Alt or Win) is never looked at, and no key is
 //! ever logged. A window running as administrator, in front, gets its keys
 //! without the hook seeing them (UIPI): a lock never starts on one.
@@ -38,6 +43,13 @@ const WIN: u8 = 8;
 static MODS: AtomicU8 = AtomicU8::new(0);
 /// The filter's thread, while it runs (0: off).
 static THREAD: AtomicU32 = AtomicU32::new(0);
+/// A Strict lock is on: every shortcut `windows_drops` names goes.
+static STRICT: AtomicBool = AtomicBool::new(false);
+/// Presenting or under the curtain: Win+Tab goes (`set_task_view`).
+static TASK_VIEW: AtomicBool = AtomicBool::new(false);
+/// Win+Tab was dropped while the Windows key was down: it goes up after
+/// the mask, or Windows would take it as a press of it alone and open Start.
+static MASK_WIN: AtomicBool = AtomicBool::new(false);
 /// A locked browser is in front: its ways off the page go too
 /// (`focal_core::lock::windows_browser_drops`). Set by the watchdog.
 static BROWSER: AtomicBool = AtomicBool::new(false);
@@ -51,9 +63,41 @@ const BROWSER_KEYS: [VIRTUAL_KEY; 4] = [VK_F1, VK_F6, VK_F10, VK_F12];
 /// press of it, and Start stays shut.
 const MASK: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
-/// Start filtering. False if Windows refused the hook (the lock is then
-/// Basic: the watchdog still sends back what the keys bring forward).
+/// Start filtering for a Strict lock. False if Windows refused the hook
+/// (the lock is then Basic: the watchdog still sends back what the keys
+/// bring forward).
 pub fn start() -> bool {
+    let on = run();
+    STRICT.store(on, Relaxed);
+    if on {
+        log::info!("guest lock: keyboard filter on");
+    }
+    on
+}
+
+/// Drop Win+Tab, or stop, as presenting or the curtain starts or ends
+/// (nothing if it already is). Task View can still open from the taskbar
+/// or a touchpad swipe: the app closes it as it comes to the front.
+pub fn set_task_view(on: bool) {
+    if TASK_VIEW.load(Relaxed) == on {
+        return;
+    }
+    if on {
+        // Set even if the hook can't start (said in the log): it is tried
+        // again as the mode next starts, and Task View is closed either way.
+        TASK_VIEW.store(true, Relaxed);
+        if run() {
+            log::info!("Win+Tab is blocked while presenting or under the curtain");
+        }
+    } else {
+        TASK_VIEW.store(false, Relaxed);
+        log::info!("Win+Tab works again");
+        stop_unless_needed();
+    }
+}
+
+/// Start the hook's thread, if it isn't running. False if it can't.
+fn run() -> bool {
     if THREAD.load(Relaxed) != 0 {
         return true;
     }
@@ -73,17 +117,16 @@ pub fn start() -> bool {
         let _ = UnhookWindowsHookEx(hook);
     });
     if let Err(e) = spawned {
-        log::warn!("guest lock: the keyboard filter's thread could not start ({e})");
+        log::warn!("the keyboard filter's thread could not start ({e})");
         return false;
     }
     match rx.recv() {
         Ok(Ok(thread)) => {
             THREAD.store(thread, Relaxed);
-            log::info!("guest lock: keyboard filter on");
             true
         }
         Ok(Err(e)) => {
-            log::warn!("guest lock: Windows refused the keyboard filter ({e})");
+            log::warn!("Windows refused the keyboard filter ({e})");
             false
         }
         Err(_) => false,
@@ -95,15 +138,27 @@ pub fn set_browser(on: bool) {
     BROWSER.store(on, Relaxed);
 }
 
-/// Stop filtering (nothing if it isn't on).
+/// Stop filtering for the lock (nothing if it isn't on). Win+Tab stays
+/// blocked if presenting or the curtain still wants it.
 pub fn stop() {
     BROWSER.store(false, Relaxed);
+    if STRICT.swap(false, Relaxed) {
+        log::info!("guest lock: keyboard filter off");
+    }
+    stop_unless_needed();
+}
+
+/// End the hook's thread if neither a lock nor Win+Tab needs it.
+fn stop_unless_needed() {
+    if STRICT.load(Relaxed) || TASK_VIEW.load(Relaxed) {
+        return;
+    }
+    MASK_WIN.store(false, Relaxed);
     let thread = THREAD.swap(0, Relaxed);
     if thread != 0 {
         unsafe {
             let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
         }
-        log::info!("guest lock: keyboard filter off");
     }
 }
 
@@ -146,6 +201,9 @@ fn drop_key(k: &KBDLLHOOKSTRUCT, msg: u32) -> bool {
             MODS.fetch_and(!bit, Relaxed);
         }
     }
+    if !STRICT.load(Relaxed) {
+        return drop_win_tab(vk, bit, down);
+    }
     let browser = BROWSER.load(Relaxed);
     // The Windows key alone opens Start; Alt alone, in a browser, takes
     // the keyboard to its menu. Each goes up after the mask instead.
@@ -178,6 +236,24 @@ fn drop_key(k: &KBDLLHOOKSTRUCT, msg: u32) -> bool {
                     && ((ctrl && matches!(vk, VK_PRIOR | VK_NEXT)) || (alt && vk == VK_HOME) || (ctrl && mods & SHIFT != 0 && vk == VK_DELETE)))
         }
     }
+}
+
+/// Outside a Strict lock (presenting, or the curtain): only Win+Tab goes.
+/// The Windows key it was pressed with goes up after the mask, so Start
+/// doesn't open in its place.
+fn drop_win_tab(vk: VIRTUAL_KEY, bit: u8, down: bool) -> bool {
+    if bit == WIN {
+        if down || !MASK_WIN.swap(false, Relaxed) {
+            return false;
+        }
+        send(&[(MASK, true), (MASK, false), (vk, false)]);
+        return true;
+    }
+    if vk == VK_TAB && TASK_VIEW.load(Relaxed) && MODS.load(Relaxed) & WIN != 0 {
+        MASK_WIN.store(true, Relaxed);
+        return true;
+    }
+    false
 }
 
 fn modifier(vk: VIRTUAL_KEY) -> u8 {
