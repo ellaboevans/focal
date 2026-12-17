@@ -2,8 +2,21 @@
 
 > What's new in each version of Focal, newest first. The page: https://tryfocal.elabo.me/changelog
 
-The current version is 1.8.0. From 1.5.0, Focal updates itself:
+The current version is 1.8.1. From 1.5.0, Focal updates itself:
 choose **Update to Focal x.y.z…** in its menu when the icon shows a dot.
+
+## 1.8.1: A steadier blur
+
+Released 17 December 2026.
+
+The blur now appears in place, with no shake. On 1.5.0 or later, choose **Update to Focal 1.8.1…** in Focal's menu.
+
+### Fixed
+
+- The blur no longer shakes before it settles when it turns on or moves to another window. The system's window animation was playing across the whole screen; Focal's windows now appear without it.
+- **On Windows,** switching windows no longer makes the blur dip and come back lighter for a moment. The blur stays put, and the window you left blurs gradually.
+
+[Release on GitHub](https://github.com/ellaboevans/focal/releases/tag/v1.8.1) · [Every change since 1.8.0](https://github.com/ellaboevans/focal/compare/v1.8.0...v1.8.1)
 
 ## 1.8.0: Hide everything, saved looks and Presenter Mode
 

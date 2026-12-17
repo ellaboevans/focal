@@ -335,7 +335,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
   <div class="wrap intro">
     <p class="eyebrow load" style="--d:0"><i aria-hidden="true"></i>Changelog</p>
     <h1 class="h1 load" style="--d:1">What's <span class="hl hl-v">new</span> in Focal.</h1>
-    <p class="lede load" style="--d:2">Every release, newest first. The current version is <b data-current-version>1.8.0</b>. Each release lists what changed and who helped, and the end of the page explains when and how releases are made.</p>
+    <p class="lede load" style="--d:2">Every release, newest first. The current version is <b data-current-version>1.8.1</b>. Each release lists what changed and who helped, and the end of the page explains when and how releases are made.</p>
     <section class="yours load" style="--d:3" id="yours" hidden aria-labelledby="yours-title">
       <span class="yours-dot" aria-hidden="true"></span>
       <div class="yours-text">
@@ -355,10 +355,25 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
            is-current off it, and update the version in the intro and the
            side card. -->
       <div class="releases">
-        <article class="release is-current" id="v1.8.0" data-version="1.8.0" data-date="16 December 2026" aria-labelledby="v1.8.0-title">
+        <article class="release is-current" id="v1.8.1" data-version="1.8.1" data-date="17 December 2026" aria-labelledby="v1.8.1-title">
+          <div class="rel-head">
+            <a class="version" href="#v1.8.1">1.8.1</a>
+            <span class="badge current">Current</span>
+            <time datetime="2026-12-17">17 December 2026</time>
+          </div>
+          <h2 class="rel-title" id="v1.8.1-title">A steadier blur</h2>
+          <p class="rel-summary">The blur now appears in place, with no shake. On 1.5.0 or later, choose <b>Update to Focal 1.8.1…</b> in Focal's menu.</p>
+          <h4>Fixed</h4>
+          <ul>
+            <li>The blur no longer shakes before it settles when it turns on or moves to another window. The system's window animation was playing across the whole screen; Focal's windows now appear without it.</li>
+            <li><b>On Windows,</b> switching windows no longer makes the blur dip and come back lighter for a moment. The blur stays put, and the window you left blurs gradually.</li>
+          </ul>
+          <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.8.1">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.8.0...v1.8.1">Every change since 1.8.0</a></p>
+        </article>
+        <article class="release" id="v1.8.0" data-version="1.8.0" data-date="16 December 2026" aria-labelledby="v1.8.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.8.0">1.8.0</a>
-            <span class="badge current">Current</span>
+            <span class="badge current" hidden>Current</span>
             <time datetime="2026-12-16">16 December 2026</time>
           </div>
           <h2 class="rel-title" id="v1.8.0-title">Hide everything, saved looks and Presenter Mode</h2>
@@ -555,14 +570,15 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
         <div class="now">
           <img src="img/icon-256.png" width="48" height="48" alt="">
           <div>
-            <div class="now-version" data-current-version>1.8.0</div>
-            <div class="now-date" data-current-date>Released 16 December 2026</div>
+            <div class="now-version" data-current-version>1.8.1</div>
+            <div class="now-date" data-current-date>Released 17 December 2026</div>
           </div>
         </div>
       </div>
       <nav class="card" aria-label="Releases">
         <div class="card-label">Releases</div>
         <ul class="toc">
+          <li><a href="#v1.8.1"><span class="v">1.8.1</span><span>A steadier blur</span></a></li>
           <li><a href="#v1.8.0"><span class="v">1.8.0</span><span>Hide everything, saved looks and Presenter Mode</span></a></li>
           <li><a href="#v1.7.0"><span class="v">1.7.0</span><span>Choose your screens, and a Guest Lock that holds the page</span></a></li>
           <li><a href="#v1.6.0"><span class="v">1.6.0</span><span>Guest Lock, and Focal from your phone</span></a></li>
