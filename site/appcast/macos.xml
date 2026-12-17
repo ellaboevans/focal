@@ -10,6 +10,16 @@
     <description>New versions of Focal for the Mac</description>
     <language>en</language>
     <item>
+      <title>Focal 1.8.1</title>
+      <pubDate>Thu, 17 Dec 2026 06:20:51 GMT</pubDate>
+      <sparkle:version>283.1797488048</sparkle:version>
+      <sparkle:shortVersionString>1.8.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://tryfocal.elabo.me/changelog</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[<h2>A steadier blur</h2> <p>The blur now appears in place, with no shake. On 1.5.0 or later, choose <b>Update to Focal 1.8.1…</b> in Focal's menu.</p> <h4>Fixed</h4> <ul> <li>The blur no longer shakes before it settles when it turns on or moves to another window. The system's window animation was playing across the whole screen; Focal's windows now appear without it.</li> </ul>]]></description>
+      <enclosure url="https://github.com/ellaboevans/focal/releases/download/v1.8.1/Focal.dmg" length="8106118" type="application/octet-stream" sparkle:edSignature="leKIQQxAjuLxbDica6ft7xHDlX5w4uVKk1zFy6LnbcOoQDsA2iBXSdvYRuoaKHZ+kZGKsmZ4pp8oYTat3He+Bg=="/>
+    </item>
+    <item>
       <title>Focal 1.8.0</title>
       <pubDate>Wed, 16 Dec 2026 21:19:42 GMT</pubDate>
       <sparkle:version>275.1797453627</sparkle:version>
