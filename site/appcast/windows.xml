@@ -11,6 +11,15 @@
     <description>New versions of Focal for Windows</description>
     <language>en</language>
     <item>
+      <title>Focal 1.8.1</title>
+      <pubDate>Thu, 17 Dec 2026 06:20:57 GMT</pubDate>
+      <sparkle:version>1.8.1</sparkle:version>
+      <sparkle:shortVersionString>1.8.1</sparkle:shortVersionString>
+      <sparkle:fullReleaseNotesLink>https://tryfocal.elabo.me/changelog</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[<style>body{background:#fff;color:#1a1a1a;font:13px/1.45 "Segoe UI",sans-serif;margin:10px 14px}h2{font-size:16px;margin:0 0 6px}h4{font-size:13px;margin:14px 0 4px}p{margin:0 0 8px}ul{margin:4px 0 0;padding-left:20px}li{margin:0 0 6px}code{font:12px Consolas,monospace}</style><h2>A steadier blur</h2> <p>The blur now appears in place, with no shake. On 1.5.0 or later, choose <b>Update to Focal 1.8.1…</b> in Focal's menu.</p> <h4>Fixed</h4> <ul> <li>The blur no longer shakes before it settles when it turns on or moves to another window. The system's window animation was playing across the whole screen; Focal's windows now appear without it.</li> <li><b>On Windows,</b> switching windows no longer makes the blur dip and come back lighter for a moment. The blur stays put, and the window you left blurs gradually.</li> </ul>]]></description>
+      <enclosure url="https://github.com/ellaboevans/focal/releases/download/v1.8.1/Focal-Setup.exe" length="9943086" type="application/octet-stream" sparkle:os="windows-x64" sparkle:installerArguments="/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" sparkle:edSignature="wFbWOeFDFznxIbviLggjK8FFyDij+0ZnmqDFAGMT9qicEMaLzrPDZNgfv0NchlIUM9Bq6AbAAyp+ky4zztMnDQ=="/>
+    </item>
+    <item>
       <title>Focal 1.8.0</title>
       <pubDate>Wed, 16 Dec 2026 21:19:55 GMT</pubDate>
       <sparkle:version>1.8.0</sparkle:version>
