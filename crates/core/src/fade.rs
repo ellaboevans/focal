@@ -6,6 +6,15 @@
 //! one frame. The window you switched to is above both slots, so it is
 //! sharp at once, which is the feedback you want from a click.
 //!
+//! A fader made with [`Fader::moving`] (Windows) doesn't crossfade from
+//! one window to another: the current slot moves below the new window at
+//! once, and the window you left is drawn through a hole that closes over
+//! the fade ([`SlotView::leaving`]). On Windows a blur layer blurs what is
+//! below it, the other slot included, so two slots crossfading blurred the
+//! rest of the screen twice, and lighter, for the length of the fade. To or
+//! from the desktop (`Below(None)`), where the blur moves behind every
+//! window, the slots still crossfade.
+//!
 //! Pure and clock-free: callers pass the time in seconds, and draw what
 //! [`Fader::view`] returns.
 
@@ -35,6 +44,10 @@ pub struct SlotView {
     pub alone: bool,
     /// The level is going up (showing).
     pub rising: bool,
+    /// The window just left, and how open the hole over it is (1: sharp,
+    /// as it was; 0: closed, blurred). Only for the current slot of a
+    /// [`Fader::moving`], while the hole closes.
+    pub leaving: Option<(WindowId, f64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,6 +93,11 @@ pub struct Fader {
     slots: [Slot; 2],
     current: usize,
     target: Target,
+    /// Move the current slot between windows instead of crossfading
+    /// (`moving`).
+    moves: bool,
+    /// The window just left and the hole over it, closing (`moving`).
+    leaving: Option<(WindowId, Ramp)>,
 }
 
 impl Default for Fader {
@@ -91,7 +109,13 @@ impl Default for Fader {
 impl Fader {
     pub fn new() -> Self {
         let hidden = Slot { below: None, ramp: Ramp::at_rest(0.0) };
-        Self { slots: [hidden; 2], current: 0, target: Target::Hidden }
+        Self { slots: [hidden; 2], current: 0, target: Target::Hidden, moves: false, leaving: None }
+    }
+
+    /// A fader that moves its slot from window to window, the window left
+    /// blurring through a closing hole (see the module's notes).
+    pub fn moving() -> Self {
+        Self { moves: true, ..Self::new() }
     }
 
     pub fn target(&self) -> Target {
@@ -107,6 +131,23 @@ impl Fader {
         }
         let cur = self.current;
         let level = self.slots[cur].ramp.at(now);
+        if let (true, Target::Below(Some(from)), Target::Below(Some(to))) = (self.moves, self.target, target)
+            && level > 0.0
+            && self.slots[1 - cur].ramp.at(now) <= 0.0
+        {
+            // The slot goes below the new window as it is; only the window
+            // left fades, through the hole. A window left mid-fade starts
+            // its hole afresh: the one before is blurred at once.
+            self.slots[cur].below = Some(to);
+            self.leaving = (duration > 0.0).then(|| (from, Ramp::to(1.0, 0.0, now, duration)));
+            self.target = target;
+            return;
+        }
+        // Turning off, the window left stays as it is while the rest fades;
+        // anything else ends the hole.
+        if target != Target::Hidden {
+            self.leaving = None;
+        }
         match (self.target, target) {
             (_, Target::Hidden) => {
                 // A partial fade takes the matching part of the time.
@@ -138,6 +179,7 @@ impl Fader {
             tracks: tracking && i == self.current,
             alone: self.slots[1 - i].ramp.at(now) <= 0.0,
             rising: self.slots[i].ramp.to > self.slots[i].ramp.from,
+            leaving: self.leaving.filter(|(_, r)| i == self.current && !r.done(now)).map(|(w, r)| (w, r.at(now))),
         })
     }
 
@@ -150,7 +192,7 @@ impl Fader {
 
     /// Whether any slot is still changing: keep drawing frames until not.
     pub fn animating(&self, now: f64) -> bool {
-        self.slots.iter().any(|s| !s.ramp.done(now))
+        self.slots.iter().any(|s| !s.ramp.done(now)) || self.leaving.is_some_and(|(_, r)| !r.done(now))
     }
 }
 
@@ -213,6 +255,56 @@ mod tests {
         assert_eq!((old.below, old.tracks, old.level), (Some(1), false, 0.5));
         assert_eq!((new.below, new.tracks, new.level), (Some(2), true, 0.5));
         assert_eq!(levels(&f, 1.25), [0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_moving_fader_moves_its_slot_and_fades_the_window_left() {
+        let mut f = Fader::moving();
+        f.set(Target::Below(Some(1)), 0.0, 0.0);
+        f.set(Target::Below(Some(2)), 1.0, D);
+        let [slot, spare] = f.view(1.125);
+        assert_eq!((slot.below, slot.tracks, slot.level), (Some(2), true, 1.0), "moved, at full");
+        assert_eq!(slot.leaving, Some((1, 0.5)), "the window left, half blurred");
+        assert_eq!((spare.level, spare.leaving), (0.0, None), "no second blur");
+        assert!(f.animating(1.125));
+        assert_eq!(f.view(1.25)[0].leaving, None, "the hole has closed");
+        assert!(!f.animating(1.25));
+    }
+
+    #[test]
+    fn a_moving_fader_crossfades_to_and_from_the_desktop() {
+        let mut f = Fader::moving();
+        f.set(Target::Below(Some(1)), 0.0, 0.0);
+        f.set(Target::Below(None), 1.0, D);
+        assert_eq!(levels(&f, 1.125), [0.5, 0.5]);
+        assert_eq!(f.view(1.125).map(|v| v.leaving), [None, None]);
+        f.set(Target::Below(Some(2)), 2.0, D);
+        assert_eq!(levels(&f, 2.125), [0.5, 0.5], "from the desktop too");
+    }
+
+    #[test]
+    fn a_moving_fader_moves_mid_fade_in_and_turns_off_as_usual() {
+        let mut f = Fader::moving();
+        f.set(Target::Below(Some(1)), 0.0, D);
+        f.set(Target::Below(Some(2)), 0.125, D);
+        let v = f.view(0.125)[0];
+        assert_eq!((v.below, v.level, v.leaving), (Some(2), 0.5, Some((1, 1.0))), "still fading in, now below 2");
+        f.set(Target::Hidden, 0.25, D);
+        let v = f.view(0.25)[0];
+        assert_eq!(v.leaving, Some((1, 0.5)), "turning off, the hole goes on closing as the rest fades");
+        assert!(!v.rising);
+        f.set(Target::Below(Some(3)), 0.3125, D);
+        assert_eq!(f.view(0.3125).map(|v| v.leaving), [None, None], "turned back on elsewhere: a crossfade, no hole");
+    }
+
+    #[test]
+    fn a_moving_fader_with_no_fade_moves_at_once() {
+        let mut f = Fader::moving();
+        f.set(Target::Below(Some(1)), 0.0, 0.0);
+        f.set(Target::Below(Some(2)), 1.0, 0.0);
+        let v = f.view(1.0)[0];
+        assert_eq!((v.below, v.leaving), (Some(2), None));
+        assert!(!f.animating(1.0));
     }
 
     #[test]
