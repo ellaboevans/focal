@@ -23,8 +23,8 @@ use windows::UI::Composition::{
     CompositionLinearGradientBrush, CompositionMappingMode, CompositionMaskBrush, CompositionRadialGradientBrush, CompositionStretch, Compositor,
     ContainerVisual, SpriteVisual,
 };
-use windows::Win32::Foundation::{COLORREF, E_ACCESSDENIED, ERROR_INVALID_WINDOW_HANDLE, HINSTANCE, HWND};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
+use windows::Win32::Foundation::{COLORREF, E_ACCESSDENIED, ERROR_INVALID_WINDOW_HANDLE, HINSTANCE, HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Interface, PCWSTR, Result, w};
@@ -197,6 +197,10 @@ fn tiled_brush(c: &Compositor, holed: bool) -> Result<CompositionEffectBrush> {
 /// Corner radius of the holes, in DIPs: a Windows 11 window's.
 const WINDOW_RADIUS: f32 = 8.0;
 
+/// How long a hole over the window just left is drawn before the overlay
+/// moves below the new window (`Overlay::set_leaving`): two frames at 60 Hz.
+const HOLE_FIRST: f64 = 0.034;
+
 /// `source` shown only where `mask` is opaque.
 fn masked(c: &Compositor, source: &CompositionBrush, mask: &CompositionBrush) -> Result<CompositionMaskBrush> {
     let brush = c.CreateMaskBrush()?;
@@ -235,6 +239,9 @@ struct Holes {
     background: SpriteVisual,
     /// The reveal: hidden unless one is running.
     circle: SpriteVisual,
+    /// Over the window just left, its hole closing as it blurs
+    /// (`Fader::moving`): hidden unless one is.
+    leaving: SpriteVisual,
     ring: CompositionRadialGradientBrush,
     stops: Vec<CompositionColorGradientStop>,
     surface: windows::UI::Composition::CompositionVisualSurface,
@@ -265,11 +272,29 @@ impl Holes {
         circle.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         circle.SetBrush(&ring)?;
         circle.SetIsVisible(false)?;
+        let leaving = c.CreateSpriteVisual()?;
+        leaving.SetBrush(&c.CreateColorBrushWithColor(Color { A: 255, R: 0, G: 0, B: 0 })?)?;
+        leaving.SetIsVisible(false)?;
+        tree.Children()?.InsertAtTop(&leaving)?;
         tree.Children()?.InsertAtTop(&circle)?;
         let surface = c.CreateVisualSurface()?;
         surface.SetSourceVisual(&tree)?;
         surface.SetSourceSize(size)?;
-        Ok(Self { tree, background, circle, ring, stops, surface, origin: (f64::from(r.left), f64::from(r.top)), shown: Default::default() })
+        Ok(Self { tree, background, circle, leaving, ring, stops, surface, origin: (f64::from(r.left), f64::from(r.top)), shown: Default::default() })
+    }
+
+    /// Open a hole over `frame` (screen pixels), `open` of the way (1:
+    /// the window shows sharp, 0: closed), or (`None`) none.
+    fn set_leaving(&self, hole: Option<(RECT, f32)>, scale: f32) -> Result<()> {
+        let Some((f, open)) = hole else { return self.leaving.SetIsVisible(false) };
+        let (w, h) = ((f.right - f.left) as f32, (f.bottom - f.top) as f32);
+        self.leaving.SetOffset(windows_numerics::Vector3 { X: (f64::from(f.left) - self.origin.0) as f32, Y: (f64::from(f.top) - self.origin.1) as f32, Z: 0.0 })?;
+        self.leaving.SetSize(Vector2 { X: w, Y: h })?;
+        let r = (WINDOW_RADIUS * scale).min(w / 2.0).min(h / 2.0);
+        let round = Vector2 { X: r, Y: r };
+        self.leaving.SetClip(&self.leaving.Compositor()?.CreateRectangleClipWithSidesAndRadius(0.0, 0.0, w, h, round, round, round, round)?)?;
+        self.leaving.SetOpacity(open.clamp(0.0, 1.0))?;
+        self.leaving.SetIsVisible(true)
     }
 
     /// Show the reveal's circle, or (`None`) hide it.
@@ -323,6 +348,7 @@ impl Holes {
             shape.SetClip(&c.CreateRectangleClipWithSidesAndRadius(0.0, 0.0, w, h, round, round, round, round)?)?;
             children.InsertAtTop(&shape)?;
         }
+        children.InsertAtTop(&self.leaving)?;
         children.InsertAtTop(&self.circle)?;
         Ok(())
     }
@@ -409,8 +435,27 @@ pub struct Overlay {
     look: Cell<Option<Look>>,
     level: Cell<f32>,
     denied: Cell<bool>,
+    /// The window a closing hole is over, and when it was first drawn
+    /// (`set_leaving`).
+    leaving: Cell<Option<(u64, f64)>>,
+    /// Where it was last placed: below this window (`None`: behind every
+    /// window). `None` while hidden.
+    placed: Cell<Option<Option<u64>>>,
     /// The effect last set, kept while it fades out.
     kept: Cell<Option<(EffectParams, Rgb)>>,
+}
+
+/// Show and hide window `hwnd` in place, without DWM's transitions: the
+/// overlay is shown each time the blur turns on, and the system's open
+/// animation would play across the whole screen, a shake before the blur
+/// settles (as on the Mac, PR #86). Focal's own fades are its own visuals,
+/// so they are unchanged. Every window Focal shows over the screen does
+/// this when it is made; if Windows refuses, the window still works.
+pub fn no_transitions(hwnd: HWND) {
+    let on: i32 = 1;
+    if let Err(e) = unsafe { DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, (&raw const on).cast(), size_of::<i32>() as u32) } {
+        log::debug!("window transitions could not be turned off ({e})");
+    }
 }
 
 impl Overlay {
@@ -439,6 +484,7 @@ impl Overlay {
             let on: i32 = 1;
             DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const i32 as *const _, size_of::<i32>() as u32)?;
         }
+        no_transitions(hwnd);
         let interop: ICompositorDesktopInterop = c.cast()?;
         let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, false)? };
         let full = Vector2 { X: 1.0, Y: 1.0 };
@@ -515,6 +561,8 @@ impl Overlay {
             look: Cell::new(None),
             level: Cell::new(0.0),
             denied: Cell::new(false),
+            leaving: Cell::new(None),
+            placed: Cell::new(None),
             kept: Cell::new(None),
         })
     }
@@ -627,6 +675,40 @@ impl Overlay {
         }
     }
 
+    /// Draw the window just left through a hole, `open` of the way, or
+    /// (`None`) no hole. Returns whether the overlay may move below the new
+    /// window yet: the hole has to be on screen first, or the window left
+    /// would show blurred for a frame before it opens. A composition change
+    /// lands a frame or two after it is made; moving the window is at once.
+    /// Without holes (`cuts`), no hole: the window left is blurred at once.
+    pub fn set_leaving(&self, leaving: Option<(u64, f64)>, now: f64) -> bool {
+        let hole = leaving.filter(|_| self.cuts).and_then(|(id, open)| {
+            let hwnd = HWND(id as *mut _);
+            unsafe { IsWindow(Some(hwnd)) }.as_bool().then(|| (id, windowlist::frame(hwnd), open))
+        });
+        let Some((id, frame, open)) = hole else {
+            if self.leaving.take().is_some() {
+                let _ = self.holes.set_leaving(None, 1.0);
+                let _ = self.use_holed();
+            }
+            return true;
+        };
+        let since = match self.leaving.get() {
+            Some((was, t)) if was == id => t,
+            _ => {
+                self.leaving.set(Some((id, now)));
+                now
+            }
+        };
+        let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(self.hwnd) };
+        let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+        if let Err(e) = self.holes.set_leaving(Some((frame, open as f32)), scale).and_then(|()| self.use_holed()) {
+            log::warn!("the window left can't fade: {e}");
+            return true;
+        }
+        now - since >= HOLE_FIRST
+    }
+
     /// Whether this overlay can draw the reveal from the pointer.
     pub fn can_reveal(&self) -> bool {
         self.cuts
@@ -634,7 +716,7 @@ impl Overlay {
 
     /// Use the holed brushes while the picture has holes or a reveal.
     fn use_holed(&self) -> Result<()> {
-        let holed = self.has_holes.get() || self.revealing.get();
+        let holed = self.has_holes.get() || self.revealing.get() || self.leaving.get().is_some();
         if self.holed.replace(holed) != holed {
             let i = usize::from(holed);
             self.backdrop.SetBrush(&self.brushes[0][i])?;
@@ -779,6 +861,7 @@ impl Overlay {
     }
 
     pub fn hide(&self) {
+        self.placed.set(None);
         if self.is_visible() {
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -889,7 +972,7 @@ pub struct DisplayOverlays {
 
 impl DisplayOverlays {
     pub fn new(c: &Compositor, instance: HINSTANCE, screen: &Screen) -> Result<Self> {
-        Ok(Self { display: screen.id, slots: [Overlay::new(c, instance, screen)?, Overlay::new(c, instance, screen)?], fader: Fader::new() })
+        Ok(Self { display: screen.id, slots: [Overlay::new(c, instance, screen)?, Overlay::new(c, instance, screen)?], fader: Fader::moving() })
     }
 
     pub fn hwnds(&self) -> [HWND; 2] {
@@ -953,8 +1036,12 @@ impl DisplayOverlays {
             };
             let effect = &effect;
             o.set_effect(effect, accent);
+            // The window just left, through its closing hole; until the
+            // hole is on screen, the overlay stays below it.
+            let mut ready = true;
             if v.tracks {
                 o.set_holes(mask);
+                ready = o.set_leaving(v.leaving, now);
             }
             // A show or hide on its own sweeps from the pointer; a
             // crossfade between windows always fades. The shape before
@@ -971,8 +1058,12 @@ impl DisplayOverlays {
                     o.set_alpha(v.level * effect.opacity);
                 }
             }
-            if !o.is_visible() || (reorder && v.tracks) {
-                moved |= matches!(o.place(v.below, between), Placed::Moved);
+            if !o.is_visible() || (v.tracks && ready && (reorder || o.placed.get() != Some(v.below))) {
+                let placed = o.place(v.below, between);
+                if !matches!(placed, Placed::Denied) {
+                    o.placed.set(Some(v.below));
+                }
+                moved |= matches!(placed, Placed::Moved);
             }
         }
         moved

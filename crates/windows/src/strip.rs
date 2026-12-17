@@ -496,6 +496,7 @@ impl Strip {
             let square = DWMWCP_DONOTROUND;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const square).cast(), size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32);
         }
+        crate::overlay::no_transitions(hwnd);
         let interop: ICompositorDesktopInterop = c.cast()?;
         let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, false)? };
         let full = Vector2 { X: 1.0, Y: 1.0 };
