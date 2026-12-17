@@ -24,6 +24,25 @@ impl Rect {
         if w > 0.0 && h > 0.0 { w * h } else { 0.0 }
     }
 
+    /// The part of this rectangle inside `other`, if they overlap.
+    pub fn intersection(&self, other: &Rect) -> Option<Rect> {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let w = (self.x + self.w).min(other.x + other.w) - x;
+        let h = (self.y + self.h).min(other.y + other.h) - y;
+        (w > 0.0 && h > 0.0).then(|| Rect::new(x, y, w, h))
+    }
+
+    /// The smallest rectangle holding this one and `other`.
+    pub fn union(&self, other: &Rect) -> Rect {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        Rect::new(x, y, (self.x + self.w).max(other.x + other.w) - x, (self.y + self.h).max(other.y + other.h) - y)
+    }
+
+    /// Whether `point` is in this rectangle.
+    pub fn contains(&self, point: (f64, f64)) -> bool {
+        point.0 >= self.x && point.0 < self.x + self.w && point.1 >= self.y && point.1 < self.y + self.h
+    }
+
     /// Whether this window fills `display` on its own. See [`stack_fills`].
     pub fn fills(&self, display: &Rect) -> bool {
         stack_fills([self], display)

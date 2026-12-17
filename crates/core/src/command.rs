@@ -79,6 +79,11 @@ pub enum Command {
     /// front and pinned windows too, or lift it. Not a lock: the same
     /// shortcut lifts it, with no password. Never saved.
     Curtain(crate::remote::Switch),
+    /// "Hide Part of This Window": start drawing boxes over the window in
+    /// front, to keep those parts blurred (`hidden`), or finish drawing.
+    /// The boxes drawn are settings; this only opens the drawing layer
+    /// and takes it down.
+    HidePart,
     /// Look for a new version of Focal now ("Check for Updates…").
     CheckForUpdates,
     Quit,

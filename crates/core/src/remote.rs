@@ -168,6 +168,8 @@ pub enum Request {
     Look(crate::looks::Op),
     /// Turn Presenter Mode on or off (`presenter`).
     Present(Switch),
+    /// List the hidden parts, as JSON, or remove them (`hidden`).
+    Hidden(crate::hidden::Op),
 }
 
 /// The longest peek a command can ask for.
@@ -238,6 +240,13 @@ pub fn parse(input: &str) -> Result<Request, String> {
             })
         }
         ["look", ..] => Request::Look(Op::Apply(name(&parts[1..]))),
+        // Hidden parts: draw them over the window in front, list them,
+        // remove them. An app ID keeps its case, as the ignore list's.
+        ["hide-part"] => Request::Command(Command::HidePart),
+        ["hidden"] | ["hidden", "list"] => Request::Hidden(crate::hidden::Op::List),
+        ["hidden", "clear"] => Request::Hidden(crate::hidden::Op::Clear(None)),
+        ["hidden", "clear", _] => Request::Hidden(crate::hidden::Op::Clear(Some(decode(parts[2])))),
+        ["hidden", ..] => return Err("use \"focal hidden list\" or \"focal hidden clear\" (with an app's ID, for that app's only)".into()),
         // The privacy curtain: on its own, the shortcut's toggle.
         ["curtain"] => Request::Command(Command::Curtain(Switch::Toggle)),
         ["curtain", s] => Request::Command(Command::Curtain(switch(s)?)),
@@ -492,6 +501,13 @@ pub const HELP: &str = help!(
                              pinned windows, until Touch ID or your
                              password unlocks it (a privacy lock for
                              guests you trust, not a security boundary)
+  hide-part                  draw boxes over parts of the window in front;
+                             they stay blurred whenever that app's windows
+                             show, with the blur on or off (Escape, Done
+                             or hide-part again finishes)
+  hidden list                the hidden parts, as JSON: each one's app and
+                             box, nothing else
+  hidden clear [bundle-id]   remove every hidden part, or one app's
 "
 );
 
@@ -590,6 +606,15 @@ mod tests {
         assert_eq!(parse("curtain"), Ok(Request::Command(Command::Curtain(Switch::Toggle))));
         assert!(parse("curtain/half").is_err());
         assert!(parse("unlock").is_err(), "no command ends a lock");
+        use crate::hidden::Op as HiddenOp;
+        assert_eq!(parse("focal://hide-part"), Ok(Request::Command(Command::HidePart)));
+        assert_eq!(parse("hidden/list"), Ok(Request::Hidden(HiddenOp::List)));
+        assert_eq!(parse("HIDDEN"), Ok(Request::Hidden(HiddenOp::List)));
+        assert_eq!(parse("hidden/clear"), Ok(Request::Hidden(HiddenOp::Clear(None))));
+        assert_eq!(parse("hidden/clear/com.Apple.Safari"), Ok(Request::Hidden(HiddenOp::Clear(Some("com.Apple.Safari".into())))), "the app ID keeps its case");
+        for bad in ["hidden/show", "hidden/clear/a/b", "hidden/list/all"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
         assert_eq!(parse("focal://present/toggle"), Ok(Request::Present(Switch::Toggle)));
         assert_eq!(parse("present/ON"), Ok(Request::Present(Switch::On)));
         assert_eq!(parse("present/off"), Ok(Request::Present(Switch::Off)));

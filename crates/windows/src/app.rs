@@ -354,6 +354,9 @@ impl Controller {
             // The window runs in a process of its own (settings_window.rs);
             // a second one only brings the first to the front.
             Action::OpenSettings => open_settings(None),
+            // Hidden parts (`focal_core::hidden`) are drawn on macOS only so
+            // far; the settings file's `[[hidden]]` tables are kept as they are.
+            Action::HidePart => log::info!("hide part: not available on Windows yet"),
             Action::CheckForUpdates => crate::updater::check_now(),
             Action::LockStarted(strength) => self.lock_started(strength),
             Action::VerifyOwner => owner::verify(self.main, WM_OWNER),
@@ -1311,6 +1314,15 @@ impl Controller {
             Request::Present(switch) => {
                 self.present(switch)?;
             }
+            // Hidden parts are drawn on macOS only so far. A settings file
+            // shared with a Mac can still be listed and cleared here.
+            Request::Hidden(focal_core::hidden::Op::List) => return Ok(focal_core::hidden::list(&self.engine.settings().hidden)),
+            Request::Hidden(focal_core::hidden::Op::Clear(app)) => {
+                let mut view = self.editable();
+                focal_core::hidden::clear(&mut view.hidden, app.as_deref())?;
+                self.change_settings(view);
+            }
+            Request::Command(Command::HidePart) => return Err("hiding part of a window isn't available on Windows yet".into()),
             // Reply first: quitting ends the process.
             Request::Command(Command::Quit) => unsafe {
                 let _ = PostMessageW(Some(self.main), WM_REMOTE_QUIT, WPARAM((source == Source::Url) as usize), LPARAM(0));

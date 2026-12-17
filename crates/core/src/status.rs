@@ -85,6 +85,10 @@ pub struct MenuText {
     pub presenter_on: bool,
     /// Not during a guest lock, which holds every settings change.
     pub presenter_enabled: bool,
+    /// "Hide Part of This Window": there is an app in front to draw over.
+    /// Not during a guest lock (boxes are settings, which it holds), nor
+    /// under the curtain (the window to draw over is covered).
+    pub hide_part_enabled: bool,
 }
 
 pub fn menu_text(status: &Status) -> MenuText {
@@ -122,6 +126,7 @@ pub fn menu_text(status: &Status) -> MenuText {
         presenter: "Presenter Mode".into(),
         presenter_on: status.presenting,
         presenter_enabled: !status.locked,
+        hide_part_enabled: front.is_some_and(|a| a.id.is_some()) && !status.locked && !status.curtain,
     }
 }
 
@@ -294,6 +299,16 @@ mod tests {
         let m = menu_text(&s);
         assert_eq!((m.toggle.as_str(), m.ignore.as_str(), m.unpin_all.as_str()), ("Turn Blur On", "Stop Ignoring “Editor”", "Unpin All 3 Windows"));
         assert!(!m.pin_enabled && m.unpin_all_enabled);
+        // Hiding part of the window in front has nothing to do with the
+        // blur: an ignored app in front, the blur off, it is still there.
+        assert!(m.hide_part_enabled && menu_text(&status()).hide_part_enabled);
+        // Not in a guest lock (it holds the settings), under the curtain
+        // (the window is covered) or with no app in front.
+        for change in [|s: &mut Status| s.locked = true, |s: &mut Status| s.curtain = true, |s: &mut Status| s.frontmost = None] {
+            let mut s = status();
+            change(&mut s);
+            assert!(!menu_text(&s).hide_part_enabled);
+        }
         assert_eq!(tooltip(&status(), Some("⌃⌥⌘F")), "Focal: Blur is on (⌃⌥⌘F to toggle)");
     }
 

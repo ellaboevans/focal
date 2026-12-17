@@ -21,6 +21,9 @@ pub enum Action {
     RegisterHotkeys(ResolvedHotkeys),
     SetLaunchAtLogin(bool),
     OpenSettings,
+    /// Open the layer for drawing hidden parts over the window in front
+    /// (`hidden`), or take it down if it is up.
+    HidePart,
     CheckForUpdates,
     Quit,
     /// Show the system's own unlock prompt (Touch ID, the login password,
@@ -496,6 +499,7 @@ impl Engine {
                 self.suspensions.remove(&reason);
             }
             Command::OpenSettings => return vec![Action::OpenSettings],
+            Command::HidePart => return vec![Action::HidePart],
             Command::CheckForUpdates => return vec![Action::CheckForUpdates],
             Command::Quit => return vec![Action::Quit],
         }
@@ -571,6 +575,24 @@ mod tests {
         e.handle(Command::Toggle, Source::Gesture);
         e.handle(Command::Toggle, Source::Gesture);
         assert!(e.plan().overlays[0].visible);
+    }
+
+    #[test]
+    fn hiding_part_of_a_window_is_the_adapters_to_draw() {
+        let mut e = engine();
+        let before = (e.enabled(), e.settings().clone());
+        // The command only asks for the drawing layer: nothing changes
+        // until a box is drawn, which is a settings change like any other.
+        assert_eq!(e.handle(Command::HidePart, Source::Hotkey), vec![Action::HidePart]);
+        assert_eq!((e.enabled(), e.settings().clone()), before);
+        // Boxes are no part of the focus effect: with the blur off, the
+        // plan shows nothing and the boxes are still the settings'.
+        let (mut s, r, _) = parse("[[hidden]]\napp = \"org.example.Editor\"\nleft = 0\nwidth = 100\ntop = 0\nheight = 50\n").unwrap();
+        s.general.start_enabled = false;
+        e.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile);
+        e.handle(Command::Off, Source::Menu);
+        assert!(!e.plan().overlays.iter().any(|o| o.visible));
+        assert_eq!(e.settings().hidden.len(), 1);
     }
 
     #[test]

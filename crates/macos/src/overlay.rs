@@ -33,12 +33,12 @@ use crate::windowlist::directly_below;
 
 /// What we set on the backdrop layer.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Backdrop {
-    radius: f64,
-    desaturate: f64,
-    blur_free: bool,
+pub(crate) struct Backdrop {
+    pub(crate) radius: f64,
+    pub(crate) desaturate: f64,
+    pub(crate) blur_free: bool,
     /// A graduated blur: the radius follows this gradient (spike S10).
-    gradient: Option<GradientParams>,
+    pub(crate) gradient: Option<GradientParams>,
 }
 
 /// Capture the background at full resolution for a graduated blur. The
@@ -150,7 +150,7 @@ fn graduated_mask(g: &GradientParams) -> Option<objc2_core_foundation::CFRetaine
 }
 
 impl EffectView {
-    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+    pub(crate) fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
         let this = mtm.alloc::<Self>().set_ivars(EffectIvars {
             wanted: Cell::new(None),
             applied_to: Cell::new(0),
@@ -168,7 +168,7 @@ impl EffectView {
         view
     }
 
-    fn set_wanted(&self, b: Backdrop) {
+    pub(crate) fn set_wanted(&self, b: Backdrop) {
         if self.ivars().wanted.get() != Some(b) {
             self.ivars().wanted.set(Some(b));
             self.ivars().applied_to.set(0);
@@ -178,7 +178,7 @@ impl EffectView {
 
     /// Re-apply our values if the backdrop layer is new or our values
     /// changed. Cheap when nothing changed (a pointer compare).
-    fn ensure(&self) {
+    pub(crate) fn ensure(&self) {
         let Some(wanted) = self.ivars().wanted.get() else { return };
         let Some(root) = self.layer() else { return };
         let Some(backdrop) = find_named(&root, "backdrop") else {
@@ -411,7 +411,27 @@ fn tile_image(t: Texture) -> Option<objc2_core_foundation::CFRetained<CGImage>> 
     Some(img)
 }
 
-fn as_object<T: objc2_core_foundation::Type>(cf: &objc2_core_foundation::CFRetained<T>) -> &AnyObject {
+/// Cover `root` with tiles of texture `t`'s image, in place of what it
+/// had: one shared image, so a tile costs a layer, not memory. Pixel for
+/// pixel on a screen of this `scale`. Call inside a transaction.
+pub(crate) fn tile_texture(root: &CALayer, t: Texture, scale: f64) {
+    unsafe { root.setSublayers(None) };
+    let Some(img) = tile_image(t) else { return };
+    let side = texture::tile_size(t) as f64 / scale;
+    let size = root.bounds().size;
+    let (cols, rows) = ((size.width / side).ceil() as usize, (size.height / side).ceil() as usize);
+    for y in 0..rows {
+        for x in 0..cols {
+            let tile = CALayer::new();
+            tile.setFrame(CGRect::new(CGPoint::new(x as f64 * side, y as f64 * side), CGSize::new(side, side)));
+            tile.setContentsScale(scale);
+            unsafe { tile.setContents(Some(as_object(&img))) };
+            root.addSublayer(&tile);
+        }
+    }
+}
+
+pub(crate) fn as_object<T: objc2_core_foundation::Type>(cf: &objc2_core_foundation::CFRetained<T>) -> &AnyObject {
     // CF types are toll-free bridged objects.
     unsafe { &*(objc2_core_foundation::CFRetained::as_ptr(cf).as_ptr() as *const AnyObject) }
 }
@@ -436,7 +456,7 @@ pub const REVEAL_FEATHER: f64 = 160.0;
 /// Corner radius of the holes: about a macOS 26 window's. A little larger
 /// than a window's own corner blurs its corner pixels; smaller would let
 /// the sharp desktop show past the corner.
-const WINDOW_RADIUS: f64 = 16.0;
+pub(crate) const WINDOW_RADIUS: f64 = 16.0;
 
 /// The app-wide hole mask for a display at `display` (CoreGraphics
 /// coordinates), one alpha pixel per point: opaque where the overlay
@@ -624,30 +644,14 @@ impl Overlay {
         CATransaction::commit();
     }
 
-    /// Cover the view with tiles of the texture image: one shared image, so
-    /// a tile costs a layer, not memory. Pixel for pixel on this screen.
+    /// Cover the view with tiles of the texture image (`tile_texture`).
     fn set_texture(&self, t: Texture, alpha: f64, rebuild: bool) {
         let Some(root) = self.texture.layer() else { return };
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         root.setOpacity(alpha as f32);
         if rebuild {
-            unsafe { root.setSublayers(None) };
-            if let Some(img) = tile_image(t) {
-                let scale = self.window.backingScaleFactor();
-                let side = texture::tile_size(t) as f64 / scale;
-                let size = root.bounds().size;
-                let (cols, rows) = ((size.width / side).ceil() as usize, (size.height / side).ceil() as usize);
-                for y in 0..rows {
-                    for x in 0..cols {
-                        let tile = CALayer::new();
-                        tile.setFrame(CGRect::new(CGPoint::new(x as f64 * side, y as f64 * side), CGSize::new(side, side)));
-                        tile.setContentsScale(scale);
-                        unsafe { tile.setContents(Some(as_object(&img))) };
-                        root.addSublayer(&tile);
-                    }
-                }
-            }
+            tile_texture(&root, t, self.window.backingScaleFactor());
         }
         CATransaction::commit();
     }

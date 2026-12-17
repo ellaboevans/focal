@@ -79,6 +79,11 @@ define_class!(
             app::dispatch(Command::Curtain(focal_core::remote::Switch::Toggle));
         }
 
+        #[unsafe(method(hidePart:))]
+        fn hide_part(&self, _sender: Option<&AnyObject>) {
+            app::dispatch(Command::HidePart);
+        }
+
         #[unsafe(method(lock:))]
         fn lock(&self, _sender: Option<&AnyObject>) {
             app::dispatch(Command::Lock);
@@ -116,12 +121,14 @@ impl Target {
 }
 
 /// How Focal's hotkeys read in the menu ("⌃⌥⌘F"), for those that are set:
-/// the blur's toggle, the privacy curtain's and Presenter Mode's.
+/// the blur's toggle, the privacy curtain's, Presenter Mode's and Hide
+/// Part of This Window's.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hints {
     pub toggle: Option<String>,
     pub curtain: Option<String>,
     pub present: Option<String>,
+    pub hide_part: Option<String>,
 }
 
 pub struct StatusBar {
@@ -135,6 +142,8 @@ pub struct StatusBar {
     pin: Retained<NSMenuItem>,
     unpin_all: Retained<NSMenuItem>,
     curtain: Retained<NSMenuItem>,
+    /// "Hide Part of This Window": draw hidden parts over it.
+    hide_part: Retained<NSMenuItem>,
     /// "Presenter Mode", ticked while it is on.
     presenter: Retained<NSMenuItem>,
     lock: Retained<NSMenuItem>,
@@ -235,6 +244,10 @@ impl StatusBar {
         curtain.setToolTip(Some(ns_string!(
             "Blurs every screen at once, the window in front and pinned windows too. The same shortcut shows everything again; nothing to unlock."
         )));
+        let hide_part = item(mtm, "Hide Part of This Window", Some(sel!(hidePart:)), &target);
+        hide_part.setToolTip(Some(ns_string!(
+            "Draw boxes over parts of the window in front. They stay blurred whenever this app's windows show, with the blur on or off. More settings lists and removes them."
+        )));
         let lock = item(mtm, "Lock to This Window", Some(sel!(lock:)), &target);
         lock.setToolTip(Some(ns_string!(
             "Covers everything but the window in front and the pinned windows until you unlock with Touch ID or your password. A privacy lock for guests you trust, not a security boundary."
@@ -245,8 +258,8 @@ impl StatusBar {
         let updates = item(mtm, "Check for Updates…", Some(sel!(checkUpdates:)), &target);
         updates.setToolTip(Some(ns_string!("Looks for a newer version of Focal")));
         let quit = item(mtm, "Quit Focal", Some(sel!(quit:)), &target);
-        for (i, mi) in [&state, &toggle, &looks, &presenter, &ignore, &pin, &unpin_all, &curtain, &lock, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
-            if matches!(i, 1 | 4 | 7 | 9 | 11) {
+        for (i, mi) in [&state, &toggle, &looks, &presenter, &ignore, &pin, &unpin_all, &curtain, &hide_part, &lock, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
+            if matches!(i, 1 | 4 | 7 | 10 | 12) {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }
             menu.addItem(mi);
@@ -258,7 +271,7 @@ impl StatusBar {
         ];
         let with = |dot: bool, screen: bool| plain.each_ref().map(|g| g.as_deref().map(|g| marked(g, dot, screen)));
         let glyphs = [plain.clone(), with(true, false), with(false, true), with(true, true)];
-        Self { item: status_item, menu, state, toggle, looks, ignore, pin, unpin_all, curtain, presenter, lock, login, updates, glyphs, _target: target }
+        Self { item: status_item, menu, state, toggle, looks, ignore, pin, unpin_all, curtain, hide_part, presenter, lock, login, updates, glyphs, _target: target }
     }
 
     /// Refresh the icon, tooltip and menu titles. `looks`: every look,
@@ -339,6 +352,12 @@ impl StatusBar {
         };
         self.curtain.setTitle(&NSString::from_str(&curtain));
         self.curtain.setEnabled(m.curtain_enabled);
+        let hide_part = match &hints.hide_part {
+            Some(hk) => format!("Hide Part of This Window    {hk}"),
+            None => "Hide Part of This Window".to_string(),
+        };
+        self.hide_part.setTitle(&NSString::from_str(&hide_part));
+        self.hide_part.setEnabled(m.hide_part_enabled);
         self.lock.setTitle(&NSString::from_str(&format!("Lock to This Window    {}", crate::app::lock_hint())));
         // Not under the curtain: a lock would show the window in front.
         self.lock.setEnabled(m.pin_enabled && !status.locked && !status.curtain);

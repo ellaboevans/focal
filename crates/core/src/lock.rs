@@ -843,6 +843,11 @@ mod tests {
             "ignore",
             "settings",
             "pin",
+            // Hidden parts are settings, and say which apps hold something
+            // private: not for a guest to draw, list or remove.
+            "hide-part",
+            "hidden/list",
+            "hidden/clear",
         ] {
             let request = parse(path).unwrap();
             assert_eq!(
