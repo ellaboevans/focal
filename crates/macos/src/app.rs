@@ -41,6 +41,8 @@ use crate::barrier::Barrier;
 use crate::mc_cover::{self, McCover};
 use crate::displays::{self, Screen};
 use crate::guard::{self, Guard};
+use crate::hidden::Patches;
+use crate::hide_draw::{HideDraw, HideEvent};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::overlay::{self, DisplaySpaces};
 use crate::page;
@@ -220,6 +222,27 @@ struct Controller {
     returned_at: f64,
     /// When closed windows were last looked for (the adapter's clock).
     closed_checked: f64,
+    /// Hidden parts (`focal_core::hidden`): the patches over the windows
+    /// on screen. Apart from the blur: they show whether it is on or off.
+    hidden_parts: Patches,
+    /// While a window with hidden parts is on screen: looks at the windows
+    /// ten times a second, so a patch is back over a window that came
+    /// forward, and starts after one that moves.
+    hidden_watch: Option<Retained<NSTimer>>,
+    /// While such a window moves, and for a moment after a mouse button
+    /// goes down: follows it every display frame (`Patches::track`). With
+    /// when it was last asked for (the adapter's clock).
+    hidden_follow: Option<(Retained<objc2_quartz_core::CADisplayLink>, f64)>,
+    /// How many frames the current following has run, and since when: the
+    /// log says, so its rate can be checked.
+    hidden_frames: (u32, f64),
+    /// When the last whole look at the screen was asked for: its windows
+    /// are where they were then (the adapter's clock).
+    observed_at: f64,
+    /// "Hide Part of This Window": the drawing layer, while it is up.
+    hide_draw: Option<HideDraw>,
+    /// Why the layer last didn't go up, for a command's answer.
+    hide_refused: Option<&'static str>,
 }
 
 /// A browser's Guest window on its way (see `open_guest_window`).
@@ -339,6 +362,7 @@ pub fn hotkey_pressed(action: HotkeyAction) {
         HotkeyAction::IgnoreApp => Command::ToggleIgnoreFrontmost,
         HotkeyAction::Settings => Command::OpenSettings,
         HotkeyAction::Pin => Command::TogglePinFocused,
+        HotkeyAction::HidePart => Command::HidePart,
         // One key up and down, with nothing to verify: it is not a lock.
         HotkeyAction::Curtain => Command::Curtain(Switch::Toggle),
         HotkeyAction::Present => {
@@ -510,6 +534,15 @@ const CLOSED_EVERY: f64 = 1.0;
 /// after it closes (s); during a lock their frames are ignored meanwhile.
 /// The logs showed thumbnail frames 2 ms after it closed.
 const MC_SETTLE: f64 = 0.6;
+/// How often the windows are looked at while one with hidden parts is on
+/// screen (s): a window that comes forward lands in front of its patches
+/// (a click passes through them), and each look puts them back over it.
+/// As often as a guest lock's watch and the curtain's.
+const HIDDEN_WATCH: f64 = 0.1;
+/// How long the fast looks carry on (s) after a window with hidden parts
+/// last moved (a drag pauses, an animation eases out), and after a mouse
+/// button went down (a drag is about to start, or it was only a click).
+const HIDDEN_SETTLE: f64 = 0.4;
 /// How often the window list is read while presenting or under the
 /// curtain, so Mission Control is covered soon after it opens: it draws
 /// every window sharp from its first frame. A read is 1 to 2 ms off the
@@ -663,9 +696,52 @@ fn desktop_owner() -> Option<i32> {
     apps.firstObject().map(|a| a.processIdentifier())
 }
 
+objc2::define_class!(
+    /// Calls the controller every display frame while a window with
+    /// hidden parts moves (`Controller::follow_hidden_moves`).
+    #[unsafe(super(objc2_foundation::NSObject))]
+    #[thread_kind = objc2::MainThreadOnly]
+    #[name = "FocalHiddenFollower"]
+    struct HiddenFollower;
+
+    impl HiddenFollower {
+        #[unsafe(method(frame:))]
+        fn frame(&self, _link: &objc2_quartz_core::CADisplayLink) {
+            // Busy (a menu is tracking, a command is running): this frame
+            // goes by; the next one comes in a few milliseconds.
+            with(Controller::track_hidden);
+        }
+    }
+);
+
+impl HiddenFollower {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(());
+        unsafe { objc2::msg_send![super(this), init] }
+    }
+}
+
+/// Something was done in the layer for drawing hidden parts: now, or on
+/// the next main-queue turn if the controller is busy. Never lost: Done
+/// must take the layer down.
+pub fn hide_part_event(event: HideEvent) {
+    DispatchQueue::main().exec_async(move || {
+        if with(|c| c.hide_part_event(event)).is_none() {
+            hide_part_event(event);
+        }
+    });
+}
+
 /// A mouse click anywhere (a global monitor: no permission needed).
 fn mouse_down(left: bool) {
     with(|c| {
+        // Perhaps a drag or resize of a window with hidden parts, or a
+        // click that brings one forward, in front of its patches: look
+        // now, and fast for a moment, so the patches are back and keep up.
+        if !c.engine.settings().hidden.is_empty() {
+            c.follow_hidden_moves();
+            c.request_observation();
+        }
         if c.engine.lock().locked() {
             // Most likely a drag or resize of a locked window: its hole
             // follows it while the button is down.
@@ -1064,6 +1140,7 @@ impl Controller {
                     (HotkeyAction::Pin, h.pin),
                     (HotkeyAction::Curtain, h.curtain),
                     (HotkeyAction::Present, h.present),
+                    (HotkeyAction::HidePart, h.hide_part),
                     (HotkeyAction::Lock, self.lock_hotkey(&h)),
                 ];
                 // Each look with a shortcut, by its place among them.
@@ -1083,6 +1160,9 @@ impl Controller {
                     }
                 }
             }
+            // Asked for again while it is up (the shortcut, a command): done.
+            Action::HidePart if self.hide_draw.is_some() => self.end_hide_draw(),
+            Action::HidePart => self.start_hide_draw(),
             Action::CheckForUpdates => crate::updater::check_now(self.mtm),
             Action::LockStarted(strength) => self.lock_started(strength),
             Action::VerifyOwner => owner::verify(owner_answered),
@@ -1090,6 +1170,8 @@ impl Controller {
             Action::Curtain(up) => self.curtain_changed(up),
             Action::Presenting(on) => self.presenting_changed(on),
             Action::Quit => {
+                self.end_hide_draw();
+                self.hidden_parts.close();
                 self.barrier.take_down();
                 for d in &self.overlays {
                     d.close();
@@ -1116,8 +1198,10 @@ impl Controller {
     }
 
     fn lock_started(&mut self, strength: focal_core::lock::Strength) {
-        // Focal's own panel offers what a lock refuses.
+        // Focal's own panel offers what a lock refuses; so does the layer
+        // for drawing hidden parts.
         self.panel.close();
+        self.end_hide_draw();
         // The blur goes in front of every other window for the lock. The
         // pairs left on other desktops go: with the lock's settings a blur
         // window may show on every desktop, and one of those over this
@@ -1595,9 +1679,11 @@ impl Controller {
             panel::announce(self.mtm, "Everything shows again.");
             return;
         }
-        // Focal's own panel is above every ordinary window. (The strip goes
-        // with the plan: `update_strip`.)
+        // Focal's own panel is above every ordinary window, and so is the
+        // layer for drawing hidden parts. (The strip goes with the plan:
+        // `update_strip`.)
         self.panel.close();
+        self.end_hide_draw();
         // A click passes through the blur, and the window clicked comes
         // forward, in front of it; so does a window an app opens. Looking
         // often puts the curtain back in front of it at once.
@@ -1625,9 +1711,244 @@ impl Controller {
         }
     }
 
+    /// Hidden parts (`focal_core::hidden`): a patch over each box of each
+    /// window on screen, directly above its window, in the look's own blur.
+    /// Whatever the blur is doing: this is a privacy setting, not part of
+    /// the focus effect. (The curtain and a guest lock cover them anyway.)
+    fn follow_hidden(&mut self, plan: &focal_core::Plan) {
+        let now = self.now();
+        // While a Space slides the list mixes two Spaces' windows, and in
+        // Mission Control and just after it gives their thumbnails: the
+        // patches stay with their windows as they are (each slides with
+        // its Space; Mission Control hides them itself).
+        if self.sliding || self.mission_control || now < self.mission_control_closed + MC_SETTLE {
+            return;
+        }
+        let effect = focal_core::hidden::effect(&plan.effect, &self.engine.environment());
+        self.hidden_parts.update(
+            self.mtm,
+            &self.screens,
+            self.engine.snapshot(),
+            &self.engine.settings().hidden,
+            &self.stack,
+            &effect,
+            accent(),
+            self.observed_at,
+            now,
+        );
+        // The drawing layer follows its window, and goes when it does
+        // (closed, minimised, another Space, another screen).
+        let mut gone = false;
+        if let Some(d) = &self.hide_draw {
+            let snapshot = self.engine.snapshot();
+            match snapshot.windows.iter().find(|w| w.id == d.target).filter(|w| snapshot.display_of(w) == Some(d.screen)) {
+                Some(w) => d.show(w.frame, self.hide_boxes(&d.app, w.frame)),
+                None => gone = true,
+            }
+        }
+        if gone {
+            self.end_hide_draw();
+        }
+        self.watch_hidden();
+    }
+
+    /// Look at the windows often while one with hidden parts is on screen
+    /// (`HIDDEN_WATCH`), and at display rate while one moves.
+    fn watch_hidden(&mut self) {
+        // While one shows, or one of the apps with hidden parts is running,
+        // not only while a patch shows: a window that comes on screen
+        // (un-minimised, opened) is covered within a look, not at the next
+        // `TICK`. With none of those apps open it costs nothing: an app's
+        // launch brings a look anyway (it comes forward).
+        let showing = self.hidden_parts.showing() || self.covered_app_running();
+        if showing != self.hidden_watch.is_some() {
+            if let Some(t) = self.hidden_watch.take() {
+                t.invalidate();
+            }
+            if showing {
+                let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+                    with(Controller::request_observation);
+                });
+                self.hidden_watch = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(HIDDEN_WATCH, true, &block) });
+            }
+        }
+        // Moved, by the mouse or by something else (a shortcut, the app
+        // itself, an animation), and the fast looks have stopped: seen by
+        // the watch, then followed again.
+        if self.hidden_follow.is_none() && self.now() - self.hidden_parts.moved_at() < HIDDEN_SETTLE {
+            self.follow_hidden_moves();
+        }
+    }
+
+    /// Whether an app that has hidden parts is running. Asked while no
+    /// patch shows, at the regular looks (a few a second at most).
+    fn covered_app_running(&self) -> bool {
+        focal_core::hidden::apps(&self.engine.settings().hidden).iter().any(|(id, _)| {
+            NSRunningApplication::runningApplicationsWithBundleIdentifier(&objc2_foundation::NSString::from_str(id)).count() > 0
+        })
+    }
+
+    /// A mouse button went down, or a window with hidden parts moved:
+    /// follow the covered windows every display frame, so the patches
+    /// stay on their boxes (`Patches::track`). It stops once nothing has
+    /// moved for a moment (`HIDDEN_SETTLE`), button down or not: a long
+    /// press on something else costs nothing after that. A drag that
+    /// starts later is seen by the watch, which starts it again.
+    fn follow_hidden_moves(&mut self) {
+        if !self.hidden_parts.showing() {
+            return;
+        }
+        let now = self.now();
+        if let Some((_, since)) = &mut self.hidden_follow {
+            // Already following: a new press gets its moment too.
+            *since = now;
+            return;
+        }
+        // A display link calls at the start of each display frame, which
+        // leaves the whole frame to look the windows up and move the
+        // patches before the next one is drawn. (A timer fires at any
+        // point in the frame, often too late for it.)
+        let follower = HiddenFollower::new(self.mtm);
+        let Some(screen) = objc2_app_kit::NSScreen::mainScreen(self.mtm) else { return };
+        let link = unsafe { screen.displayLinkWithTarget_selector(&follower, objc2::sel!(frame:)) };
+        unsafe { link.addToRunLoop_forMode(&objc2_foundation::NSRunLoop::mainRunLoop(), objc2_foundation::NSRunLoopCommonModes) };
+        self.hidden_follow = Some((link, now));
+        self.hidden_frames = (0, now);
+    }
+
+    /// One display frame of following (`follow_hidden_moves`).
+    fn track_hidden(&mut self) {
+        let now = self.now();
+        let seen = self.hidden_parts.track(&self.screens, &self.engine.snapshot().displays, now);
+        self.hidden_frames.0 += 1;
+        if seen.needs_look {
+            self.request_observation();
+        }
+        let since = self.hidden_follow.as_ref().map_or(f64::NEG_INFINITY, |(_, since)| *since);
+        let still = now - since.max(self.hidden_parts.moved_at()) >= HIDDEN_SETTLE;
+        if (still || !self.hidden_parts.showing())
+            && let Some((link, _)) = self.hidden_follow.take()
+        {
+            link.invalidate();
+            let (frames, from) = self.hidden_frames;
+            log::debug!("hidden parts: followed {frames} frames in {:.2}s ({:.0} a second)", now - from, f64::from(frames) / (now - from).max(1e-3));
+            // The order of the windows may have changed meanwhile (a click
+            // brought one forward): a whole look puts that right.
+            self.request_observation();
+        }
+    }
+
+    /// Where `app`'s hidden parts are in a window at `frame`.
+    fn hide_boxes(&self, app: &str, frame: focal_core::Rect) -> Vec<focal_core::Rect> {
+        self.engine.settings().hidden.iter().filter(|h| h.covers(app)).filter_map(|h| h.resolve(frame)).collect()
+    }
+
+    /// "Hide Part of This Window": put the drawing layer up over the
+    /// window in front. What is drawn there becomes a setting
+    /// (`hide_part_event`).
+    fn start_hide_draw(&mut self) {
+        if self.hide_draw.is_some() {
+            return;
+        }
+        let refuse = |c: &mut Self, why: &'static str| {
+            log::info!("hide part: {why}");
+            objc2_app_kit::NSBeep();
+            panel::announce(c.mtm, why);
+            c.hide_refused = Some(why);
+        };
+        self.hide_refused = None;
+        // Under the curtain the window to draw over is covered.
+        if self.engine.curtain() {
+            return refuse(self, "Everything is hidden. Show it again first.");
+        }
+        let snapshot = self.engine.snapshot().clone();
+        let Some(window) = snapshot.focused_window().cloned() else {
+            return refuse(self, "There is no window in front to hide part of.");
+        };
+        let Some(app) = snapshot.app_id(window.pid).map(str::to_string) else {
+            return refuse(self, "Focal can't tell which app this window belongs to, so it can't remember parts of it.");
+        };
+        let display = snapshot.display_of(&window);
+        let Some(screen) = self.screens.iter().find(|s| Some(s.id) == display).cloned() else {
+            return refuse(self, "The window in front is on no screen.");
+        };
+        let usable = displays::usable(self.mtm, &screen).unwrap_or(screen.cg_frame);
+        let others: Vec<&Screen> = self.screens.iter().filter(|s| s.id != screen.id).collect();
+        // The panel is above the layer's level and would sit over it.
+        self.panel.close();
+        let boxes = self.hide_boxes(&app, window.frame);
+        // Which app is logged at debug level only, as a lock's are.
+        log::info!("hide part: drawing over the window in front ({} parts so far)", boxes.len());
+        log::debug!("hide part: the window is {app}'s");
+        self.hide_draw = Some(HideDraw::open(self.mtm, &screen, &others, usable, window.id, app, window.frame, boxes, accent()));
+        panel::announce(self.mtm, "Drag over the window to hide part of it. Delete removes the box under the pointer. Escape finishes.");
+    }
+
+    /// Take the drawing layer down, if it is up.
+    fn end_hide_draw(&mut self) {
+        let Some(draw) = self.hide_draw.take() else { return };
+        draw.close();
+        let parts = self.engine.settings().hidden.iter().filter(|h| h.covers(&draw.app)).count();
+        log::info!("hide part: done ({parts} parts of this app are hidden)");
+        panel::announce(
+            self.mtm,
+            &match parts {
+                0 => "Done. Nothing in this app is hidden.".to_string(),
+                1 => "Done. 1 part of this app stays hidden.".to_string(),
+                n => format!("Done. {n} parts of this app stay hidden."),
+            },
+        );
+        if self.panel.is_open() {
+            let state = self.panel_state();
+            self.panel.update(&state);
+        }
+    }
+
+    /// A box was drawn in the layer, Delete was pressed, or it is done.
+    /// A box becomes a setting: the app and where the box is in its
+    /// window, nothing of what is under it.
+    fn hide_part_event(&mut self, event: HideEvent) {
+        let Some(draw) = &self.hide_draw else { return };
+        let (app, frame) = (draw.app.clone(), draw.frame());
+        match event {
+            HideEvent::Done => self.end_hide_draw(),
+            HideEvent::Drawn(rect) => {
+                let Some(part) = focal_core::hidden::Hidden::anchor(&app, rect, frame) else { return };
+                let mut view = self.editable();
+                match focal_core::hidden::add(&mut view.hidden, part) {
+                    Ok(()) => {
+                        self.change_settings(view);
+                        log::info!("hide part: a box was added ({} in all)", self.engine.settings().hidden.len());
+                        panel::announce(self.mtm, "Hidden.");
+                    }
+                    Err(why) => {
+                        log::info!("hide part: {why}");
+                        objc2_app_kit::NSBeep();
+                        panel::announce(self.mtm, &why);
+                    }
+                }
+            }
+            HideEvent::Delete => {
+                let p = NSEvent::mouseLocation();
+                let Some(point) = displays::to_cg(&self.screens, p.x, p.y) else { return };
+                let mut view = self.editable();
+                match focal_core::hidden::remove_at(&mut view.hidden, &app, frame, point) {
+                    // Nothing under the pointer.
+                    0 => objc2_app_kit::NSBeep(),
+                    n => {
+                        self.change_settings(view);
+                        log::info!("hide part: {n} removed ({} in all)", self.engine.settings().hidden.len());
+                        panel::announce(self.mtm, if n == 1 { "Removed." } else { "Removed the boxes under the pointer." });
+                    }
+                }
+            }
+        }
+    }
+
     fn render(&mut self) {
         let plan = self.engine.plan();
         self.follow_lock();
+        self.follow_hidden(&plan);
         self.follow_mc_cover(&plan);
         let now = self.now();
         if let Some(left) = self.no_window.wait(plan.no_window, now) {
@@ -1705,7 +2026,9 @@ impl Controller {
     fn draw(&mut self, now: f64, reorder: bool) -> bool {
         let Some((effect, accent)) = self.drawn else { return false };
         // The strip sits between an overlay and its window: one of ours.
-        let ours: Vec<u64> = self.overlays.iter().flat_map(DisplaySpaces::numbers).chain([self.strip.number()]).collect();
+        // So are the hidden parts' patches, each directly above its window.
+        let ours: Vec<u64> =
+            self.overlays.iter().flat_map(DisplaySpaces::numbers).chain([self.strip.number()]).chain(self.hidden_parts.numbers()).collect();
         let mut moved = false;
         for d in &self.overlays {
             let mask = self.masks.iter().find(|(id, _)| *id == d.display).map_or(&[][..], |(_, m)| m.as_slice());
@@ -1864,6 +2187,9 @@ impl Controller {
             phone: self.phone_panel(),
             lock: self.lock_panel(),
             looks: looks::entries(s, status.look.as_deref()),
+            hidden: focal_core::hidden::apps(&s.hidden),
+            hidden_outlines: self.hidden_parts.outlines(),
+            hide_part_hint: self.engine.resolved().hotkeys.hide_part.map(|h| h.to_string()),
         }
     }
 
@@ -1895,6 +2221,26 @@ impl Controller {
             }
             Request::Present(switch) => {
                 self.present(switch)?;
+            }
+            // Only each box's app and geometry: that is all there is.
+            Request::Hidden(focal_core::hidden::Op::List) => return Ok(focal_core::hidden::list(&self.engine.settings().hidden)),
+            Request::Hidden(focal_core::hidden::Op::Clear(app)) => {
+                // Any web page can open a `focal://` link: it may not wipe
+                // what its owner keeps out of sight.
+                if source == Source::Url {
+                    return Err("hidden parts are removed in More settings or with \"focal hidden clear\", not by a link".into());
+                }
+                let mut view = self.editable();
+                let done = focal_core::hidden::clear(&mut view.hidden, app.as_deref())?;
+                log::info!("hidden parts: {done}");
+                self.change_settings(view);
+            }
+            Request::Command(Command::HidePart) => {
+                let drawing = self.hide_draw.is_some();
+                self.handle(Command::HidePart, source);
+                if !drawing && self.hide_draw.is_none() {
+                    return Err(self.hide_refused.unwrap_or("Focal is locked to a window.").to_string());
+                }
             }
             Request::Command(Command::Lock) => {
                 self.handle(Command::Lock, source);
@@ -2056,6 +2402,18 @@ impl Controller {
             // Shown outside the app's state: see `panel_action`.
             PanelAction::PinPicker => return,
             PanelAction::UnpinAll => self.handle(Command::UnpinAll, Source::Menu),
+            // The quick page's tile: the layer goes up over the window in
+            // front (and this panel closes, see `start_hide_draw`).
+            PanelAction::HidePart => {
+                self.handle(Command::HidePart, Source::Menu);
+                return;
+            }
+            // Not a setting: for looking, until it is switched off or
+            // Focal quits.
+            PanelAction::HiddenOutlines(on) => {
+                self.hidden_parts.set_outlines(on);
+                self.render();
+            }
             PanelAction::ShowLock => {
                 let state = self.panel_state();
                 self.panel.show_section(&state, panel::Section::Lock);
@@ -2249,6 +2607,11 @@ impl Controller {
                         let connected: Vec<&str> = status.displays.iter().map(|d| d.key.as_str()).collect();
                         s.displays.set_screen(&d.key, on, &connected);
                     }
+                    PanelAction::RemoveHidden(i) => {
+                        let Some((app, _)) = focal_core::hidden::apps(&s.hidden).into_iter().nth(i) else { return };
+                        focal_core::hidden::remove_app(&mut s.hidden, &app);
+                    }
+                    PanelAction::RemoveAllHidden => s.hidden.clear(),
                     PanelAction::TintPreset(i) => {
                         if let Some(name) = panel::swatch_name(i) {
                             s.effect.tint = name;
@@ -2399,6 +2762,7 @@ impl Controller {
             toggle: keys.toggle.map(|h| h.to_string()),
             curtain: keys.curtain.map(|h| h.to_string()),
             present: keys.present.map(|h| h.to_string()),
+            hide_part: keys.hide_part.map(|h| h.to_string()),
         };
         let front = status.frontmost.as_ref().and_then(|a| a.name.clone()).unwrap_or_default();
         let listed = looks::entries(self.engine.settings(), status.look.as_deref());
@@ -2421,12 +2785,19 @@ impl Controller {
         let front = frontmost_app();
         let pid = self.own_pid;
         let pins: Vec<u64> = self.engine.pinned().iter().map(|(id, _)| *id).collect();
+        // The windows will be where they are now, or a moment later.
+        let asked = self.now();
         let locked: Vec<u64> = self.engine.lock().windows().iter().map(|(id, _)| *id).collect();
         let chosen: Vec<u64> = self.lock_choice.iter().map(|(id, _)| *id).collect();
+        // Windows whose hidden parts wait with them on another Space.
+        let parked = self.hidden_parts.parked_targets();
         // In a lock, not on every look: there are ten a second, sixty while
         // a locked window is dragged.
         let now = self.now();
-        let check_closed = !self.engine.lock().locked() || now - self.closed_checked >= CLOSED_EVERY;
+        // Out of a lock, no more often than the regular `TICK`: the watch
+        // for hidden parts looks far more often than that.
+        let every = if self.engine.lock().locked() { CLOSED_EVERY } else { TICK * 0.9 };
+        let check_closed = now - self.closed_checked >= every;
         if check_closed {
             self.closed_checked = now;
         }
@@ -2445,9 +2816,12 @@ impl Controller {
             let closed = gone(pins);
             let closed_locked = gone(locked);
             let closed_chosen = gone(chosen);
+            let closed_parked = gone(parked);
             DispatchQueue::main().exec_async(move || {
                 let again = with(|c| {
                     c.query_in_flight = false;
+                    c.observed_at = asked;
+                    c.hidden_parts.forget(&closed_parked);
                     c.follow_mission_control(obs.mission_control);
                     let was_sliding = c.sliding;
                     if c.wait_for_slide(&obs.desktop) {
@@ -2924,6 +3298,7 @@ impl Controller {
         for d in &self.overlays {
             d.ensure_effect();
         }
+        self.hidden_parts.ensure_effect();
         if self.engine.lock().locked() {
             self.lock_tick();
         }
@@ -2952,6 +3327,8 @@ impl Controller {
     /// Any environment change: hide now, rebuild once things settle (ADR-021).
     fn schedule_rebuild(&mut self, why: &str) {
         log::info!("{why}: rebuilding overlays");
+        // The drawing layer was fitted to a screen that has changed.
+        self.end_hide_draw();
         self.handle(Command::Suspend(Suspension::DisplayRebuild), Source::System);
         // The barrier can't wait for the displays to settle: a display
         // plugged in during a lock would be open until then.
@@ -2981,6 +3358,8 @@ impl Controller {
         self.strip_shown = None;
         self.strip_below = None;
         self.screens = displays::screens(self.mtm);
+        // Each patch is put again where its window is on the new displays.
+        self.hidden_parts.displays_changed();
         self.overlays = self.screens.iter().map(|s| DisplaySpaces::new(self.mtm, s)).collect();
         self.stack.clear();
         log::info!("overlays rebuilt for displays {:?}", self.screens.iter().map(|s| s.id).collect::<Vec<_>>());
@@ -3084,6 +3463,13 @@ pub fn run() {
         lock_away: false,
         returned_at: f64::NEG_INFINITY,
         closed_checked: f64::NEG_INFINITY,
+        hidden_parts: Patches::new(),
+        hidden_watch: None,
+        hidden_follow: None,
+        observed_at: f64::NEG_INFINITY,
+        hidden_frames: (0, 0.0),
+        hide_draw: None,
+        hide_refused: None,
     };
     // The Mac adapter has a barrier and the system's unlock prompt.
     controller.engine.allow_guest_lock();

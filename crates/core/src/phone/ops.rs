@@ -173,6 +173,9 @@ pub fn allowed(request: &Request) -> bool {
                 | Command::CheckForUpdates
         ),
         Request::Edit(e) => !matches!(e, Edit::PhoneRemote(_)),
+        // Hidden parts are drawn, listed and removed at the computer: a
+        // phone has no business with what its owner keeps out of sight.
+        Request::Hidden(_) => false,
     }
 }
 

@@ -11,6 +11,7 @@ pub mod desktop;
 pub mod engine;
 pub mod fade;
 pub mod geometry;
+pub mod hidden;
 pub mod hotkey;
 pub mod lock;
 pub mod looks;

@@ -311,13 +311,14 @@ fn run_with(built_in: &[Look], s: &mut Settings, op: &Op) -> Result<String, Stri
 
 /// What Focal's own shortcuts do, in the order of
 /// `ResolvedHotkeys::all`, then the fixed Guest Lock one.
-const OWN: [&str; 7] = [
+const OWN: [&str; 8] = [
     "turns the blur on or off",
     "ignores the app in front",
     "opens Focal's settings",
     "pins the window in front",
     "hides everything",
     "turns Presenter Mode on or off",
+    "hides part of the window in front",
     "starts and ends a Guest Lock",
 ];
 
@@ -328,7 +329,7 @@ const OWN: [&str; 7] = [
 pub fn shortcut_problem(s: &Settings, name: &str, hk: Hotkey) -> Option<String> {
     let key = |spec: &str| parse_hotkey(spec).ok().flatten();
     let h = &s.hotkeys;
-    let own = [h.toggle.as_str(), h.ignore_app.as_str(), h.settings.as_str(), h.pin.as_str(), h.curtain.as_str(), h.present.as_str(), crate::platform::LOCK_HOTKEY];
+    let own = [h.toggle.as_str(), h.ignore_app.as_str(), h.settings.as_str(), h.pin.as_str(), h.curtain.as_str(), h.present.as_str(), h.hide_part.as_str(), crate::platform::LOCK_HOTKEY];
     if let Some(i) = own.iter().position(|spec| key(spec) == Some(hk)) {
         return Some(format!("{hk} already {}", OWN[i]));
     }

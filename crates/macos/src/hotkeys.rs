@@ -91,6 +91,8 @@ pub enum HotkeyAction {
     Curtain,
     /// Turn Presenter Mode on or off.
     Present,
+    /// Draw hidden parts over the window in front.
+    HidePart,
     /// Switch to a saved look: its place among the looks with a shortcut
     /// (`ResolvedHotkeys::looks`).
     Look(u32),
@@ -109,6 +111,7 @@ impl HotkeyAction {
             Self::Lock => 5,
             Self::Curtain => 6,
             Self::Present => 7,
+            Self::HidePart => 8,
             Self::Look(i) => LOOK_IDS + i,
         }
     }
@@ -117,7 +120,7 @@ impl HotkeyAction {
         if id >= LOOK_IDS {
             return Some(Self::Look(id - LOOK_IDS));
         }
-        [Self::Toggle, Self::IgnoreApp, Self::Settings, Self::Pin, Self::Lock, Self::Curtain, Self::Present].into_iter().find(|a| a.id() == id)
+        [Self::Toggle, Self::IgnoreApp, Self::Settings, Self::Pin, Self::Lock, Self::Curtain, Self::Present, Self::HidePart].into_iter().find(|a| a.id() == id)
     }
 }
 

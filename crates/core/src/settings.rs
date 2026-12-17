@@ -34,6 +34,8 @@ pub struct Settings {
     /// Presenter Mode (see `presenter`): what to run as it starts and
     /// ends, and, while it is on, the settings to go back to.
     pub presenter: crate::presenter::Presenter,
+    /// Hidden parts: `[[hidden]]` tables (see `hidden`). None to start with.
+    pub hidden: Vec<crate::hidden::Hidden>,
 }
 
 /// How a guest lock locks (ADR-038). Which windows is chosen each time,
@@ -300,6 +302,9 @@ pub struct Hotkeys {
     pub curtain: String,
     /// Turn Presenter Mode on or off. None to start with.
     pub present: String,
+    /// Draw boxes over parts of the window in front, to keep them blurred
+    /// (`hidden`). None to start with; macOS.
+    pub hide_part: String,
     /// A shortcut for a saved look, by the look's name: `looks = { "Film" =
     /// "ctrl+alt+shift+1" }`. None to start with.
     pub looks: std::collections::BTreeMap<String, String>,
@@ -320,6 +325,7 @@ impl Default for Settings {
             guest_lock: LockSettings::default(),
             looks: Vec::new(),
             presenter: Default::default(),
+            hidden: Vec::new(),
         }
     }
 }
@@ -407,7 +413,7 @@ impl Default for Rules {
 impl Default for Hotkeys {
     fn default() -> Self {
         let [toggle, ignore_app, settings, pin, curtain] = crate::platform::DEFAULT_HOTKEYS.map(String::from);
-        Self { toggle, ignore_app, settings, pin, curtain, present: String::new(), looks: Default::default() }
+        Self { toggle, ignore_app, settings, pin, curtain, present: String::new(), hide_part: String::new(), looks: Default::default() }
     }
 }
 
@@ -428,6 +434,7 @@ pub struct ResolvedHotkeys {
     pub pin: Option<Hotkey>,
     pub curtain: Option<Hotkey>,
     pub present: Option<Hotkey>,
+    pub hide_part: Option<Hotkey>,
     /// The looks with a shortcut: each one's name and hotkey.
     pub looks: Vec<(String, Hotkey)>,
 }
@@ -435,8 +442,8 @@ pub struct ResolvedHotkeys {
 impl ResolvedHotkeys {
     /// Focal's own hotkeys of the settings file, set or not (the looks'
     /// are in `looks`).
-    pub fn all(&self) -> [Option<Hotkey>; 6] {
-        [self.toggle, self.ignore_app, self.settings, self.pin, self.curtain, self.present]
+    pub fn all(&self) -> [Option<Hotkey>; 7] {
+        [self.toggle, self.ignore_app, self.settings, self.pin, self.curtain, self.present, self.hide_part]
     }
 }
 
@@ -452,6 +459,7 @@ impl Settings {
         let dark_tint = self.dark.validate("dark", &mut warnings);
         self.gradient.validate("gradient", &mut warnings);
         crate::looks::validate(self, &mut warnings);
+        crate::hidden::validate(&mut self.hidden, &mut warnings);
         if let Some(before) = &mut self.presenter.before {
             before.validate(&mut warnings);
         }
@@ -481,13 +489,14 @@ impl Settings {
             pin: hotkey("pin", &self.hotkeys.pin),
             curtain: hotkey("curtain", &self.hotkeys.curtain),
             present: hotkey("present", &self.hotkeys.present),
+            hide_part: hotkey("hide_part", &self.hotkeys.hide_part),
             looks: Vec::new(),
         };
         // A look's shortcut gives way to Focal's own.
         hotkeys.looks = crate::looks::resolve_shortcuts(self, &mut warnings);
         let mut seen = std::collections::HashSet::new();
         for (name, hk) in
-            ["toggle", "ignore_app", "settings", "pin", "curtain", "present"].into_iter().zip(hotkeys.all())
+            ["toggle", "ignore_app", "settings", "pin", "curtain", "present", "hide_part"].into_iter().zip(hotkeys.all())
         {
             if let Some(hk) = hk
                 && !seen.insert(hk)
@@ -666,6 +675,7 @@ settings = "ctrl+alt+cmd+comma"
 pin = "ctrl+alt+cmd+p"          # pin the window in front so it stays sharp, or unpin it
 curtain = "ctrl+alt+cmd+h"      # hide everything at once, every screen and window; again to show it
 present = ""                    # turn Presenter Mode on or off; none to start with
+hide_part = ""                  # draw boxes over parts of the window in front that stay blurred; none to start with
 "##,
     r##"
 [guest_lock]
@@ -973,6 +983,10 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("hotkeys", "pin", s.hotkeys.pin.as_str().into())?;
     set("hotkeys", "curtain", s.hotkeys.curtain.as_str().into())?;
     set("hotkeys", "present", s.hotkeys.present.as_str().into())?;
+    // Only macOS draws hidden parts so far: other files don't gain the key.
+    if cfg!(target_os = "macos") {
+        set("hotkeys", "hide_part", s.hotkeys.hide_part.as_str().into())?;
+    }
     // Linux has no Guest Lock yet.
     if cfg!(any(target_os = "macos", windows)) {
         set("guest_lock", "strict", s.guest_lock.strict.into())?;
@@ -984,6 +998,8 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set_look_shortcuts(&mut doc, &s.hotkeys.looks);
     crate::presenter::write(&mut doc, &s.presenter);
     crate::looks::write(&mut doc, &s.looks);
+    // Hidden parts, the same way: no tables until there is one.
+    crate::hidden::write(&mut doc, &s.hidden);
     Ok(doc.to_string())
 }
 

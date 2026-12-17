@@ -160,6 +160,14 @@ pub enum PanelAction {
     OpenGuestWindow(i32),
     /// "Lock Now", to the windows in the card.
     LockNow,
+    /// The quick page's Hide Part of This Window tile: draw hidden parts
+    /// over the window in front (`focal_core::hidden`).
+    HidePart,
+    /// The Hidden Parts card: remove the parts of the app at this place in
+    /// the list; remove them all; outline every one on screen, or stop.
+    RemoveHidden(usize),
+    RemoveAllHidden,
+    HiddenOutlines(bool),
 }
 
 /// What the panel shows.
@@ -195,6 +203,12 @@ pub struct PanelState {
     pub lock: LockPanel,
     /// Every look, built-in ones first, with the one in use.
     pub looks: Vec<focal_core::looks::Entry>,
+    /// The apps with hidden parts, each with how many it has.
+    pub hidden: Vec<(String, usize)>,
+    /// "Show outlines" is on: every hidden part on screen is outlined.
+    pub hidden_outlines: bool,
+    /// Hide Part of This Window's hotkey as the menu writes it, if set.
+    pub hide_part_hint: Option<String>,
 }
 
 /// A connected screen, as the Screens card lists it.
@@ -350,6 +364,13 @@ const HALF_TITLES: [&str; 2] = ["Hide Everything", "Presenter Mode"];
 const HALF_TITLE_SIZE: CGFloat = 13.0;
 const HALF_TITLE_X: CGFloat = 38.0;
 const HALF_TITLE_PAD: CGFloat = 6.0;
+
+/// The quick page's Hide Part of This Window tile: its title, where the
+/// title starts, and the room kept at the right for the count of hidden
+/// parts (or the shortcut). A test checks that the title fits.
+const HIDE_TITLE: &str = "Hide Part of This Window";
+const HIDE_TITLE_X: CGFloat = 42.0;
+const HIDE_COUNT_WIDTH: CGFloat = 80.0;
 
 const WIDTH: CGFloat = 344.0;
 const PAD: CGFloat = 14.0;
@@ -705,6 +726,24 @@ define_class!(
         #[unsafe(method(lockNow:))]
         fn lock_now(&self, _s: Option<&AnyObject>) {
             app::panel_action(PanelAction::LockNow);
+        }
+        #[unsafe(method(hidePart:))]
+        fn hide_part(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::HidePart);
+        }
+        /// Tagged with the app's place in the list.
+        #[unsafe(method(removeHidden:))]
+        fn remove_hidden(&self, sender: Option<&NSButton>) {
+            app::panel_action(PanelAction::RemoveHidden(sender.map_or(0, |b| b.tag()) as usize));
+        }
+        #[unsafe(method(removeAllHidden:))]
+        fn remove_all_hidden(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::RemoveAllHidden);
+        }
+        #[unsafe(method(hiddenOutlines:))]
+        fn hidden_outlines(&self, sender: Option<&objc2_app_kit::NSSwitch>) {
+            let on = sender.is_some_and(|s| s.state() == objc2_app_kit::NSControlStateValueOn);
+            app::panel_action(PanelAction::HiddenOutlines(on));
         }
         #[unsafe(method(mono:))]
         fn mono(&self, _s: Option<&AnyObject>) {
@@ -1214,6 +1253,9 @@ pub struct Panel {
     curtain_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>),
     presenter_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>),
     lock_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
+    /// Hide Part of This Window: icon, title and how many parts are
+    /// hidden. It puts the drawing layer up over the window in front.
+    hide_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
     card: Retained<NSView>,
     sliders: Vec<SliderRow>,
     textures: Vec<(Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>)>,
@@ -1243,7 +1285,7 @@ pub struct Panel {
 impl Panel {
     pub fn new(mtm: MainThreadMarker) -> Self {
         let target = Target::new(mtm);
-        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 22.0 + PAD;
+        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 22.0 + PAD;
         let frame = rect(0.0, 0.0, WIDTH, height);
         let window_frame = rect(0.0, 0.0, WIDTH + 2.0 * MARGIN, height + 2.0 * MARGIN);
         let window: Retained<KeyPanel> = unsafe {
@@ -1544,6 +1586,30 @@ impl Panel {
             (t, g, title, count)
         };
 
+        // Row 10: hidden parts (`focal_core::hidden`). The tile puts the
+        // drawing layer up over the window in front; More settings lists
+        // and removes what was drawn.
+        y += 46.0 + GAP;
+        let hide_button = {
+            let t = tile(mtm, rect(PAD, y, INNER, 46.0), &target, sel!(hidePart:), HIDE_TITLE);
+            if let Some(layer) = t.layer() {
+                layer.setCornerRadius(23.0);
+            }
+            let g = symbol(mtm, "rectangle.dashed", 15.0);
+            g.setFrame(rect(14.0, 12.0, 22.0, 22.0));
+            let title = label(mtm, HIDE_TITLE, 13.0, unsafe { NSFontWeightSemibold });
+            title.setFrame(rect(HIDE_TITLE_X, 14.0, INNER - HIDE_TITLE_X - 14.0 - HIDE_COUNT_WIDTH - 4.0, 18.0));
+            let count = label(mtm, "", 13.0, unsafe { NSFontWeightRegular });
+            count.setAlignment(NSTextAlignment::Right);
+            count.setFrame(rect(INNER - 14.0 - HIDE_COUNT_WIDTH, 14.0, HIDE_COUNT_WIDTH, 18.0));
+            for v in [&*g as &NSView, &title, &count] {
+                t.addSubview(v);
+            }
+            content.addSubview(&t);
+            ax::quiet_children(&t);
+            (t, g, title, count)
+        };
+
         // Footer.
         y += 46.0 + GAP;
         let more_btn = unsafe {
@@ -1604,6 +1670,7 @@ impl Panel {
             curtain_button,
             presenter_button,
             lock_button,
+            hide_button,
             card,
             sliders,
             textures,
@@ -2040,7 +2107,18 @@ impl Panel {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if self.on_more {
-            self.more.update(&state.settings, state.blur_unavailable, &state.pinned, &state.screens, &state.phone, &state.lock, &state.looks, look, &p);
+            self.more.update(
+                &state.settings,
+                state.blur_unavailable,
+                &state.pinned,
+                &state.screens,
+                &state.phone,
+                &state.lock,
+                &state.looks,
+                (&state.hidden, state.hidden_outlines),
+                look,
+                &p,
+            );
         }
 
         self.iris.show(state.enabled, state.blur, &p);
@@ -2189,6 +2267,38 @@ impl Panel {
             count.setStringValue(&NSString::from_str(&shown));
             t.setToolTip(Some(&NSString::from_str(&spoken)));
             t.setAccessibilityValueDescription(Some(&NSString::from_str(&spoken)));
+        }
+        // Hide Part of This Window: how many parts are hidden, or the
+        // hotkey. Off with no app in front to draw over.
+        {
+            let (t, g, title, count) = &self.hide_button;
+            let (ink, glyph) = paint_tile(t, false, &p);
+            g.setContentTintColor(Some(glyph));
+            title.setTextColor(Some(ink));
+            count.setTextColor(Some(ink));
+            count.setAlphaValue(0.7);
+            t.setEnabled(state.front.is_some() && !state.curtain);
+            let parts: usize = state.hidden.iter().map(|(_, n)| n).sum();
+            let apps = state.hidden.len();
+            let shown = match (parts, &state.hide_part_hint) {
+                (0, Some(hk)) => hk.clone(),
+                (0, None) => String::new(),
+                (n, _) => format!("{n} hidden"),
+            };
+            count.setStringValue(&NSString::from_str(&shown));
+            let saved = match (parts, apps) {
+                (0, _) => "Nothing is hidden yet.".to_string(),
+                (1, _) => "1 part is hidden.".to_string(),
+                (n, 1) => format!("{n} parts are hidden, in 1 app."),
+                (n, a) => format!("{n} parts are hidden, in {a} apps."),
+            };
+            let mut help = "Draw boxes over parts of the window in front. They stay blurred whenever this app's windows show, with the blur on or off.".to_string();
+            if let Some(hk) = &state.hide_part_hint {
+                help.push_str(&format!(" {} does the same.", spoken_shortcut(hk)));
+            }
+            t.setToolTip(Some(&NSString::from_str(&format!("{help} {saved}"))));
+            t.setAccessibilityHelp(Some(&NSString::from_str(&help)));
+            t.setAccessibilityValueDescription(Some(&NSString::from_str(&saved)));
         }
 
         paint(&self.card, &p.tile, &p.tile_edge);
@@ -2366,6 +2476,28 @@ mod tests {
             let size: NSSize = unsafe { msg_send![&*NSString::from_str(title), sizeWithAttributes: &*attributes] };
             println!("{title}: {:.1} of {room:.1}", size.width);
             assert!(size.width <= room, "\"{title}\" is {:.1} points wide; the tile has room for {room:.1}", size.width);
+        }
+    }
+
+    /// So does the Hide Part of This Window tile's, beside its count; and
+    /// the count's room holds the longest shortcut and a three-figure count.
+    #[test]
+    fn the_hide_part_tiles_title_fits() {
+        let width = |text: &str, weight: CGFloat| -> CGFloat {
+            let font = NSFont::systemFontOfSize_weight(13.0, weight);
+            let attributes: Retained<NSObject> = unsafe { msg_send![objc2::class!(NSDictionary), dictionaryWithObject: &*font, forKey: ns_string!("NSFont")] };
+            let size: NSSize = unsafe { msg_send![&*NSString::from_str(text), sizeWithAttributes: &*attributes] };
+            size.width
+        };
+        // A label keeps 2 points clear of its text at each end.
+        let room = INNER - HIDE_TITLE_X - 14.0 - HIDE_COUNT_WIDTH - 4.0 - 4.0;
+        let title = width(HIDE_TITLE, unsafe { NSFontWeightSemibold });
+        println!("{HIDE_TITLE}: {title:.1} of {room:.1}");
+        assert!(title <= room, "the title is {title:.1} points wide; the tile has room for {room:.1}");
+        for count in ["⌃⌥⇧⌘F12", "120 hidden"] {
+            let w = width(count, unsafe { NSFontWeightRegular });
+            println!("{count}: {w:.1} of {:.1}", HIDE_COUNT_WIDTH - 4.0);
+            assert!(w <= HIDE_COUNT_WIDTH - 4.0, "\"{count}\" is {w:.1} points wide");
         }
     }
 }

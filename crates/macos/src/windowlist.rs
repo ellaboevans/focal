@@ -5,8 +5,8 @@
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CFArray, CFString};
 use objc2_core_graphics::{
-    CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer,
-    kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID,
+    CGWindowListCopyWindowInfo, CGWindowListCreateDescriptionFromArray, CGWindowListOption, kCGWindowAlpha, kCGWindowBounds,
+    kCGWindowIsOnscreen, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, ns_string};
 
@@ -112,6 +112,39 @@ pub fn observe(own_pid: i32) -> Observation {
     obs
 }
 
+/// Where windows `ids` are now, for those on screen: a lookup of only
+/// these windows, which costs a fraction of a whole list (`observe`), so
+/// hidden parts can follow a moving window every display frame. Safe
+/// from any thread.
+pub fn frames_of(ids: &[u64]) -> Vec<(u64, Rect)> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    // The array holds the window numbers themselves, not objects.
+    let mut values: Vec<*const std::ffi::c_void> = ids.iter().map(|id| *id as usize as *const std::ffi::c_void).collect();
+    let Some(array) = (unsafe { CFArray::new(None, values.as_mut_ptr(), values.len() as isize, std::ptr::null()) }) else {
+        return Vec::new();
+    };
+    let Some(list) = (unsafe { CGWindowListCreateDescriptionFromArray(Some(&array)) }) else {
+        return Vec::new();
+    };
+    let described: &NSArray<NSDictionary<NSString, AnyObject>> =
+        unsafe { &*((&*list) as *const CFArray as *const NSArray<NSDictionary<NSString, AnyObject>>) };
+    let (k_num, k_bounds, k_onscreen) = unsafe { (key(kCGWindowNumber), key(kCGWindowBounds), key(kCGWindowIsOnscreen)) };
+    let mut found = Vec::with_capacity(ids.len());
+    for d in described.iter() {
+        if number(&d, k_onscreen).unwrap_or(0.0) == 0.0 {
+            continue;
+        }
+        let Some(num) = number(&d, k_num) else { continue };
+        let Some(b) = d.objectForKey(k_bounds).and_then(|b| b.downcast::<NSDictionary>().ok()) else { continue };
+        let b: &NSDictionary<NSString, AnyObject> = unsafe { &*((&*b) as *const NSDictionary as *const NSDictionary<NSString, AnyObject>) };
+        let get = |k: &NSString| number(b, k).unwrap_or(0.0);
+        found.push((num as u64, Rect::new(get(ns_string!("X")), get(ns_string!("Y")), get(ns_string!("Width")), get(ns_string!("Height")))));
+    }
+    found
+}
+
 /// Whether window `id` still exists, on any Space. Safe from any thread.
 pub fn window_exists(id: u64) -> bool {
     CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, id as u32).is_some_and(|list| list.count() > 0)
@@ -183,9 +216,24 @@ pub fn directly_below(stack: &[u64], target: u64, me: u64, ours: &[u64]) -> bool
     false
 }
 
+/// Whether `me` sits directly above `target`, allowing only our own
+/// windows (`ours`) in between: a hidden part over its window.
+pub fn directly_above(stack: &[u64], target: u64, me: u64, ours: &[u64]) -> bool {
+    let Some(t) = stack.iter().position(|&n| n == target) else { return false };
+    for &n in stack[..t].iter().rev() {
+        if n == me {
+            return true;
+        }
+        if !ours.contains(&n) {
+            return false;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{directly_below, is_mission_control};
+    use super::{directly_above, directly_below, is_mission_control};
     use focal_core::Rect;
 
     #[test]
@@ -207,5 +255,17 @@ mod tests {
         assert!(!directly_below(&stack, 5, 100, &[100, 101]), "window 9 is in between");
         assert!(!directly_below(&stack, 7, 100, &[100, 101]), "overlay is above the target");
         assert!(!directly_below(&stack, 42, 100, &[100, 101]), "target not on screen");
+    }
+
+    #[test]
+    fn above_check_allows_our_other_patches_in_between() {
+        // Front to back: a window, two patches over window 9, then 9, 7.
+        let stack = [5, 200, 201, 9, 7];
+        assert!(directly_above(&stack, 9, 201, &[200, 201]));
+        assert!(directly_above(&stack, 9, 200, &[200, 201]));
+        assert!(!directly_above(&stack, 7, 200, &[200, 201]), "window 9 is in between");
+        assert!(!directly_above(&stack, 5, 200, &[200, 201]), "the patch is below the target");
+        assert!(!directly_above(&stack, 42, 200, &[200, 201]), "target not on screen");
+        assert!(!directly_above(&[200, 5, 9], 9, 200, &[200]), "another window came between");
     }
 }

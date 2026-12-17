@@ -299,17 +299,24 @@ pub fn swatch_name(i: usize) -> Option<String> {
     PRESETS.get(i - 1).map(|(name, _)| (*name).to_string())
 }
 
-pub const SHORTCUTS: [&str; 6] =
-    ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front", "Hide everything", "Presenter Mode on or off"];
+pub const SHORTCUTS: [&str; 7] = [
+    "Turn the blur on or off",
+    "Ignore the app in front",
+    "Open settings",
+    "Pin the window in front",
+    "Hide everything",
+    "Presenter Mode on or off",
+    "Hide part of a window",
+];
 
 pub fn shortcut_spec(s: &Settings, i: usize) -> &str {
     let h = &s.hotkeys;
-    [&h.toggle, &h.ignore_app, &h.settings, &h.pin, &h.curtain, &h.present][i]
+    [&h.toggle, &h.ignore_app, &h.settings, &h.pin, &h.curtain, &h.present, &h.hide_part][i]
 }
 
 pub fn set_shortcut(s: &mut Settings, i: usize, spec: String) {
     let h = &mut s.hotkeys;
-    *[&mut h.toggle, &mut h.ignore_app, &mut h.settings, &mut h.pin, &mut h.curtain, &mut h.present][i] = spec;
+    *[&mut h.toggle, &mut h.ignore_app, &mut h.settings, &mut h.pin, &mut h.curtain, &mut h.present, &mut h.hide_part][i] = spec;
 }
 
 /// A group's title: its name, or its apps' names joined.
@@ -647,6 +654,11 @@ pub struct More {
     pins_card: Card,
     pins_shown: Option<(Vec<Pinned>, String)>,
     pin_rows: Vec<Retained<NSView>>,
+    /// The hidden-parts card (`focal_core::hidden`) is rebuilt when the
+    /// parts or "Show outlines" change.
+    hidden_card: Card,
+    hidden_shown: Option<(Vec<(String, usize)>, bool)>,
+    hidden_rows: Vec<Retained<NSView>>,
     /// The Guest Lock card (ADR-038) is rebuilt when its state changes;
     /// its two choices are kept, so their thumbs can glide.
     lock_card: Card,
@@ -1046,6 +1058,9 @@ impl More {
         // Pinned windows: rows built in `show_pins`.
         let pins_card = new_card("PINNED WINDOWS");
         subs.push(pins_card.title.clone());
+        // Hidden parts: rows built in `show_hidden`.
+        let hidden_card = new_card("HIDDEN PARTS");
+        subs.push(hidden_card.title.clone());
         // Guest Lock: rows built in `show_lock`, around two kept choices.
         let lock_card = new_card("GUEST LOCK");
         subs.push(lock_card.title.clone());
@@ -1127,6 +1142,8 @@ impl More {
                 doc.addSubview(&groups_card.view);
                 doc.addSubview(&pins_card.title);
                 doc.addSubview(&pins_card.view);
+                doc.addSubview(&hidden_card.title);
+                doc.addSubview(&hidden_card.view);
                 doc.addSubview(&lock_card.title);
                 doc.addSubview(&lock_card.view);
                 doc.addSubview(&presenter_card.title);
@@ -1202,6 +1219,9 @@ impl More {
             pins_card,
             pins_shown: None,
             pin_rows: Vec::new(),
+            hidden_card,
+            hidden_shown: None,
+            hidden_rows: Vec::new(),
             lock_card,
             lock_shown: None,
             lock_rows: Vec::new(),
@@ -1225,13 +1245,13 @@ impl More {
     }
 
     /// Stack the cards top to bottom: the saved looks, the settings cards,
-    /// then ignored apps, app groups, pinned windows, Guest Lock, Presenter
-    /// Mode and the phone, then shortcuts and about.
+    /// then ignored apps, app groups, pinned windows, hidden parts, Guest
+    /// Lock, Presenter Mode and the phone, then shortcuts and about.
     fn layout(&self) {
         // Room above the first heading for its Reset chip, which stands a
         // little taller than the heading.
         let mut y = 10.0;
-        let lists = [&self.ignored_card, &self.groups_card, &self.pins_card, &self.lock_card, &self.presenter_card, &self.phone_card];
+        let lists = [&self.ignored_card, &self.groups_card, &self.pins_card, &self.hidden_card, &self.lock_card, &self.presenter_card, &self.phone_card];
         let order = std::iter::once(&self.looks_card).chain(self.cards.iter().take(6)).chain(lists).chain(self.cards.iter().skip(6));
         for c in order {
             c.title.setFrame(rect(PAD + 14.0, y, CARD_W - 28.0, 15.0));
@@ -1556,6 +1576,102 @@ impl More {
             rows.push(as_view(&t));
         }
         self.pin_rows = rows;
+        self.layout();
+    }
+
+    /// Rebuild the hidden-parts card (`focal_core::hidden`): what hidden
+    /// parts are, each app that has some (with Remove), then "Show
+    /// outlines" and "Remove all". Only apps and counts: that, and where
+    /// each box is, is all Focal keeps.
+    fn show_hidden(&mut self, hidden: &[(String, usize)], outlines: bool, p: &Palette) {
+        for v in self.hidden_rows.drain(..) {
+            v.removeFromSuperview();
+        }
+        let mtm = self.mtm;
+        let target = self.target.clone();
+        let card = self.hidden_card.view.clone();
+        // Room for the longer of the two notes, on four lines.
+        const NOTE: CGFloat = 70.0;
+        const ROW: CGFloat = 40.0;
+        const SWITCH: CGFloat = 38.0;
+        let tail = if hidden.is_empty() { 0.0 } else { 6.0 + SWITCH + 10.0 + 26.0 };
+        let h = CARD_PAD * 2.0 + NOTE + hidden.len() as CGFloat * ROW + tail;
+        card.setFrameSize(objc2_foundation::NSSize::new(CARD_W, h));
+        let at = |top: CGFloat, height: CGFloat| h - top - height;
+        let mut rows: Vec<Retained<NSView>> = Vec::new();
+        let text = if hidden.is_empty() {
+            "Draw a box over part of a window and it stays blurred whenever that app's windows show, with the blur on or off. Choose Hide Part of This Window in Focal's menu."
+        } else {
+            "These stay blurred whenever the app's windows show, with the blur on or off. Focal keeps only the app and where each box is."
+        };
+        let note = label(mtm, text, 12.0, unsafe { NSFontWeightRegular });
+        note.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByWordWrapping);
+        note.setMaximumNumberOfLines(4);
+        note.setFrame(rect(CARD_PAD, at(CARD_PAD, NOTE - 6.0), ROW_W, NOTE - 6.0));
+        note.setTextColor(Some(&p.sub));
+        card.addSubview(&note);
+        rows.push(as_view(&note));
+        let mut top = CARD_PAD + NOTE;
+        for (i, (id, parts)) in hidden.iter().enumerate() {
+            let name = app_name(id);
+            // In a row 40 high: the icon and the button centred, the name
+            // over the count.
+            let icon = NSImageView::initWithFrame(mtm.alloc(), rect(CARD_PAD, at(top + 4.0, 28.0), 28.0, 28.0));
+            icon.setImage(app_icon(id).as_deref());
+            ax::decorative(&icon);
+            let l = label(mtm, &name, 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+            l.setFrame(rect(CARD_PAD + 38.0, at(top, 19.0), ROW_W - 38.0 - 90.0, 19.0));
+            l.setTextColor(Some(&p.ink));
+            l.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
+            // The app's ID, for an app whose name says little.
+            l.setToolTip(Some(&NSString::from_str(id)));
+            let count = if *parts == 1 { "1 part".to_string() } else { format!("{parts} parts") };
+            let sub = label(mtm, &count, 12.0, unsafe { NSFontWeightRegular });
+            sub.setFrame(rect(CARD_PAD + 38.0, at(top + 19.0, 16.0), ROW_W - 38.0 - 90.0, 16.0));
+            sub.setTextColor(Some(&p.sub));
+            let (t, tl) = small_button(mtm, rect(CARD_PAD + ROW_W - 80.0, at(top + 5.0, 26.0), 80.0, 26.0), "Remove", &target, sel!(removeHidden:));
+            t.setTag(i as isize);
+            t.setAccessibilityLabel(Some(&NSString::from_str(&format!("Remove the {count} hidden in {name}"))));
+            super::paint(&t, &p.tile, &p.tile_edge);
+            tl.setTextColor(Some(&p.ink));
+            add(&card, &[&icon, &l, &sub, &t]);
+            rows.extend([as_view(&icon), as_view(&l), as_view(&sub), as_view(&t)]);
+            top += ROW;
+        }
+        if !hidden.is_empty() {
+            top += 6.0;
+            let title = "Show outlines";
+            let detail = "Outline every hidden part on screen";
+            let l = label(mtm, title, 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+            l.setFrame(rect(CARD_PAD, at(top, 19.0), ROW_W - 52.0, 19.0));
+            l.setTextColor(Some(&p.ink));
+            ax::decorative(&l);
+            let dl = label(mtm, detail, 12.0, unsafe { NSFontWeightRegular });
+            dl.setFrame(rect(CARD_PAD, at(top + 20.0, 17.0), ROW_W - 52.0, 17.0));
+            dl.setTextColor(Some(&p.sub));
+            ax::decorative(&dl);
+            let sw = NSSwitch::initWithFrame(mtm.alloc(), rect(0.0, 0.0, 40.0, 24.0));
+            let fit = sw.fittingSize();
+            let (sw_w, sw_h) = (fit.width.max(30.0), fit.height.max(18.0));
+            sw.setFrame(rect(CARD_PAD + ROW_W - sw_w, at(top + (SWITCH - sw_h) / 2.0, sw_h), sw_w, sw_h));
+            sw.setState(if outlines { NSControlStateValueOn } else { NSControlStateValueOff });
+            unsafe {
+                sw.setTarget(Some(&*target));
+                sw.setAction(Some(sel!(hiddenOutlines:)));
+            }
+            sw.setAccessibilityLabel(Some(&NSString::from_str(title)));
+            sw.setAccessibilityHelp(Some(&NSString::from_str(detail)));
+            add(&card, &[&l, &dl, &sw]);
+            rows.extend([as_view(&l), as_view(&dl), as_view(&sw)]);
+            top += SWITCH + 10.0;
+            let (t, tl) = small_button(mtm, rect(CARD_PAD + ROW_W - 100.0, at(top, 26.0), 100.0, 26.0), "Remove all", &target, sel!(removeAllHidden:));
+            t.setAccessibilityLabel(Some(ns_string!("Remove every hidden part")));
+            super::paint(&t, &p.tile, &p.tile_edge);
+            tl.setTextColor(Some(&p.ink));
+            card.addSubview(&t);
+            rows.push(as_view(&t));
+        }
+        self.hidden_rows = rows;
         self.layout();
     }
 
@@ -2286,6 +2402,7 @@ impl More {
         phone: &PhonePanel,
         lock: &LockPanel,
         looks: &[Entry],
+        hidden: (&[(String, usize)], bool),
         look: (bool, bool),
         p: &Palette,
     ) {
@@ -2300,7 +2417,7 @@ impl More {
             for i in &self.icons {
                 i.setContentTintColor(Some(&p.ink));
             }
-            for c in self.cards.iter().chain([&self.looks_card, &self.ignored_card, &self.groups_card, &self.pins_card, &self.lock_card, &self.presenter_card, &self.phone_card]) {
+            for c in self.cards.iter().chain([&self.looks_card, &self.ignored_card, &self.groups_card, &self.pins_card, &self.hidden_card, &self.lock_card, &self.presenter_card, &self.phone_card]) {
                 super::paint(&c.view, &p.tile, &p.tile_edge);
             }
             self.lock_strength.paint(p);
@@ -2328,6 +2445,7 @@ impl More {
             self.screens_shown = None;
             self.groups_shown = None;
             self.pins_shown = None;
+            self.hidden_shown = None;
             self.lock_shown = None;
             self.phone_shown = None;
             self.palette_look = Some(look);
@@ -2438,6 +2556,10 @@ impl More {
             self.show_pins(pinned, if shortcut == "None" { "a shortcut" } else { &shortcut }, p);
             self.pins_shown = Some(pins);
         }
+        if self.hidden_shown.as_ref().is_none_or(|(apps, outlines)| apps.as_slice() != hidden.0 || *outlines != hidden.1) {
+            self.show_hidden(hidden.0, hidden.1, p);
+            self.hidden_shown = Some((hidden.0.to_vec(), hidden.1));
+        }
         if self.lock_shown.as_ref() != Some(lock) {
             self.show_lock(lock, p);
             self.lock_shown = Some(lock.clone());
@@ -2522,6 +2644,9 @@ mod tests {
         assert_eq!(s.hotkeys.present, "ctrl+alt+cmd+m");
         set_shortcut(&mut s, 4, "ctrl+alt+cmd+y".into());
         assert_eq!(s.hotkeys.curtain, "ctrl+alt+cmd+y");
+        assert_eq!(shortcut_spec(&Settings::default(), 6), "", "Hide part of a window: none to start with");
+        set_shortcut(&mut s, 6, "ctrl+alt+cmd+b".into());
+        assert_eq!(s.hotkeys.hide_part, "ctrl+alt+cmd+b");
         assert_eq!(shortcut_text(""), "None");
     }
 }
