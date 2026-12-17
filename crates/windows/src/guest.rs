@@ -135,6 +135,7 @@ fn catcher(ex: WINDOW_EX_STYLE, r: RECT) -> Option<HWND> {
     unsafe {
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA);
     }
+    crate::overlay::no_transitions(hwnd);
     Some(hwnd)
 }
 

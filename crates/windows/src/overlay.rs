@@ -24,7 +24,7 @@ use windows::UI::Composition::{
     ContainerVisual, SpriteVisual,
 };
 use windows::Win32::Foundation::{COLORREF, E_ACCESSDENIED, ERROR_INVALID_WINDOW_HANDLE, HINSTANCE, HWND};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Interface, PCWSTR, Result, w};
@@ -413,6 +413,19 @@ pub struct Overlay {
     kept: Cell<Option<(EffectParams, Rgb)>>,
 }
 
+/// Show and hide window `hwnd` in place, without DWM's transitions: the
+/// overlay is shown each time the blur turns on, and the system's open
+/// animation would play across the whole screen, a shake before the blur
+/// settles (as on the Mac, PR #86). Focal's own fades are its own visuals,
+/// so they are unchanged. Every window Focal shows over the screen does
+/// this when it is made; if Windows refuses, the window still works.
+pub fn no_transitions(hwnd: HWND) {
+    let on: i32 = 1;
+    if let Err(e) = unsafe { DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, (&raw const on).cast(), size_of::<i32>() as u32) } {
+        log::debug!("window transitions could not be turned off ({e})");
+    }
+}
+
 impl Overlay {
     pub fn new(c: &Compositor, instance: HINSTANCE, screen: &Screen) -> Result<Self> {
         let r = screen.rect;
@@ -439,6 +452,7 @@ impl Overlay {
             let on: i32 = 1;
             DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const i32 as *const _, size_of::<i32>() as u32)?;
         }
+        no_transitions(hwnd);
         let interop: ICompositorDesktopInterop = c.cast()?;
         let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, false)? };
         let full = Vector2 { X: 1.0, Y: 1.0 };
