@@ -13,7 +13,7 @@ use objc2::rc::Retained;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSAccessibility, NSBackingStoreType, NSColor, NSFont, NSFontWeightMedium, NSFontWeightRegular, NSTextAlignment,
-    NSTextField, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSTextField, NSView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -65,6 +65,8 @@ fn window(mtm: MainThreadMarker, frame: NSRect, why: &Why) -> Retained<NSWindow>
     window.setOpaque(true);
     window.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(0.07, 0.07, 0.08, 1.0)));
     window.setHasShadow(false);
+    // Appear in place, like the blur (no open animation).
+    window.setAnimationBehavior(NSWindowAnimationBehavior::None);
     // Mission Control keeps working under it.
     window.setIgnoresMouseEvents(true);
     window.setCanHide(false);

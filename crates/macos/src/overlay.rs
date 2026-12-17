@@ -12,7 +12,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_app_kit::{
     NSAccessibility, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSNormalWindowLevel, NSView,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
-    NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
+    NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{NSNumber, NSPoint, NSRect, NSString, ns_string};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -508,6 +508,10 @@ impl Overlay {
         window.setOpaque(false);
         window.setBackgroundColor(Some(&NSColor::clearColor()));
         window.setHasShadow(false);
+        // No open animation: newer macOS can scale an ordinary window in as
+        // it appears, and the overlay appears on every turn-on and every
+        // switch of window, so the whole blur would wobble into place.
+        window.setAnimationBehavior(NSWindowAnimationBehavior::None);
         window.setIgnoresMouseEvents(true);
         // The blur is scenery: VoiceOver should go straight to the windows
         // behind it, not stop on a screen-sized Focal window.

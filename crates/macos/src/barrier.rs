@@ -13,7 +13,8 @@
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
-    NSAccessibility, NSBackingStoreType, NSColor, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSAccessibility, NSBackingStoreType, NSColor, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
@@ -79,6 +80,8 @@ fn tile(mtm: MainThreadMarker) -> Retained<NSWindow> {
     window.setOpaque(false);
     window.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, ALPHA)));
     window.setHasShadow(false);
+    // Appear in place, like the blur (no open animation).
+    window.setAnimationBehavior(NSWindowAnimationBehavior::None);
     // Unlike the blur, these take clicks: that is what they are for.
     window.setIgnoresMouseEvents(false);
     // Hiding Focal (from anywhere) must not take them away.
