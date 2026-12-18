@@ -64,6 +64,9 @@ pub enum Edit {
     /// Blur one screen or leave it alone: its number (from 1, left to
     /// right), its name or its key, as `focal status` lists them.
     Screen(String, Switch),
+    /// Show the blur in screenshots, recordings and screen shares (on), or
+    /// keep it out of them (ADR-027).
+    ShowInCaptures(Switch),
 }
 
 /// What the adapter remembers to turn a switch back on: the last gradient
@@ -78,6 +81,13 @@ impl Edit {
     /// Apply to `s`; the adapter then validates, applies and saves it.
     /// `screens`: the connected screens, for `Screen`.
     pub fn apply(&self, s: &mut Settings, last: Last, screens: &[Display]) -> Result<(), String> {
+        if let Edit::ShowInCaptures(sw) = self {
+            if !crate::platform::CAPTURE_EXCLUSION {
+                return Err(NO_CAPTURE_EXCLUSION.into());
+            }
+            s.displays.show_in_captures = sw.resolve(s.displays.show_in_captures);
+            return Ok(());
+        }
         if let Edit::Screen(which, sw) = self {
             let screen = find_screen(screens, which)?;
             let connected: Vec<&str> = screens.iter().map(|d| d.key.as_str()).collect();
@@ -124,11 +134,14 @@ impl Edit {
             Edit::CheckForUpdates(sw) => s.general.check_for_updates = sw.resolve(s.general.check_for_updates),
             Edit::PhoneRemote(sw) => s.general.phone_remote = sw.resolve(s.general.phone_remote),
             Edit::BlurOn(b) => s.displays.blur_on = *b,
-            Edit::Screen(..) => unreachable!("handled above"),
+            Edit::Screen(..) | Edit::ShowInCaptures(_) => unreachable!("handled above"),
         }
         Ok(())
     }
 }
+
+/// Said where captures can't be told to leave the blur out.
+pub const NO_CAPTURE_EXCLUSION: &str = "keeping the blur out of screenshots, recordings and screen shares isn't available on this platform yet";
 
 /// The connected screen `which` names: its number from 1 in reading
 /// order, its key, or (ignoring case) its name.
@@ -198,6 +211,11 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["screens", "active" | "in-use"] => Request::Edit(Edit::BlurOn(BlurOn::Active)),
         ["screens", "chosen" | "choose"] => Request::Edit(Edit::BlurOn(BlurOn::Chosen)),
         ["screens", b] => return Err(format!("\"{b}\" is not a choice: use all, active or chosen")),
+        // Screenshots, recordings and screen shares (ADR-027).
+        ["capture", "show" | "on"] => Request::Edit(Edit::ShowInCaptures(Switch::On)),
+        ["capture", "hide" | "off"] => Request::Edit(Edit::ShowInCaptures(Switch::Off)),
+        ["capture", "toggle"] => Request::Edit(Edit::ShowInCaptures(Switch::Toggle)),
+        ["capture", ..] => return Err("use \"focal capture show\", \"hide\" or \"toggle\"".into()),
         // A screen's name keeps its case for the reply; matching ignores it.
         ["screen", _, s] => Request::Edit(Edit::Screen(parts[1].to_string(), switch(s)?)),
         ["quit"] => Request::Command(Command::Quit),
@@ -505,6 +523,10 @@ pub const HELP: &str = help!(
                              they stay blurred whenever that app's windows
                              show, with the blur on or off (Escape, Done
                              or hide-part again finishes)
+  capture show|hide|toggle   show the blur in screenshots, recordings and
+                             screen shares (the default), or keep it out
+                             of them; Presenter Mode, Hide Everything and
+                             Guest Lock always show it
   hidden list                the hidden parts, as JSON: each one's app and
                              box, nothing else
   hidden clear [bundle-id]   remove every hidden part, or one app's
@@ -651,6 +673,28 @@ mod tests {
             assert!(parse(bad).is_err(), "{bad:?} should be rejected");
         }
         assert!(parse("display/global").unwrap_err().contains("Monocle command"));
+    }
+
+    #[test]
+    fn capture_commands_set_whether_captures_show_the_blur() {
+        assert_eq!(edit("capture/hide"), Edit::ShowInCaptures(Switch::Off));
+        assert_eq!(edit("focal://capture/SHOW"), Edit::ShowInCaptures(Switch::On));
+        assert_eq!(edit("capture/toggle"), Edit::ShowInCaptures(Switch::Toggle));
+        assert_eq!(edit("capture/off"), Edit::ShowInCaptures(Switch::Off));
+        for bad in ["capture", "capture/maybe", "capture/hide/now"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        let last = Last { edge: Edge::Bottom, monochrome: 100 };
+        let mut s = Settings::default();
+        let hide = Edit::ShowInCaptures(Switch::Off).apply(&mut s, last, &[]);
+        if crate::platform::CAPTURE_EXCLUSION {
+            assert!(hide.is_ok() && !s.displays.show_in_captures);
+            Edit::ShowInCaptures(Switch::Toggle).apply(&mut s, last, &[]).unwrap();
+            assert!(s.displays.show_in_captures);
+        } else {
+            assert_eq!(hide, Err(NO_CAPTURE_EXCLUSION.to_string()), "said, not silently ignored");
+            assert!(s.displays.show_in_captures);
+        }
     }
 
     #[test]

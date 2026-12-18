@@ -186,6 +186,11 @@ pub struct Displays {
     /// With `BlurOn::Chosen`: the screens to blur, by `Display::key`. A
     /// screen that isn't connected stays on the list for when it's back.
     pub chosen: Vec<String>,
+    /// Screenshots, recordings and screen shares show the blur, as the
+    /// screen does (ADR-027). Off, they see the screen without it, except
+    /// while it keeps the screen private (`plan::capture`). Only where
+    /// `platform::CAPTURE_EXCLUSION`; elsewhere it is always on.
+    pub show_in_captures: bool,
 }
 
 impl Displays {
@@ -397,7 +402,7 @@ impl Default for Gradient {
 
 impl Default for Displays {
     fn default() -> Self {
-        Self { mode: DisplayMode::PerScreen, blur_on: BlurOn::All, chosen: Vec::new() }
+        Self { mode: DisplayMode::PerScreen, blur_on: BlurOn::All, chosen: Vec::new(), show_in_captures: true }
     }
 }
 
@@ -505,6 +510,12 @@ impl Settings {
             }
         }
         self.rules.ignored_apps.retain(|a| !a.trim().is_empty());
+        // A file shared with a Mac can say it; here captures can't be told
+        // to leave the blur out, so they show it, as the screen does.
+        if !self.displays.show_in_captures && !crate::platform::CAPTURE_EXCLUSION {
+            warnings.push("displays.show_in_captures = false: this platform can't keep the blur out of captures yet; it shows in them".into());
+            self.displays.show_in_captures = true;
+        }
         let mut seen = std::collections::HashSet::new();
         self.displays.chosen.retain(|k| !k.trim().is_empty() && seen.insert(k.clone()));
         for g in &mut self.rules.groups {
@@ -605,7 +616,7 @@ pub fn parse(text: &str) -> Result<(Settings, Resolved, Vec<String>), String> {
 /// The settings file's text, with the lines that differ per platform
 /// filled in (a macro, so the result stays a `&'static str`).
 macro_rules! default_file {
-    ($menu:literal, $ignored:literal, $groups:literal, $hotkeys:literal, $lock:literal) => {
+    ($menu:literal, $displays:literal, $ignored:literal, $groups:literal, $hotkeys:literal, $lock:literal) => {
         concat!(r##"# Focal settings. Saved changes apply immediately.
 version = 1
 
@@ -636,7 +647,7 @@ softness = 70               # 0–100: 0 = a hard line, 100 = fades over the who
 mode = "per-screen"         # "per-screen": each display keeps its front window sharp; "global": only the focused window
 blur_on = "all"             # which screens to blur: "all", "active" (only the one with the window in use) or "chosen"
 chosen = []                 # with "chosen": the screens to blur, as listed by `focal status` (Settings › Displays fills it in)
-
+"##, $displays, r##"
 [gestures]
 shake_toggle = true         # shake the pointer to turn the blur on or off
 shake_peek = true           # hold Shift and shake to see behind the blur (2 s, or while Shift is held)
@@ -662,6 +673,8 @@ pub const DEFAULT_FILE: &str = default_file!(
 app_strip = true            # list the apps behind the blur in a strip on it; click one to bring it forward
 check_for_updates = true    # look for a new version once a day; nothing installs until you click
 phone_remote = false        # true: a phone you paired can control Focal over this network (More settings › Phone)
+"##,
+    r##"show_in_captures = true     # false: screenshots, recordings and screen shares see the screen without the blur (Presenter Mode, Hide Everything and Guest Lock still show it)
 "##,
     r##"# Apps that switch the blur off while they are in front (bundle IDs).
 ignored_apps = ["com.apple.finder"]
@@ -701,6 +714,7 @@ app_strip = true            # list the apps behind the blur in a strip on it; cl
 check_for_updates = true    # look for a new version once a day; nothing installs until you click
 phone_remote = false        # true: a phone you paired can control Focal over this network (Settings › Phone)
 "##,
+    "",
     r##"# Apps that switch the blur off while they are in front (program file names).
 ignored_apps = ["explorer.exe"]
 "##,
@@ -730,6 +744,7 @@ time_limit = 0              # minutes until the locked window is covered too; 0:
 pub const DEFAULT_FILE: &str = default_file!(
     r##"menu_bar_click = "toggle"   # left click on the tray icon: "toggle" or "menu"
 "##,
+    "",
     r##"# Apps that switch the blur off while they are in front (app IDs: the
 # name of the app's .desktop file without the extension).
 ignored_apps = []
@@ -954,6 +969,11 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
         chosen.push(k.as_str());
     }
     set("displays", "chosen", Value::Array(chosen))?;
+    // Only where captures can be told to leave the blur out: other files
+    // don't gain the key.
+    if crate::platform::CAPTURE_EXCLUSION {
+        set("displays", "show_in_captures", s.displays.show_in_captures.into())?;
+    }
     set("gestures", "shake_toggle", s.gestures.shake_toggle.into())?;
     set("gestures", "shake_peek", s.gestures.shake_peek.into())?;
     set("gestures", "sensitivity", s.gestures.sensitivity.into())?;
@@ -1356,6 +1376,33 @@ mod tests {
         // missing key.
         assert!(!parse("[general]\napp_strip = false\n").unwrap().0.general.app_strip);
         assert_eq!(parse("[general]\nstart_enabled = true\n").unwrap().0.general.app_strip, has_strip);
+    }
+
+    #[test]
+    fn showing_the_blur_in_captures_is_read_written_and_on_by_default() {
+        let (s, _, w) = parse(DEFAULT_FILE).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert!(s.displays.show_in_captures, "the file written on first run: captures show the blur, as before");
+        // A file from before the setting: on, and no warning.
+        let (s, _, w) = parse("[displays]\nmode = \"global\"\n").unwrap();
+        assert!(s.displays.show_in_captures && w.is_empty());
+        let mut off = Settings::default();
+        off.displays.show_in_captures = false;
+        let text = set_all(DEFAULT_FILE, &off).unwrap();
+        let (back, _, w) = parse(&text).unwrap();
+        if crate::platform::CAPTURE_EXCLUSION {
+            assert!(text.contains("show_in_captures = false     # false: screenshots"), "the comment is kept: {text}");
+            assert!(!back.displays.show_in_captures && w.is_empty(), "{w:?}");
+            assert_eq!(set_all(&text, &back).unwrap(), text, "saving again changes nothing");
+        } else {
+            // Nothing here can leave it out: the file doesn't gain the key,
+            // and a file that says false (shared with a Mac) is read as on.
+            assert!(!text.contains("show_in_captures"), "{text}");
+            let (s, _, w) = parse("[displays]\nshow_in_captures = false\n").unwrap();
+            assert!(s.displays.show_in_captures);
+            assert!(w.iter().any(|m| m.contains("show_in_captures")), "{w:?}");
+        }
+        assert!(parse("[displays]\nshow_in_captures = \"no\"\n").is_err(), "a value of the wrong kind is a file error, like any other");
     }
 
     #[test]

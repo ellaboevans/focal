@@ -346,6 +346,7 @@ mod tests {
             look: None,
             displays: Vec::new(),
             active_display: None,
+            capture: crate::plan::Capture::Shown,
         }
     }
 

@@ -71,6 +71,8 @@ pub struct Status {
     /// The connected screens, and the one with the window in use.
     pub displays: Vec<crate::geometry::Display>,
     pub active_display: Option<crate::geometry::DisplayId>,
+    /// Whether screenshots, recordings and screen shares show the blur.
+    pub capture: crate::plan::Capture,
 }
 
 pub struct Engine {
@@ -334,7 +336,13 @@ impl Engine {
         };
         p.effect = self.environment.adapt(p.effect);
         p.cover_mission_control = self.suspensions.contains(&Suspension::MissionControl) && self.covered(Suspension::MissionControl);
+        p.capture = self.capture();
         p
+    }
+
+    /// Whether captures show the blur now, and why (`plan::capture`).
+    pub fn capture(&self) -> crate::plan::Capture {
+        crate::plan::capture(self.settings.displays.show_in_captures, self.lock.locked(), self.curtain, self.presenting())
     }
 
     pub fn status(&self) -> Status {
@@ -353,6 +361,7 @@ impl Engine {
             look: crate::looks::active(&self.settings),
             displays: self.snapshot.displays.clone(),
             active_display: self.snapshot.focused_window().and_then(|w| self.snapshot.display_of(w)),
+            capture: self.capture(),
         }
     }
 
@@ -558,6 +567,7 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::geometry::{Display, Rect, Window};
+    use crate::remote::Switch;
     use crate::settings::parse;
 
     #[test]
@@ -1013,6 +1023,41 @@ mod tests {
         }
         let (r, _) = s.validate();
         e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu)
+    }
+
+    #[test]
+    fn captures_leave_the_blur_out_only_while_nothing_keeps_the_screen_private() {
+        use crate::plan::{Capture, Privacy};
+        let mut e = engine();
+        e.allow_guest_lock();
+        assert_eq!((e.plan().capture, e.status().capture), (Capture::Shown, Capture::Shown), "the default: as before");
+        let mut s = e.settings().clone();
+        s.displays.show_in_captures = false;
+        let (r, _) = s.validate();
+        e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+        if !crate::platform::CAPTURE_EXCLUSION {
+            // Nothing can leave it out here: it shows, as on screen.
+            assert_eq!(e.plan().capture, Capture::Shown);
+            return;
+        }
+        assert_eq!(e.plan().capture, Capture::Hidden);
+        assert!(!e.plan().capture.shown());
+        // Presenter Mode: whatever the setting says. Its blur is for the share.
+        present(&mut e, true);
+        assert_eq!(e.plan().capture, Capture::Kept(Privacy::Presenting));
+        // The curtain over it: the curtain is named.
+        e.handle(Command::Curtain(Switch::On), Source::Menu);
+        assert_eq!(e.plan().capture, Capture::Kept(Privacy::Curtain));
+        e.handle(Command::Curtain(Switch::Off), Source::Menu);
+        present(&mut e, false);
+        assert_eq!(e.plan().capture, Capture::Hidden, "off again: as the setting says");
+        // A guest lock, with the blur off before: still in captures.
+        e.handle(Command::Off, Source::Menu);
+        e.handle(Command::Lock, Source::Hotkey);
+        assert!(e.lock().locked());
+        assert_eq!((e.plan().capture, e.status().capture), (Capture::Kept(Privacy::GuestLock), Capture::Kept(Privacy::GuestLock)));
+        // The setting doesn't change any of it while the screen is shown again.
+        assert!(!e.settings().displays.show_in_captures);
     }
 
     #[test]

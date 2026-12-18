@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::engine::Status;
-use crate::plan::Bypass;
+use crate::plan::{Bypass, Capture, Privacy};
 use crate::platform;
 use crate::settings::{Settings, corner_name, reveal_name};
 use crate::command::Suspension;
@@ -146,6 +146,22 @@ pub fn tooltip(status: &Status, toggle_hint: Option<&str>) -> String {
 }
 
 /// The state as `focal status` reports it, with the effect settings in use.
+/// Screenshots, recordings and screen shares (ADR-027): the setting, what
+/// they get now, and what keeps the blur in them against the setting.
+fn captures(capture: Capture, settings: &Settings) -> Value {
+    let kept_by = match capture {
+        Capture::Kept(Privacy::GuestLock) => Some("guest-lock"),
+        Capture::Kept(Privacy::Curtain) => Some("hide-everything"),
+        Capture::Kept(Privacy::Presenting) => Some("presenter-mode"),
+        Capture::Shown | Capture::Hidden => None,
+    };
+    json!({
+        "show": settings.displays.show_in_captures,
+        "blur": if capture.shown() { "shown" } else { "hidden" },
+        "kept_by": kept_by,
+    })
+}
+
 pub fn json(status: &Status, settings: &Settings) -> Value {
     let state = if status.locked {
         "locked"
@@ -212,6 +228,7 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         "check_for_updates": settings.general.check_for_updates,
         "phone_remote": settings.general.phone_remote,
         "blur_on": crate::settings::blur_on_name(settings.displays.blur_on),
+        "captures": captures(status.capture, settings),
         // The look in use (its values match the settings exactly), and
         // every look, built-in ones first, as `focal looks` lists them.
         "look": status.look,
@@ -265,6 +282,23 @@ mod tests {
             look: None,
             displays: Vec::new(),
             active_display: None,
+            capture: Capture::Shown,
+        }
+    }
+
+    #[test]
+    fn captures_are_reported_with_the_setting_and_what_keeps_the_blur_in_them() {
+        let mut settings = Settings::default();
+        let json_of = |capture: Capture, s: &Settings| {
+            let mut st = status();
+            st.capture = capture;
+            json(&st, s)["captures"].clone()
+        };
+        assert_eq!(json_of(Capture::Shown, &settings), json!({ "show": true, "blur": "shown", "kept_by": null }));
+        settings.displays.show_in_captures = false;
+        assert_eq!(json_of(Capture::Hidden, &settings), json!({ "show": false, "blur": "hidden", "kept_by": null }));
+        for (privacy, name) in [(Privacy::Presenting, "presenter-mode"), (Privacy::Curtain, "hide-everything"), (Privacy::GuestLock, "guest-lock")] {
+            assert_eq!(json_of(Capture::Kept(privacy), &settings), json!({ "show": false, "blur": "shown", "kept_by": name }));
         }
     }
 

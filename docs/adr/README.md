@@ -35,7 +35,7 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 | 024 | Performance and power budget with a degradation ladder | Performance | S7 | Proposed |
 | 025 | Personal distribution and signing | Delivery | S7 | Proposed |
 | 026 | No network, licensing, telemetry or auto-update | Privacy | — | Accepted (update checks superseded by 036) |
-| 027 | Overlay visible to screen sharing by default | Behaviour | — | Accepted |
+| 027 | Overlay visible to screen sharing by default | Behaviour | — | Accepted (the option to leave it out built on macOS, tested on 27.2.1) |
 | 028 | macOS Stage Manager, Spaces, full-screen handling | macOS | S1 | Proposed |
 | 029 | Own name, icon and code: functional equivalence only | Legal/IP | — | Accepted |
 | 030 | Feature flags for experimental and fragile features | Process | — | Accepted |
@@ -59,7 +59,7 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 - **Inputs**: 010, 011, 016, 018, 037 feed the command bus.
 - **Guest Lock**: 038, on 003 (overlays), 009 (permissions), 016 and 037 (commands refused during a lock), 033.
 - **Displays**: 039, on 013 (what stays sharp) and 038 (a lock blurs every screen).
-- **Privacy**: 040 (the curtain, drawn as 038 draws a lock with nothing locked), 041 (saved looks) and 027 (Presenter Mode, a built-in look).
+- **Privacy**: 040 (the curtain, drawn as 038 draws a lock with nothing locked), 041 (saved looks) and 027 (Presenter Mode, a built-in look; leaving the blur out of captures, which the privacy modes overrule).
 - **Cross-cutting**: 009, 020, 021, 024, 026, 027, 030, 031, 032.
 - **macOS UI**: 034, 035 (the strip follows 009 and 033).
 - **Delivery and legal**: 025, 029, 036 (updates; replaces part of 026).

@@ -146,6 +146,64 @@ pub struct Plan {
     /// every window, sharp, over the blur. Nothing else changes: the blur
     /// stays as it was underneath, ready for when it closes.
     pub cover_mission_control: bool,
+    /// Whether screenshots, recordings and screen shares show the blur
+    /// (ADR-027; [`capture`]). The engine sets it; the plans built here
+    /// leave it [`Capture::Shown`].
+    pub capture: Capture,
+}
+
+/// Whether the blur shows in screenshots, recordings and screen shares
+/// (ADR-027), and why.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Capture {
+    /// They show it, as the setting says: the default, and how Focal
+    /// always was. They see what the person at the screen sees.
+    #[default]
+    Shown,
+    /// They see the screen without it, as the setting says.
+    Hidden,
+    /// The setting says to leave it out, but the blur is keeping the
+    /// screen private now, so they show it.
+    Kept(Privacy),
+}
+
+/// What keeps the blur in captures whatever the setting says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Privacy {
+    GuestLock,
+    Curtain,
+    Presenting,
+}
+
+impl Capture {
+    /// Whether captures show the blur: the one thing the adapter acts on.
+    pub fn shown(self) -> bool {
+        self != Capture::Hidden
+    }
+}
+
+/// The rule for [`Capture`] (ADR-027). `show` is the setting
+/// (`displays.show_in_captures`); it decides, except while the blur keeps
+/// the screen private, when captures always show it:
+/// - **Presenter Mode** is for sharing the screen. Leaving its blur out of
+///   the share would show the viewers everything it is there to hide.
+/// - **The curtain** (Hide Everything) is for when someone can see the
+///   screen. Someone can see a shared screen too.
+/// - **A guest lock** covers everything but the locked windows. A guest in
+///   a video call in a locked browser can share the screen, and the call
+///   shows its own preview of the share: leaving the blur out of it would
+///   show the guest, and the call, what the lock covers.
+///
+/// When more than one is on, the strongest is named: the lock, the
+/// curtain, Presenter Mode.
+pub fn capture(show: bool, locked: bool, curtain: bool, presenting: bool) -> Capture {
+    match (show, locked, curtain, presenting) {
+        (true, ..) => Capture::Shown,
+        (false, true, ..) => Capture::Kept(Privacy::GuestLock),
+        (false, false, true, _) => Capture::Kept(Privacy::Curtain),
+        (false, false, false, true) => Capture::Kept(Privacy::Presenting),
+        (false, false, false, false) => Capture::Hidden,
+    }
 }
 
 /// System display preferences that change how the effect can be drawn
@@ -240,6 +298,7 @@ pub fn plan_with_pins(settings: &Settings, resolved: &Resolved, snapshot: &Snaps
         curtain: false,
         on_top: false,
         cover_mission_control: false,
+        capture: Capture::Shown,
     };
     if !active {
         return hidden(None);
@@ -296,7 +355,7 @@ pub fn plan_with_pins(settings: &Settings, resolved: &Resolved, snapshot: &Snaps
             OverlayPlan { display: d.id, visible: !filled, below, mask }
         })
         .collect();
-    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false, cover_mission_control: false }
+    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false, cover_mission_control: false, capture: Capture::Shown }
 }
 
 /// The plan during a guest lock (ADR-038): the blur on every display,
@@ -322,7 +381,7 @@ pub fn plan_locked(settings: &Settings, resolved: &Resolved, snapshot: &Snapshot
             OverlayPlan { display: d.id, visible: active, below: None, mask }
         })
         .collect();
-    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false, cover_mission_control: false }
+    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false, cover_mission_control: false, capture: Capture::Shown }
 }
 
 /// The plan while the privacy curtain is up: the blur on every display,
@@ -365,7 +424,7 @@ pub fn plan_presenting(settings: &Settings, resolved: &Resolved, snapshot: &Snap
         return p;
     }
     let overlays = snapshot.displays.iter().map(|d| OverlayPlan { display: d.id, visible: true, below: None, mask: Vec::new() }).collect();
-    Plan { overlays, effect: p.effect, bypass: None, curtain: false, on_top: true, no_window: p.no_window, cover_mission_control: false }
+    Plan { overlays, effect: p.effect, bypass: None, curtain: false, on_top: true, no_window: p.no_window, cover_mission_control: false, capture: Capture::Shown }
 }
 
 /// The plan during a guest lock where the blur sits **under** the locked
@@ -393,7 +452,7 @@ pub fn plan_locked_under(settings: &Settings, resolved: &Resolved, snapshot: &Sn
             OverlayPlan { display: d.id, visible: active, below: top, mask }
         })
         .collect();
-    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false, cover_mission_control: false }
+    Plan { overlays, effect, bypass: None, curtain: false, on_top: false, no_window: false, cover_mission_control: false, capture: Capture::Shown }
 }
 
 /// Holes in display `d`'s overlay (which sits below window `below`) for
@@ -443,6 +502,35 @@ fn app_fills_display(snapshot: &Snapshot, d: &crate::geometry::Display, target: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The precedence rule (ADR-027), every case: the setting decides,
+    /// except that Presenter Mode, the curtain and a guest lock always keep
+    /// the blur in captures, and the strongest of them is named.
+    #[test]
+    fn captures_follow_the_setting_unless_the_blur_keeps_the_screen_private() {
+        use Privacy::{Curtain, GuestLock, Presenting};
+        for show in [true, false] {
+            for locked in [true, false] {
+                for curtain in [true, false] {
+                    for presenting in [true, false] {
+                        let want = match (show, locked, curtain, presenting) {
+                            (true, ..) => Capture::Shown,
+                            (false, true, ..) => Capture::Kept(GuestLock),
+                            (false, false, true, _) => Capture::Kept(Curtain),
+                            (false, false, false, true) => Capture::Kept(Presenting),
+                            (false, false, false, false) => Capture::Hidden,
+                        };
+                        let got = capture(show, locked, curtain, presenting);
+                        assert_eq!(got, want, "show {show} locked {locked} curtain {curtain} presenting {presenting}");
+                        // Left out only when the setting says so and nothing
+                        // keeps the screen private.
+                        assert_eq!(got.shown(), show || locked || curtain || presenting);
+                    }
+                }
+            }
+        }
+        assert_eq!(Capture::default(), Capture::Shown, "captures show the blur unless told otherwise, as before");
+    }
     use crate::geometry::{App, Display, Rect, Window};
 
     fn resolved(s: &mut Settings) -> Resolved {

@@ -1947,6 +1947,17 @@ impl Controller {
 
     fn render(&mut self) {
         let plan = self.engine.plan();
+        // Screenshots, recordings and screen shares (ADR-027), before
+        // anything is drawn: a privacy cover is in them from its first
+        // frame, and windows made below take the new state.
+        if crate::capture::set(plan.capture.shown()) {
+            log::info!("captures {} the blur ({:?})", if plan.capture.shown() { "show" } else { "leave out" }, plan.capture);
+            for d in &self.overlays {
+                d.apply_capture();
+            }
+            self.strip.apply_capture();
+            self.barrier.apply_capture();
+        }
         self.follow_lock();
         self.follow_hidden(&plan);
         self.follow_mc_cover(&plan);
@@ -2174,6 +2185,7 @@ impl Controller {
             presenting: status.presenting,
             curtain_hint: self.engine.resolved().hotkeys.curtain.map(|h| h.to_string()),
             blur_unavailable: status.blur_unavailable,
+            capture: status.capture,
             settings: s.clone(),
             screens: focal_core::geometry::in_reading_order(&status.displays)
                 .into_iter()

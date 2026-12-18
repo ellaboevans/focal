@@ -110,6 +110,9 @@ impl PatchWindow {
         // Scenery to VoiceOver, as the blur is: the window under it reads
         // as it always does.
         window.setAccessibilityElement(false);
+        // Always in screenshots, recordings and shares, whatever the
+        // blur's setting says (`capture`): what it hides stays private in
+        // them too.
         // The ordinary level: ordering against another app's window only
         // works within one level (S4).
         window.setLevel(NSNormalWindowLevel);
