@@ -22,8 +22,8 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, IsIconic, PostMessageW, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow,
-    ShowWindow,
+    AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, IsIconic, PostMessageW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
+    SetForegroundWindow, ShowWindow,
 };
 use windows::core::{HSTRING, w};
 
@@ -55,6 +55,11 @@ slint::slint! {
     }
 
     // A saved look as the Saved looks page lists it.
+    export struct HiddenApp {
+        name: string,
+        detail: string,
+    }
+
     export struct LookView {
         name: string,
         // In use, and its shortcut, as words ("" for neither).
@@ -389,6 +394,13 @@ slint::slint! {
         // the look's place in the list (-1 for a new one); a name.
         callback look-op(string, int, string);
         callback present-switched();
+        // Hidden parts: their apps, each with how many; the outlines.
+        in property <[HiddenApp]> hidden-apps;
+        in-out property <bool> hidden-outlines;
+        callback hide-part();
+        callback remove-hidden(int);
+        callback remove-all-hidden();
+        callback outlines-switched();
 
         property <[string]> pages: ["Look", "Saved looks", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Apps", "General", "Phone", "Guest Lock", "About"];
 
@@ -723,7 +735,7 @@ slint::slint! {
                         Card {
                             title: "SHORTCUTS";
                             note: root.shortcut-error;
-                            for name[i] in ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front", "Hide everything", "Presenter Mode on or off"]: ShortcutRow {
+                            for name[i] in ["Turn the blur on or off", "Ignore the app in front", "Open settings", "Pin the window in front", "Hide everything", "Presenter Mode on or off", "Hide part of a window"]: ShortcutRow {
                                 title: name;
                                 shortcut: root.shortcuts[i];
                                 recording: root.recording == i;
@@ -770,6 +782,46 @@ slint::slint! {
                                         if self.current-index > 0 { root.ignore-running(self.current-index); }
                                         self.current-index = 0;
                                     }
+                                }
+                            }
+                        }
+                        Card {
+                            title: "HIDDEN PARTS";
+                            if root.hidden-apps.length == 0: Row {
+                                title: "No hidden parts";
+                                detail: "Boxes over parts of an app's windows that stay blurred, with the blur on or off.";
+                            }
+                            for app[i] in root.hidden-apps: Row {
+                                title: app.name;
+                                detail: app.detail;
+                                Button {
+                                    text: "Remove";
+                                    accessible-label: "Remove the hidden parts of " + app.name;
+                                    clicked => { root.remove-hidden(i); }
+                                }
+                            }
+                            Row {
+                                title: "Hide part of a window";
+                                detail: "Draw boxes over the window behind this one";
+                                Button {
+                                    text: "Hide Part of a Window…";
+                                    accessible-label: "Hide part of the window behind Settings";
+                                    clicked => { root.hide-part(); }
+                                }
+                            }
+                            if root.hidden-apps.length > 0: SwitchRow {
+                                title: "Show outlines";
+                                detail: "Outline every hidden part on screen while Settings is open";
+                                checked <=> root.hidden-outlines;
+                                edited => { root.outlines-switched(); }
+                            }
+                            if root.hidden-apps.length > 0: Row {
+                                title: "";
+                                Rectangle { horizontal-stretch: 1; }
+                                Button {
+                                    text: "Remove all";
+                                    accessible-label: "Remove every hidden part";
+                                    clicked => { root.remove-all-hidden(); }
                                 }
                             }
                         }
@@ -1210,7 +1262,78 @@ fn show(page: Option<&str>) -> Result<(), slint::PlatformError> {
             external_changes(&ui, &state, &rx);
         });
     }
-    ui.run()
+    let ran = ui.run();
+    // Outlines are for looking while Settings is open.
+    if ui.get_hidden_outlines() {
+        tell_focal(OUTLINES_OFF);
+    }
+    ran
+}
+
+/// What the Settings window asks of Focal's main window about hidden parts
+/// (`app::WM_HIDDEN_FROM_SETTINGS`): the drawing layer, outlines on or off.
+const HIDE_PART: usize = 0;
+const OUTLINES_ON: usize = 1;
+const OUTLINES_OFF: usize = 2;
+
+/// Ask Focal (its main window, in the other process) for `what`.
+fn tell_focal(what: usize) {
+    match unsafe { FindWindowW(crate::app::MAIN_CLASS, w!("Focal")) } {
+        Ok(main) => unsafe {
+            let _ = PostMessageW(Some(main), crate::app::WM_HIDDEN_FROM_SETTINGS, WPARAM(what), LPARAM(0));
+        },
+        Err(_) => log::info!("hidden parts: Focal is not running"),
+    }
+}
+
+/// The Hidden parts card on the Apps page: remove an app's, remove them
+/// all, outline them, or draw more over the window behind Settings.
+fn connect_hidden(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
+    let weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_remove_hidden(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        let mut next = st.borrow().current.clone();
+        let Some((app, _)) = focal_core::hidden::apps(&next.hidden).into_iter().nth(i as usize) else { return };
+        focal_core::hidden::remove_app(&mut next.hidden, &app);
+        commit(&ui, &st, next);
+    });
+    let weak = ui.as_weak();
+    let st = state.clone();
+    ui.on_remove_all_hidden(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let mut next = st.borrow().current.clone();
+        next.hidden.clear();
+        if ui.get_hidden_outlines() {
+            ui.set_hidden_outlines(false);
+            tell_focal(OUTLINES_OFF);
+        }
+        commit(&ui, &st, next);
+    });
+    let weak = ui.as_weak();
+    ui.on_outlines_switched(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        tell_focal(if ui.get_hidden_outlines() { OUTLINES_ON } else { OUTLINES_OFF });
+    });
+    ui.on_hide_part(move || {
+        // Focal may take the keyboard for its layer (Escape, Delete): this
+        // window, in front now, says it may.
+        if let Ok(main) = unsafe { FindWindowW(crate::app::MAIN_CLASS, w!("Focal")) } {
+            let mut pid = 0;
+            unsafe {
+                GetWindowThreadProcessId(main, Some(&mut pid));
+                let _ = AllowSetForegroundWindow(pid);
+            }
+        }
+        // Out of the way, so the window behind is the one in front; Focal
+        // puts the layer up over it a moment later.
+        if let Ok(own) = unsafe { FindWindowW(None, WINDOW_TITLE) } {
+            unsafe {
+                let _ = ShowWindow(own, SW_MINIMIZE);
+            }
+        }
+        tell_focal(HIDE_PART);
+    });
 }
 
 fn connect(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
@@ -1390,6 +1513,7 @@ fn connect(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
     });
 
     connect_groups(ui, state);
+    connect_hidden(ui, state);
 
     let st = state.clone();
     ui.on_edit_file(move || open_in_notepad(&st.borrow().file.path));
@@ -1614,10 +1738,15 @@ fn push(ui: &SettingsWindow, s: &State) {
     ui.set_tray_click((view.general.menu_bar_click == ClickAction::Menu) as i32);
     ui.set_phone_remote(view.general.phone_remote);
     let h = &view.hotkeys;
-    let shortcuts: Vec<SharedString> = [&h.toggle, &h.ignore_app, &h.settings, &h.pin, &h.curtain, &h.present].iter().map(|t| shortcut_text(t).into()).collect();
+    let shortcuts: Vec<SharedString> = [&h.toggle, &h.ignore_app, &h.settings, &h.pin, &h.curtain, &h.present, &h.hide_part].iter().map(|t| shortcut_text(t).into()).collect();
     ui.set_shortcuts(ModelRc::new(VecModel::from(shortcuts)));
     let ignored: Vec<SharedString> = view.rules.ignored_apps.iter().map(SharedString::from).collect();
     ui.set_ignored(ModelRc::new(VecModel::from(ignored)));
+    let hidden: Vec<HiddenApp> = focal_core::hidden::apps(&s.current.hidden)
+        .into_iter()
+        .map(|(app, n)| HiddenApp { name: app.into(), detail: if n == 1 { "1 part hidden".into() } else { format!("{n} parts hidden").into() } })
+        .collect();
+    ui.set_hidden_apps(ModelRc::new(VecModel::from(hidden)));
     let lock = &view.guest_lock;
     ui.set_lock_strict(lock.strict);
     let (choices, index) = time_limit_choices(lock.time_limit);
@@ -1750,6 +1879,7 @@ fn set_shortcut(s: &mut Settings, index: usize, spec: String) {
         3 => h.pin = spec,
         4 => h.curtain = spec,
         5 => h.present = spec,
+        6 => h.hide_part = spec,
         _ => {}
     }
 }

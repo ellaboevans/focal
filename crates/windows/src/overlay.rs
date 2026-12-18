@@ -435,6 +435,8 @@ pub struct Overlay {
     look: Cell<Option<Look>>,
     level: Cell<f32>,
     denied: Cell<bool>,
+    /// A line around the edge (hidden parts' "Show outlines"), once asked for.
+    outline: std::cell::RefCell<Option<SpriteVisual>>,
     /// The window a closing hole is over, and when it was first drawn
     /// (`set_leaving`).
     leaving: Cell<Option<(u64, f64)>>,
@@ -561,6 +563,7 @@ impl Overlay {
             look: Cell::new(None),
             level: Cell::new(0.0),
             denied: Cell::new(false),
+            outline: Default::default(),
             leaving: Cell::new(None),
             placed: Cell::new(None),
             kept: Cell::new(None),
@@ -707,6 +710,38 @@ impl Overlay {
             return true;
         }
         now - since >= HOLE_FIRST
+    }
+
+    /// Draw a line in `color` around the edge, or (`None`) none: hidden
+    /// parts' "Show outlines" (`hidden`).
+    pub fn set_outline(&self, color: Option<Rgb>) {
+        let applied = (|| -> Result<()> {
+            let mut outline = self.outline.borrow_mut();
+            let Some(c) = color else {
+                if let Some(o) = outline.as_ref() {
+                    o.SetIsVisible(false)?;
+                }
+                return Ok(());
+            };
+            if outline.is_none() {
+                let edge = self.compositor.CreateNineGridBrush()?;
+                edge.SetInsets(2.0)?;
+                edge.SetIsCenterHollow(true)?;
+                let sprite = self.compositor.CreateSpriteVisual()?;
+                sprite.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+                sprite.SetBrush(&edge)?;
+                self.root.Children()?.InsertAtTop(&sprite)?;
+                *outline = Some(sprite);
+            }
+            let sprite = outline.as_ref().expect("made above");
+            let edge: windows::UI::Composition::CompositionNineGridBrush = sprite.Brush()?.cast()?;
+            let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+            edge.SetSource(&self.compositor.CreateColorBrushWithColor(Color { A: 255, R: byte(c.r), G: byte(c.g), B: byte(c.b) })?)?;
+            sprite.SetIsVisible(true)
+        })();
+        if let Err(e) = applied {
+            log::warn!("outline not drawn: {e}");
+        }
     }
 
     /// Whether this overlay can draw the reveal from the pointer.

@@ -38,7 +38,7 @@ pub fn run(args: &[String]) -> i32 {
     // it is still sent, and Focal has the last word.
     let (quiet_ok, unknown) = match remote::parse(&command) {
         // What asks for something is answered; the rest is quiet.
-        Ok(request) => (!matches!(request, remote::Request::Status | remote::Request::Looks), None),
+        Ok(request) => (!matches!(request, remote::Request::Status | remote::Request::Looks | remote::Request::Hidden(focal_core::hidden::Op::List)), None),
         Err(e) => (true, Some(e)),
     };
     match send(&command) {

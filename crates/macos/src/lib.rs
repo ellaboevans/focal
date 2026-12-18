@@ -7,6 +7,8 @@ mod app;
 mod barrier;
 mod displays;
 mod guard;
+mod hidden;
+mod hide_draw;
 mod hotkeys;
 mod keyfilter;
 mod mc_cover;
