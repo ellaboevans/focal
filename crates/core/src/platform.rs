@@ -17,9 +17,9 @@ pub const NO_TRANSPARENCY_SETTING: &str = "a desktop setting";
 
 /// Whether Focal can keep its blur out of screenshots, recordings and
 /// screen shares (ADR-027). On macOS a window can say its content may not
-/// be captured (its sharing type). Windows has a way too (the "exclude
-/// from capture" display affinity), not built yet; Linux has none.
-pub const CAPTURE_EXCLUSION: bool = cfg!(target_os = "macos");
+/// be captured (its sharing type); on Windows, its display affinity
+/// ("exclude from capture"). Linux has none.
+pub const CAPTURE_EXCLUSION: bool = cfg!(any(target_os = "macos", windows));
 
 /// What identifies an app in the settings file and commands: macOS bundle
 /// IDs (`com.apple.Safari`); on Windows the program's file name

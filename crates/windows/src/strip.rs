@@ -497,6 +497,8 @@ impl Strip {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const square).cast(), size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32);
         }
         crate::overlay::no_transitions(hwnd);
+        // It is on the blur: in captures when the blur is (ADR-027).
+        crate::capture::apply(hwnd);
         let interop: ICompositorDesktopInterop = c.cast()?;
         let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, false)? };
         let full = Vector2 { X: 1.0, Y: 1.0 };

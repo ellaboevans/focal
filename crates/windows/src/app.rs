@@ -478,6 +478,21 @@ impl Controller {
     fn render(&mut self) {
         self.guard_task_view();
         let plan = self.engine.plan();
+        // Screenshots, recordings and screen shares (ADR-027), before
+        // anything is drawn: a privacy cover is in them from its first
+        // frame, and windows made below take the new state.
+        if crate::capture::set(plan.capture.shown()) {
+            log::info!("captures {} the blur ({:?})", if plan.capture.shown() { "show" } else { "leave out" }, plan.capture);
+            for d in &self.overlays {
+                d.apply_capture();
+            }
+            if let Some(s) = &self.strip {
+                crate::capture::apply(s.hwnd);
+            }
+            for hwnd in guest::catchers().into_iter().chain(guest::toolbar_catchers()) {
+                crate::capture::apply(hwnd);
+            }
+        }
         self.follow_hidden(&plan);
         let now = self.now();
         if let Some(left) = self.no_window.wait(plan.no_window, now) {

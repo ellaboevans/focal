@@ -714,7 +714,8 @@ app_strip = true            # list the apps behind the blur in a strip on it; cl
 check_for_updates = true    # look for a new version once a day; nothing installs until you click
 phone_remote = false        # true: a phone you paired can control Focal over this network (Settings › Phone)
 "##,
-    "",
+    r##"show_in_captures = true     # false: screenshots, recordings and screen shares see the screen without the blur (Presenter Mode, Hide Everything and Guest Lock still show it)
+"##,
     r##"# Apps that switch the blur off while they are in front (program file names).
 ignored_apps = ["explorer.exe"]
 "##,
