@@ -24,7 +24,7 @@
 | Guest Lock to the window in front (or unlock) | ⌃⌥⌘L | Ctrl+Alt+Shift+L |
 | Hide everything (or show it again) | ⌃⌥⌘H | Ctrl+Alt+Shift+H |
 
-You can change every shortcut in Settings › Shortcuts. Presenter Mode and each saved look can have a shortcut too; none is set by default.
+You can change every shortcut in Settings › Shortcuts. Presenter Mode, Hide Part of This Window and each saved look can have a shortcut too; none is set by default.
 
 ## Features
 
@@ -41,6 +41,8 @@ You can change every shortcut in Settings › Shortcuts. Presenter Mode and each
 - **Two windows, sharp.** Put apps in an **app group** so their front windows stay sharp together, or **pin** one window so it stays sharp whatever app you use, until you unpin it or quit Focal.
 - **Hide Everything.** One shortcut blurs the whole screen at once, the window you're using and pinned windows included, for when someone walks up behind you. The same shortcut, or **Show Everything** in the menu, brings it back; there's no password, as it isn't a lock. Peeking, shaking and clicking the desktop don't open it, and Focal always starts with it down. On the Mac the menu bar and the Dock stay above it; on Windows it also covers the taskbar and full-screen windows, but not Start, Alt+Tab or notifications.
 - **Presenter Mode.** One switch makes the screen safe to share. It applies the built-in look **Presenting** (a strong, fully opaque blur over the whole of every screen, no gradient, no list of apps) and keeps the window you're using sharp. While it's on, nothing uncovers the screen: Peek, shake, clicking the desktop, dragging a file and ignored apps leave the blur in place, and the blur can't be turned off. Turning Presenter Mode off puts back exactly the settings from before, even after a restart. It's in Focal's menu, the Mac's panel, Windows' Settings › Saved looks page, the phone and `focal present on`. Mission Control (Mac) is covered while it or Hide Everything is on; on Windows, Win+Tab is blocked then, and Task View opened another way closes again after a brief flash. On the Mac, a shortcut from the Shortcuts app can run as presenting starts and ends (More settings › Presenter Mode). Focal can't detect that a call app is sharing, so turn it on yourself.
+- **Hide part of a window.** Draw boxes over parts of an app's window (a list of chats, an inbox, an account name) and they stay blurred whenever that app's windows are on screen, with the blur on or off. Choose **Hide Part of This Window…** in Focal's menu (the panel on the Mac), drag a box over each part, press Delete to remove the box under the pointer, and **Done** to finish. Each box is a small patch of your blur placed directly above the window, so it follows the window as it moves and resizes, a window in front still covers it, and clicks go through it. Boxes are kept per app (per program on Windows) and only the app and each box's place are saved. More settings › Hidden Parts (Mac) or Settings › Apps › Hidden parts (Windows) lists them, with Remove, Remove all and Show outlines. Good to know: sharing a single window doesn't include its patches (sharing the whole screen does), on the Mac Mission Control shows hidden parts sharp, and a window that opens or moves without the mouse can show a hidden part for about a tenth of a second.
+- **Recordings and shares.** By default, screenshots, recordings and screen shares show the blur, as you see it. Turn off **Show in recordings and shares** (Settings › Displays; More settings on the Mac), use your phone, or run `focal capture hide`, and they see the screen as if Focal weren't running, while you still see the blur. Presenter Mode, Hide Everything and Guest Lock always show the blur in captures. Tested with the system's screenshot and recording tools, Chrome sharing a screen, and Teams on Windows; Zoom and OBS haven't been tried.
 - **Saved looks.** Save the look under a name and switch between looks in one click. A look holds the blur, tint, texture, monochrome, gradient, the dark-mode look, which screens to blur, app-wide focus and the app strip; never ignored apps, groups, pins or shortcuts. Save and pick them from the **Looks** menu, More settings › Saved Looks (Mac) or Settings › Saved looks (Windows), the phone's Look tab, or `focal look`. Each can have a shortcut.
 - **Ignored apps.** Apps that turn the blur off while they're in front. Finder (Mac) and File Explorer (Windows) are ignored by default.
 - **Which screens.** With more than one screen, **Blur on** in Settings › Displays (More settings on the Mac) chooses where the blur goes: **All screens** (the default), **Screen in use** (only the screen with the window you're using; the blur follows you), or **I choose**, with a switch for each screen. Focal remembers your screens when you unplug them. Guest Lock always covers every screen.
@@ -94,6 +96,9 @@ focal pin                     # keep the window in front sharp (unpin, pin toggl
 focal lock                    # Guest Lock to the window in front and the pinned windows
 focal curtain on              # hide everything (off, toggle)
 focal present on              # Presenter Mode (off, toggle)
+focal hide-part               # draw boxes over the window in front that stay blurred (again to finish)
+focal hidden list             # the hidden parts, as JSON (hidden clear removes them)
+focal capture hide            # keep the blur out of screenshots, recordings and shares (show, toggle)
 focal looks                   # the saved looks, as JSON
 focal look "Movie night"      # apply a look
 focal look save "Reading"     # save the current look (update, rename, delete, shortcut)
@@ -119,6 +124,7 @@ You can edit the settings file by hand; comments are kept, and saved changes app
 - Focal never records your screen. It finds the window in front from public window information.
 - It needs no permissions to blur. Only Guest Lock's optional Strict mode on the Mac asks for Accessibility.
 - Its only network call is the daily update check, which sends nothing about you. Phone control, when you turn it on, stays on your own network.
+- Hidden parts save only each app's ID and where its boxes are: no titles, text or pictures.
 - There's no account and no analytics.
 
 ## Uninstall

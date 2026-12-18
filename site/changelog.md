@@ -2,8 +2,23 @@
 
 > What's new in each version of Focal, newest first. The page: https://tryfocal.elabo.me/changelog
 
-The current version is 1.8.1. From 1.5.0, Focal updates itself:
+The current version is 1.9.0. From 1.5.0, Focal updates itself:
 choose **Update to Focal x.y.z…** in its menu when the icon shows a dot.
+
+## 1.9.0: Hide part of a window, and keep the blur out of recordings
+
+Released 19 December 2026.
+
+Keep a list of chats or an inbox blurred in any app, and keep Focal's blur out of your screenshots, recordings and screen shares. On 1.5.0 or later, choose **Update to Focal 1.9.0…** in Focal's menu.
+
+### New
+
+- **Hide part of a window.** Draw a box over part of an app's window, such as a list of chats, an inbox or an account name, and that part stays blurred whenever the app's windows are on screen, with the blur on or off. Choose **Hide Part of This Window…** in Focal's menu, drag a box over each part, then press **Done**. Boxes are kept per app and follow the window as it moves and resizes; a window in front still covers them, and clicks go through. Only the app and where each box is are saved, never what was under it. You can give it a shortcut, and the command line has `focal hide-part`, `focal hidden list` and `focal hidden clear`.
+- **Keep the blur out of recordings and shares.** Turn off **Show in recordings and shares**, and screenshots, screen recordings and screen shares see your screen without Focal's blur, while you still see it. It's on by default, so nothing changes unless you turn it off. Presenter Mode, Hide Everything and Guest Lock always show the blur in captures, as they're there to keep the screen private. It's in Settings › Displays (More settings on the Mac), on your phone, and in the command line (`focal capture hide`).
+- **On the Mac,** Hide Part of This Window is also in the quick panel, and More settings › Hidden Parts lists the boxes by app, with Remove, Remove all and Show outlines. Mission Control still shows hidden parts sharp.
+- **On Windows,** Hide Part of This Window… is in the tray menu, and Settings › Apps › Hidden parts lists the boxes by app, with Remove, Remove all and Show outlines. Boxes are kept per program, so Microsoft Store apps share one set.
+
+[Release on GitHub](https://github.com/ellaboevans/focal/releases/tag/v1.9.0) · [Every change since 1.8.1](https://github.com/ellaboevans/focal/compare/v1.8.1...v1.9.0)
 
 ## 1.8.1: A steadier blur
 
