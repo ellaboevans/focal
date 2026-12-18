@@ -303,7 +303,7 @@ pub struct Hotkeys {
     /// Turn Presenter Mode on or off. None to start with.
     pub present: String,
     /// Draw boxes over parts of the window in front, to keep them blurred
-    /// (`hidden`). None to start with; macOS.
+    /// (`hidden`). None to start with; macOS and Windows.
     pub hide_part: String,
     /// A shortcut for a saved look, by the look's name: `looks = { "Film" =
     /// "ctrl+alt+shift+1" }`. None to start with.
@@ -713,6 +713,7 @@ settings = "ctrl+alt+shift+comma"
 pin = "ctrl+alt+shift+p"        # pin the window in front so it stays sharp, or unpin it
 curtain = "ctrl+alt+shift+h"    # hide everything at once, every screen and window; again to show it
 present = ""                    # turn Presenter Mode on or off; none to start with
+hide_part = ""                  # draw boxes over parts of the window in front that stay blurred; none to start with
 "##,
     r##"
 [guest_lock]
@@ -983,8 +984,9 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     set("hotkeys", "pin", s.hotkeys.pin.as_str().into())?;
     set("hotkeys", "curtain", s.hotkeys.curtain.as_str().into())?;
     set("hotkeys", "present", s.hotkeys.present.as_str().into())?;
-    // Only macOS draws hidden parts so far: other files don't gain the key.
-    if cfg!(target_os = "macos") {
+    // Only macOS and Windows draw hidden parts so far: other files don't
+    // gain the key.
+    if cfg!(any(target_os = "macos", windows)) {
         set("hotkeys", "hide_part", s.hotkeys.hide_part.as_str().into())?;
     }
     // Linux has no Guest Lock yet.

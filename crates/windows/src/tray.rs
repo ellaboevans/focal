@@ -33,6 +33,7 @@ pub const ID_LOCK: u32 = 18;
 pub const ID_CURTAIN: u32 = 19;
 pub const ID_SAVE_LOOK: u32 = 20;
 pub const ID_PRESENTER: u32 = 21;
+pub const ID_HIDE_PART: u32 = 22;
 /// The first item of the Looks menu; the next look's is one more, and so on.
 pub const ID_LOOKS: u32 = 1000;
 

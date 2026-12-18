@@ -10,6 +10,8 @@ mod displays;
 mod effect;
 mod env;
 mod guest;
+mod hidden;
+mod hide_draw;
 mod hotkeys;
 mod keyfilter;
 mod lockguard;
