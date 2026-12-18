@@ -43,11 +43,15 @@ fn sharing(shown: bool) -> NSWindowSharingType {
 
 /// Give `window` the current state: for a window of the blur as it is
 /// made, and for each of them when the state changes.
+///
+/// Always set, never compared with `sharingType()` first: on macOS 27.2.1
+/// a window set back from `.none` to `.readOnly` is captured again, but
+/// AppKit still reports `.none`. A check would then skip the next `.none`,
+/// and after one round of Presenter Mode or the curtain the blur would stay
+/// in captures while Focal said it was left out. Setting it costs nothing:
+/// this runs a handful of times a session, never per frame.
 pub fn apply(window: &NSWindow) {
-    let want = sharing(SHOWN.with(Cell::get));
-    if window.sharingType() != want {
-        window.setSharingType(want);
-    }
+    window.setSharingType(sharing(SHOWN.with(Cell::get)));
 }
 
 /// Captures now show the blur (`true`) or leave it out. Returns whether
