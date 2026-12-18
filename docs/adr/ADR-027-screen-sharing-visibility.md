@@ -21,7 +21,7 @@ The Monocle developer cites video calls (hiding a cluttered desktop) and tutoria
 - OS changes make capture exclusion unreliable.
 
 ## Update: the option is built and tested (2026-12-18)
-The option is built, the other way up from how it is named above: **Show in recordings and shares** (`[displays] show_in_captures`, on by default, as before). Off, Focal's blur is left out of screenshots, recordings and screen shares while the screen still shows it. It is in More settings › Displays, on a phone, and `focal capture show|hide|toggle` (`focal://capture/hide`). `focal status` reports it under `captures`: the setting, whether captures show the blur now, and what keeps it in them. macOS only: Windows' display affinity isn't built, so `focal capture` says so there, and the key is read as on.
+The option is built, the other way up from how it is named above: **Show in recordings and shares** (`[displays] show_in_captures`, on by default, as before). Off, Focal's blur is left out of screenshots, recordings and screen shares while the screen still shows it. It is in More settings › Displays (Settings › Displays on Windows), on a phone, and `focal capture show|hide|toggle` (`focal://capture/hide`). `focal status` reports it under `captures`: the setting, whether captures show the blur now, and what keeps it in them. Built on macOS and Windows; Linux has no way to leave a window out, so the key is read as on there.
 
 **Precedence** (`plan::capture`, tested in `plan`, `engine` and `status`). The setting decides, except while the blur keeps the screen private, when captures always show it:
 - **Presenter Mode**: it is for sharing the screen, and leaving its blur out of the share would show the viewers what it hides.
@@ -57,5 +57,25 @@ The panel, a phone and the command line say when one of these overrules the sett
   - Zoom and OBS, which weren't installed;
   - sharing a single window, which leaves out every other window's content anyway.
 
+## Update: Windows (2026-12-18)
+**How it works on Windows.** The windows of the blur get the display affinity "exclude from capture" (`SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)`) when the setting is off and nothing overrules it, and `WDA_NONE` otherwise (`crates/windows/src/capture.rs`). The blur's windows are the overlays (the tint and texture are layers in them), the app strip, and Guest Lock's taskbar and toolbar catchers, which only exist during a lock, when captures show the blur anyway. Each takes the state when it is made, so overlays made again (a display added, the effect rebuilt) follow it. The windows already made take it when it changes, never per frame. Hidden-part patches are always captured. Settings, the tray menu and the drawing layer are Focal's own controls, captured as any app's are. Settings › Displays has the switch, under **Recordings and shares**. Its caption names Presenter Mode when that keeps the blur in; it can't know about Hide Everything or a lock, so it names all three.
+
+**Tested on Windows 11** (a laptop with one built-in display, 1707×1067 at its scale), with a release build of this change:
+- **Scripted:** a full-screen GDI capture (`Graphics.CopyFromScreen`) with a small window in front and the blur around it, measuring the mean difference between neighbouring pixels outside the window. Sharp means the blur was left out; smooth means it was in.
+
+| Way of capturing | Setting off | Setting on | Off, Presenter Mode on | Off, Hide Everything up |
+|---|---|---|---|---|
+| GDI screen capture (`CopyFromScreen`, scripted) | left out (7.99), app strip too | shown (0.11) | shown (0.11) | shown (0.44) |
+| Print Screen | left out | | | |
+| Win+Shift+S (Snipping Tool screenshot) | left out | | | |
+| Snipping Tool's screen recorder | left out | | | |
+| Xbox Game Bar | left out | | | |
+| Microsoft Teams, sharing the screen | left out | | | |
+| Google Meet in Chrome, sharing the entire screen | left out | | | |
+
+- **Tested by hand with the setting off only:** Print Screen through Meet. The blur didn't show in any of them. With the setting on, and with Presenter Mode or Hide Everything overruling it, only the scripted capture was checked.
+- **Not tested:** Zoom and OBS (window or display capture), which weren't installed; a Guest Lock while capturing; a display with a different scale.
+
 ## Revisit when (added)
 - A new major macOS: run the same tests again. If a way of capturing starts to show windows marked "none", say so in the README.
+- A new Windows 11 feature update: run the same tests again. If a way of capturing starts to show windows excluded from capture, say so in the README.

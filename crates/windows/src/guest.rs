@@ -136,6 +136,9 @@ fn catcher(ex: WINDOW_EX_STYLE, r: RECT) -> Option<HWND> {
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA);
     }
     crate::overlay::no_transitions(hwnd);
+    // They only exist during a lock, when captures always show the blur
+    // (`plan::capture`): following the same state keeps it that way.
+    crate::capture::apply(hwnd);
     Some(hwnd)
 }
 

@@ -35,7 +35,7 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 | 024 | Performance and power budget with a degradation ladder | Performance | S7 | Proposed |
 | 025 | Personal distribution and signing | Delivery | S7 | Proposed |
 | 026 | No network, licensing, telemetry or auto-update | Privacy | — | Accepted (update checks superseded by 036) |
-| 027 | Overlay visible to screen sharing by default | Behaviour | — | Accepted (the option to leave it out built on macOS, tested on 27.2.1) |
+| 027 | Overlay visible to screen sharing by default | Behaviour | — | Accepted (the option to leave it out built on macOS and Windows, tested on macOS 27.2.1 and Windows 11) |
 | 028 | macOS Stage Manager, Spaces, full-screen handling | macOS | S1 | Proposed |
 | 029 | Own name, icon and code: functional equivalence only | Legal/IP | — | Accepted |
 | 030 | Feature flags for experimental and fragile features | Process | — | Accepted |

@@ -303,6 +303,8 @@ slint::slint! {
         in-out property <int> display-mode;
         in-out property <bool> app-wide;
         in-out property <bool> app-strip;
+        // Screenshots, recordings and screen shares show the blur (ADR-027).
+        in-out property <bool> show-in-captures;
         // GESTURES
         in-out property <bool> shake;
         in-out property <bool> shake-peek;
@@ -695,6 +697,21 @@ slint::slint! {
                                 title: "List the apps behind the blur";
                                 detail: "Click one on the blur to switch to it";
                                 checked <=> root.app-strip;
+                                edited => { root.edited(); }
+                            }
+                        }
+                        Card {
+                            title: "RECORDINGS AND SHARES";
+                            SwitchRow {
+                                title: "Show the blur in recordings and shares";
+                                // What captures get, and what keeps the blur
+                                // in them against the switch. Settings only
+                                // knows Presenter Mode (it is saved); Hide
+                                // Everything and Guest Lock keep it in too.
+                                detail: root.show-in-captures ? "Screenshots, recordings and screen shares see it too"
+                                    : root.presenting ? "Presenter Mode keeps it in them for now"
+                                    : "They see the screen without it. Presenter Mode, Hide Everything and Guest Lock still show it";
+                                checked <=> root.show-in-captures;
                                 edited => { root.edited(); }
                             }
                         }
@@ -1724,6 +1741,7 @@ fn push(ui: &SettingsWindow, s: &State) {
     ui.set_display_mode((view.displays.mode == DisplayMode::Global) as i32);
     ui.set_app_wide(view.rules.app_wide);
     ui.set_app_strip(view.general.app_strip);
+    ui.set_show_in_captures(view.displays.show_in_captures);
     let g = &view.gestures;
     ui.set_shake(g.shake_toggle);
     ui.set_shake_peek(g.shake_peek);
@@ -1808,6 +1826,7 @@ fn read(ui: &SettingsWindow, view: &mut Settings) {
     view.displays.mode = if ui.get_display_mode() == 1 { DisplayMode::Global } else { DisplayMode::PerScreen };
     view.rules.app_wide = ui.get_app_wide();
     view.general.app_strip = ui.get_app_strip();
+    view.displays.show_in_captures = ui.get_show_in_captures();
     let g = &mut view.gestures;
     g.shake_toggle = ui.get_shake();
     g.shake_peek = ui.get_shake_peek();
