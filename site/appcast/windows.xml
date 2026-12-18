@@ -11,6 +11,15 @@
     <description>New versions of Focal for Windows</description>
     <language>en</language>
     <item>
+      <title>Focal 1.9.0</title>
+      <pubDate>Fri, 18 Dec 2026 23:43:22 GMT</pubDate>
+      <sparkle:version>1.9.0</sparkle:version>
+      <sparkle:shortVersionString>1.9.0</sparkle:shortVersionString>
+      <sparkle:fullReleaseNotesLink>https://tryfocal.elabo.me/changelog</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[<style>body{background:#fff;color:#1a1a1a;font:13px/1.45 "Segoe UI",sans-serif;margin:10px 14px}h2{font-size:16px;margin:0 0 6px}h4{font-size:13px;margin:14px 0 4px}p{margin:0 0 8px}ul{margin:4px 0 0;padding-left:20px}li{margin:0 0 6px}code{font:12px Consolas,monospace}</style><h2>Hide part of a window, and keep the blur out of recordings</h2> <p>Keep a list of chats or an inbox blurred in any app, and keep Focal's blur out of your screenshots, recordings and screen shares. On 1.5.0 or later, choose <b>Update to Focal 1.9.0…</b> in Focal's menu.</p> <h4>New</h4> <ul> <li><b>Hide part of a window.</b> Draw a box over part of an app's window, such as a list of chats, an inbox or an account name, and that part stays blurred whenever the app's windows are on screen, with the blur on or off. Choose <b>Hide Part of This Window…</b> in Focal's menu, drag a box over each part, then press <b>Done</b>. Boxes are kept per app and follow the window as it moves and resizes; a window in front still covers them, and clicks go through. Only the app and where each box is are saved, never what was under it. You can give it a shortcut, and the command line has <code>focal hide-part</code>, <code>focal hidden list</code> and <code>focal hidden clear</code>.</li> <li><b>Keep the blur out of recordings and shares.</b> Turn off <b>Show in recordings and shares</b>, and screenshots, screen recordings and screen shares see your screen without Focal's blur, while you still see it. It's on by default, so nothing changes unless you turn it off. Presenter Mode, Hide Everything and Guest Lock always show the blur in captures, as they're there to keep the screen private. It's in Settings › Displays (More settings on the Mac), on your phone, and in the command line (<code>focal capture hide</code>).</li> <li><b>On Windows,</b> Hide Part of This Window… is in the tray menu, and Settings › Apps › Hidden parts lists the boxes by app, with Remove, Remove all and Show outlines. Boxes are kept per program, so Microsoft Store apps share one set.</li> </ul>]]></description>
+      <enclosure url="https://github.com/ellaboevans/focal/releases/download/v1.9.0/Focal-Setup.exe" length="10022639" type="application/octet-stream" sparkle:os="windows-x64" sparkle:installerArguments="/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" sparkle:edSignature="+XrxhESK+SKR7kxvZxFXUVddrrISZ1WpnrFQYUQtKVb1dcDAtlv1t+wLEWo5g/WoxazM+tISXVfQ5feaynUyCg=="/>
+    </item>
+    <item>
       <title>Focal 1.8.1</title>
       <pubDate>Thu, 17 Dec 2026 06:20:57 GMT</pubDate>
       <sparkle:version>1.8.1</sparkle:version>
