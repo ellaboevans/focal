@@ -36,6 +36,7 @@ pub fn run(args: &[String]) -> i32 {
     // A command this copy doesn't know may be one a newer Focal knows (the
     // command line on the PATH can be older than the Focal running), so
     // it is still sent, and Focal has the last word.
+    let capture_edit = matches!(remote::parse(&command), Ok(remote::Request::Edit(remote::Edit::ShowInCaptures(_))));
     let (quiet_ok, unknown) = match remote::parse(&command) {
         // What asks for something is answered; the rest is quiet.
         Ok(request) => (!matches!(request, remote::Request::Status | remote::Request::Looks | remote::Request::Hidden(focal_core::hidden::Op::List)), None),
@@ -45,6 +46,11 @@ pub fn run(args: &[String]) -> i32 {
         Ok(status) => {
             if !quiet_ok {
                 println!("{}", serde_json::to_string_pretty(&status).unwrap_or_default());
+            }
+            // Saved, but overruled for now: say so, rather than seem to
+            // have done nothing.
+            if capture_edit && let Some(by) = status.pointer("/captures/kept_by").and_then(Value::as_str) {
+                eprintln!("focal: saved; captures show the blur while {} is on, and follow this after", kept_by_name(by));
             }
             0
         }
@@ -121,6 +127,16 @@ fn send(command: &str) -> Result<Value, String> {
         Ok(reply["status"].clone())
     } else {
         Err(reply["error"].as_str().unwrap_or("Focal could not do that").to_string())
+    }
+}
+
+/// What `captures.kept_by` in the status names, as the app calls it.
+fn kept_by_name(by: &str) -> &str {
+    match by {
+        "presenter-mode" => "Presenter Mode",
+        "hide-everything" => "Hide Everything",
+        "guest-lock" => "Guest Lock",
+        other => other,
     }
 }
 

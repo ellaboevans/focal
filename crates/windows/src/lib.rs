@@ -10,6 +10,7 @@ mod displays;
 mod effect;
 mod env;
 mod guest;
+mod capture;
 mod hidden;
 mod hide_draw;
 mod hotkeys;

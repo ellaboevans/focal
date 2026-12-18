@@ -18,6 +18,7 @@ use focal_core::color::{PRESETS, parse_tint};
 use focal_core::hotkey::parse_hotkey;
 use focal_core::looks::Entry;
 use focal_core::settings::{BlurOn, ClickAction, DisplayMode, Edge, Group, Reveal, ScreenCorner, Settings, Texture};
+use focal_core::plan::{Capture, Privacy};
 
 use super::{BrowserNote, Content, LockPanel, Palette, PhonePanel, Pinned, ScreenRow, Section, Slider, Target, Tile, accent, ax, ease, label, rect, rgba, symbol, ticker, tile};
 
@@ -39,6 +40,7 @@ pub enum Field {
     FocusedOnly,
     AppWide,
     AppStrip,
+    ShowInCaptures,
     CheckForUpdates,
     Shake,
     Peek,
@@ -72,6 +74,29 @@ const TEXTURES: [Texture; 4] = [Texture::None, Texture::Grain, Texture::Frost, T
 const CORNERS: [ScreenCorner; 5] =
     [ScreenCorner::Off, ScreenCorner::TopLeft, ScreenCorner::TopRight, ScreenCorner::BottomLeft, ScreenCorner::BottomRight];
 
+/// The capture switch's caption (ADR-027): what screenshots, recordings
+/// and screen shares get, and what keeps the blur in them against the
+/// setting. A test checks each fits its row.
+/// The row's title is short, to fit; VoiceOver says the setting in full.
+const CAPTURE_TITLE: &str = "Show in recordings and shares";
+const CAPTURE_SPOKEN: &str = "Show the blur in recordings and shares";
+const CAPTURE_SHOWN: &str = "Screenshots and shares see it too";
+const CAPTURE_HIDDEN: &str = "They see the screen without it";
+const CAPTURE_KEPT_PRESENTING: &str = "Presenter Mode keeps it in them";
+const CAPTURE_KEPT_CURTAIN: &str = "Hide Everything keeps it in them";
+const CAPTURE_KEPT_LOCK: &str = "Guest Lock keeps it in them";
+
+/// The capture switch's caption for `capture`.
+fn capture_caption(capture: Capture) -> &'static str {
+    match capture {
+        Capture::Shown => CAPTURE_SHOWN,
+        Capture::Hidden => CAPTURE_HIDDEN,
+        Capture::Kept(Privacy::Presenting) => CAPTURE_KEPT_PRESENTING,
+        Capture::Kept(Privacy::Curtain) => CAPTURE_KEPT_CURTAIN,
+        Capture::Kept(Privacy::GuestLock) => CAPTURE_KEPT_LOCK,
+    }
+}
+
 /// The dark-look switch's caption: which look the panel is editing.
 const DARK_LOOK_SHARED: &str = "Light and dark mode share this look";
 const DARK_LOOK_DARK: &str = "Editing the dark mode look";
@@ -103,7 +128,7 @@ fn seconds(v: i64) -> String {
 }
 
 /// Every row, by tag: a control's tag is its index here.
-const ROWS: [Row; 26] = [
+const ROWS: [Row; 27] = [
     Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
     Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
@@ -139,6 +164,7 @@ const ROWS: [Row; 26] = [
         detail: Some("Click one on the blur to switch to it"),
         kind: Kind::Switch,
     },
+    Row { field: Field::ShowInCaptures, title: CAPTURE_TITLE, detail: Some(CAPTURE_SHOWN), kind: Kind::Switch },
     Row { field: Field::Shake, title: "Shake to toggle", detail: Some("Shake the pointer to turn it on or off"), kind: Kind::Switch },
     Row { field: Field::Peek, title: "Hold ⇧ and shake to peek", detail: Some("See behind the blur while Shift is down"), kind: Kind::Switch },
     Row { field: Field::Sensitivity, title: "Sensitivity", detail: None, kind: Kind::Slider(1, 10, plain) },
@@ -182,9 +208,9 @@ const SECTIONS: [(&str, std::ops::Range<usize>); 6] = [
     ("LOOK", 0..6),
     ("GRADIENT", 6..9),
     ("TEXTURE", 9..11),
-    ("DISPLAYS", 11..15),
-    ("GESTURES", 15..21),
-    ("GENERAL", 21..26),
+    ("DISPLAYS", 11..16),
+    ("GESTURES", 16..22),
+    ("GENERAL", 22..27),
 ];
 
 pub fn field(tag: isize) -> Option<Field> {
@@ -210,6 +236,7 @@ pub fn value(s: &Settings, f: Field) -> i64 {
         Field::FocusedOnly => b(s.displays.mode == DisplayMode::Global),
         Field::AppWide => b(s.rules.app_wide),
         Field::AppStrip => b(s.general.app_strip),
+        Field::ShowInCaptures => b(s.displays.show_in_captures),
         Field::CheckForUpdates => b(s.general.check_for_updates),
         Field::Shake => b(s.gestures.shake_toggle),
         Field::Peek => b(s.gestures.shake_peek),
@@ -244,6 +271,7 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
         Field::FocusedOnly => s.displays.mode = if on { DisplayMode::Global } else { DisplayMode::PerScreen },
         Field::AppWide => s.rules.app_wide = on,
         Field::AppStrip => s.general.app_strip = on,
+        Field::ShowInCaptures => s.displays.show_in_captures = on,
         Field::CheckForUpdates => s.general.check_for_updates = on,
         Field::Shake => s.gestures.shake_toggle = on,
         Field::Peek => s.gestures.shake_peek = on,
@@ -689,6 +717,9 @@ pub struct More {
     /// The Blur-free row's caption, which says why the switch is locked on
     /// while Reduce Transparency is on.
     blur_free_detail: Option<Retained<NSTextField>>,
+    /// The capture switch's caption, and the state it last said.
+    capture_detail: Option<Retained<NSTextField>>,
+    capture_shown: Option<Capture>,
     /// Whether the blur could be drawn when the Blur-free row was last shown.
     blur_unavailable: Option<bool>,
     /// Corner Peek's caption, which warns of a clashing macOS Hot Corner.
@@ -766,6 +797,7 @@ impl More {
         let mut inks = vec![header_title.clone()];
         let mut subs = vec![header_sub.clone()];
         let mut blur_free_detail = None;
+        let mut capture_detail = None;
         let mut corner_detail = None;
         let mut dark_look_detail = None;
         let mut icons = vec![];
@@ -881,7 +913,8 @@ impl More {
                             sw.setTarget(Some(target));
                             sw.setAction(Some(sel!(edit:)));
                         }
-                        sw.setAccessibilityLabel(Some(&NSString::from_str(&row.title.replace('⇧', "Shift"))));
+                        let spoken = if row.field == Field::ShowInCaptures { CAPTURE_SPOKEN.to_string() } else { row.title.replace('⇧', "Shift") };
+                        sw.setAccessibilityLabel(Some(&NSString::from_str(&spoken)));
                         if let Some(d) = row.detail {
                             sw.setAccessibilityHelp(Some(&NSString::from_str(d)));
                         }
@@ -894,6 +927,9 @@ impl More {
                             subs.push(dl.clone());
                             if row.field == Field::BlurFree {
                                 blur_free_detail = Some(dl.clone());
+                            }
+                            if row.field == Field::ShowInCaptures {
+                                capture_detail = Some(dl.clone());
                             }
                             if row.field == Field::DarkLook {
                                 dark_look_detail = Some(dl.clone());
@@ -1175,6 +1211,8 @@ impl More {
             subs,
             blur_free_detail,
             blur_unavailable: None,
+            capture_detail,
+            capture_shown: None,
             corner_detail,
             corner_shown: None,
             dark_look_detail,
@@ -2403,6 +2441,7 @@ impl More {
         lock: &LockPanel,
         looks: &[Entry],
         hidden: (&[(String, usize)], bool),
+        capture: Capture,
         look: (bool, bool),
         p: &Palette,
     ) {
@@ -2466,6 +2505,17 @@ impl More {
                             l.setStringValue(&NSString::from_str(detail));
                         }
                         self.blur_unavailable = Some(blur_unavailable);
+                    }
+                    // What captures get now, and why: the switch stays the
+                    // setting, which Presenter Mode or the curtain only
+                    // overrules while it is on.
+                    if row.field == Field::ShowInCaptures && self.capture_shown != Some(capture) {
+                        let caption = capture_caption(capture);
+                        sw.setAccessibilityHelp(Some(&NSString::from_str(caption)));
+                        if let Some(l) = &self.capture_detail {
+                            l.setStringValue(&NSString::from_str(caption));
+                        }
+                        self.capture_shown = Some(capture);
                     }
                 }
                 Control::Slider(sl, l, fmt) => {
@@ -2591,6 +2641,33 @@ impl More {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The capture switch's title and every caption fit their row, so none
+    /// is cut short with an ellipsis (the label is 52 points short of the
+    /// row: room for the switch).
+    #[test]
+    fn the_capture_switch_and_its_captions_fit() {
+        use objc2::rc::Retained;
+        use objc2::runtime::NSObject;
+        let width = |text: &str, size: CGFloat, weight: CGFloat| -> CGFloat {
+            let font = NSFont::systemFontOfSize_weight(size, weight);
+            let attributes: Retained<NSObject> = unsafe { msg_send![objc2::class!(NSDictionary), dictionaryWithObject: &*font, forKey: ns_string!("NSFont")] };
+            let size: objc2_foundation::NSSize = unsafe { msg_send![&*NSString::from_str(text), sizeWithAttributes: &*attributes] };
+            size.width
+        };
+        // A label keeps 2 points clear of its text at each end.
+        let room = ROW_W - 52.0 - 4.0;
+        let title = width(CAPTURE_TITLE, 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
+        println!("{CAPTURE_TITLE}: {title:.1} of {room:.1}");
+        assert!(title <= room, "the title is {title:.1} points wide; the row has room for {room:.1}");
+        for caption in [CAPTURE_SHOWN, CAPTURE_HIDDEN, CAPTURE_KEPT_PRESENTING, CAPTURE_KEPT_CURTAIN, CAPTURE_KEPT_LOCK] {
+            let w = width(caption, 12.0, unsafe { NSFontWeightRegular });
+            println!("{caption}: {w:.1} of {room:.1}");
+            assert!(w <= room, "\"{caption}\" is {w:.1} points wide");
+        }
+        assert_eq!(capture_caption(Capture::Hidden), CAPTURE_HIDDEN);
+        assert_eq!(capture_caption(Capture::Kept(Privacy::Presenting)), CAPTURE_KEPT_PRESENTING);
+    }
 
     /// Every row's control writes what it reads, at both ends of its range.
     #[test]

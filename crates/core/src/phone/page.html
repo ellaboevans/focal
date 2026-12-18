@@ -1407,12 +1407,21 @@ function buildApps(v) {
     else if (!all.some(sc => sc.key && get("displays.chosen").includes(sc.key))) rows.push(h("div", { class: "hint" }, "No screen is chosen, so nothing is blurred."));
     return rows;
   });
+  // Screenshots, recordings and screen shares (ADR-027).
+  const captureNote = () => {
+    if (get("displays.show_in_captures")) return "Screenshots, recordings and screen shares show it";
+    const by = S.status.captures && S.status.captures.kept_by;
+    return by === "presenter-mode" ? "Presenter Mode keeps it in them for now"
+      : by === "hide-everything" ? "Hide Everything keeps it in them for now"
+      : "They see the screen without it";
+  };
   v.append(card("Displays", [
     segments("Blur on", P("displays.blur_on"), [["all", "All screens"], ["active", "Screen in use"], ["chosen", "I choose"]]),
     screens,
     segments("What stays sharp", P("displays.mode"), [["per-screen", "One per display"], ["global", "Focused only"]]),
     toggle("Every window of the app in use", P("rules.app_wide"), "Not just its front window"),
     toggle("List the apps behind the blur", P("general.app_strip"), "Click one on the blur to switch to it"),
+    toggle("Show the blur in recordings and shares", P("displays.show_in_captures"), captureNote),
   ]));
 
   // Ignored apps.

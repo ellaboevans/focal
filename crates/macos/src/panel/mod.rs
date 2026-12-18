@@ -196,6 +196,8 @@ pub struct PanelState {
     /// macOS draws no blur now (Reduce Transparency is on): the overlay is
     /// a tint, so the blur controls are locked.
     pub blur_unavailable: bool,
+    /// Whether screenshots, recordings and screen shares show the blur now.
+    pub capture: focal_core::plan::Capture,
     pub settings: Settings,
     /// The connected screens, left to right.
     pub screens: Vec<ScreenRow>,
@@ -2116,6 +2118,7 @@ impl Panel {
                 &state.lock,
                 &state.looks,
                 (&state.hidden, state.hidden_outlines),
+                state.capture,
                 look,
                 &p,
             );

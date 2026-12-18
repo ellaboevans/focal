@@ -98,6 +98,9 @@ fn tile(mtm: MainThreadMarker) -> Retained<NSWindow> {
     );
     // Nothing to read: VoiceOver goes to the locked windows and the menu bar.
     window.setAccessibilityElement(false);
+    // They only exist during a lock, when captures always show the blur
+    // (`plan::capture`): following the same state keeps it that way.
+    crate::capture::apply(&window);
     window
 }
 
@@ -173,6 +176,13 @@ impl Barrier {
             log::debug!("click catchers up: {} windows", placed.len());
         }
         self.shown = placed;
+    }
+
+    /// Captures now show the blur or leave it out (`capture`).
+    pub fn apply_capture(&self) {
+        for t in self.tiles.iter().chain(&self.veils) {
+            crate::capture::apply(t);
+        }
     }
 
     pub fn take_down(&mut self) {

@@ -5,6 +5,7 @@
 
 mod app;
 mod barrier;
+mod capture;
 mod displays;
 mod guard;
 mod hidden;

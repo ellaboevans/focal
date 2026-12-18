@@ -545,6 +545,8 @@ impl Overlay {
         // covers the incoming Space). Shown again, it moves to the active
         // Space. `DisplaySpaces` keeps one pair per Space.
         window.setCollectionBehavior(collection_behavior(LOCKED.with(Cell::get)));
+        // In screenshots, recordings and shares, or not (ADR-027).
+        crate::capture::apply(&window);
         let bounds = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
         let reveal_view = NSView::initWithFrame(mtm.alloc::<NSView>(), bounds);
         reveal_view.setWantsLayer(true);
@@ -1011,6 +1013,16 @@ impl DisplaySpaces {
         for (i, set) in self.sets.iter().enumerate() {
             if i != self.current {
                 set.restyle(now, effect, accent);
+            }
+        }
+    }
+
+    /// Captures now show the blur or leave it out (`capture`): every
+    /// pair, on every Space, so one left on another Space follows too.
+    pub fn apply_capture(&self) {
+        for set in &self.sets {
+            for o in &set.slots {
+                crate::capture::apply(&o.window);
             }
         }
     }

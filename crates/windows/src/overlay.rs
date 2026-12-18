@@ -1007,7 +1007,19 @@ pub struct DisplayOverlays {
 
 impl DisplayOverlays {
     pub fn new(c: &Compositor, instance: HINSTANCE, screen: &Screen) -> Result<Self> {
-        Ok(Self { display: screen.id, slots: [Overlay::new(c, instance, screen)?, Overlay::new(c, instance, screen)?], fader: Fader::moving() })
+        let made = Self { display: screen.id, slots: [Overlay::new(c, instance, screen)?, Overlay::new(c, instance, screen)?], fader: Fader::moving() };
+        // In screenshots, recordings and shares, or not (ADR-027). Here, not
+        // in `Overlay::new`: hidden-part patches are overlays too, and are
+        // always captured.
+        made.apply_capture();
+        Ok(made)
+    }
+
+    /// Captures now show the blur or leave it out (`capture`).
+    pub fn apply_capture(&self) {
+        for hwnd in self.hwnds() {
+            crate::capture::apply(hwnd);
+        }
     }
 
     pub fn hwnds(&self) -> [HWND; 2] {

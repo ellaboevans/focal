@@ -351,6 +351,8 @@ impl Strip {
         );
         window.setAnimationBehavior(NSWindowAnimationBehavior::None);
         window.setTitle(ns_string!("Apps behind the blur"));
+        // It is on the blur: in captures when the blur is (ADR-027).
+        crate::capture::apply(&window);
 
         let glass_frame = rect(MARGIN, MARGIN, DOT, DOT);
         let content: Retained<Content> =
@@ -687,6 +689,11 @@ impl Strip {
 
     pub fn is_visible(&self) -> bool {
         self.window.isVisible()
+    }
+
+    /// Captures now show the blur or leave it out (`capture`).
+    pub fn apply_capture(&self) {
+        crate::capture::apply(&self.window);
     }
 
     pub fn close(&mut self) {

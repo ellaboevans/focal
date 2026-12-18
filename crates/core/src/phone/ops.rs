@@ -205,6 +205,7 @@ const PATHS: &[&str] = &[
     "displays.mode",
     "displays.blur_on",
     "displays.chosen",
+    "displays.show_in_captures",
     "gestures.shake_toggle",
     "gestures.shake_peek",
     "gestures.sensitivity",
@@ -236,6 +237,9 @@ const MAX_TEXT: usize = 200;
 pub fn apply_set(view: &Settings, path: &str, value: &Value) -> Result<Settings, String> {
     if !PATHS.contains(&path) {
         return Err(format!("\"{path}\" can't be changed from a phone"));
+    }
+    if path == "displays.show_in_captures" && !crate::platform::CAPTURE_EXCLUSION {
+        return Err(crate::remote::NO_CAPTURE_EXCLUSION.into());
     }
     let (table, key) = path
         .split_once('.')
@@ -310,6 +314,7 @@ pub fn state(status: &Value, view: &Settings, mac: Value) -> Value {
             "focused_pinned": status["focused_pinned"],
             "curtain": status["curtain"],
             "presenting": status["presenting"],
+            "captures": status["captures"],
             "look": status["look"],
             "looks": status["looks"],
             "screens": status["screens"],
@@ -522,6 +527,13 @@ mod tests {
             ("guest_lock.strict", json!("yes")),
         ] {
             assert!(set(path, value.clone()).is_err(), "{path} = {value}");
+        }
+        // Whether captures show the blur, where that can be chosen.
+        let hide = set("displays.show_in_captures", json!(false));
+        if crate::platform::CAPTURE_EXCLUSION {
+            assert!(!hide.unwrap().displays.show_in_captures);
+        } else {
+            assert_eq!(hide.unwrap_err(), crate::remote::NO_CAPTURE_EXCLUSION);
         }
         // Every path in the list names a real setting.
         let all = serde_json::to_value(&d).unwrap();

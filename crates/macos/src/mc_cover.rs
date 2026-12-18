@@ -71,6 +71,8 @@ fn window(mtm: MainThreadMarker, frame: NSRect, why: &Why) -> Retained<NSWindow>
     window.setIgnoresMouseEvents(true);
     window.setCanHide(false);
     window.setLevel(LEVEL);
+    // Always in screenshots, recordings and shares, whatever the setting
+    // says (`capture`): it keeps a shared screen private.
     // Stationary: Mission Control neither moves nor hides it.
     window.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces
