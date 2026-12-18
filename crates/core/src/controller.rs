@@ -344,6 +344,7 @@ mod tests {
             presenting: false,
             front_ignored: false,
             look: None,
+            captured: true,
             displays: Vec::new(),
             active_display: None,
         }

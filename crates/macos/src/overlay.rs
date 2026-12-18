@@ -361,6 +361,18 @@ pub fn set_locked(spaces: &[DisplaySpaces], locked: bool) {
     }
 }
 
+/// Mark every overlay, on every Space, as captured or not, after the
+/// answer changed (`capture`). Overlays made later mark themselves.
+pub fn recapture(spaces: &[DisplaySpaces]) {
+    for d in spaces {
+        for set in &d.sets {
+            for o in &set.slots {
+                crate::capture::mark(&o.window);
+            }
+        }
+    }
+}
+
 pub struct Overlay {
     window: Retained<NSWindow>,
     /// The content view: its layer's mask draws the reveal from the
@@ -545,6 +557,8 @@ impl Overlay {
         // covers the incoming Space). Shown again, it moves to the active
         // Space. `DisplaySpaces` keeps one pair per Space.
         window.setCollectionBehavior(collection_behavior(LOCKED.with(Cell::get)));
+        // In captures or not, as every window of the focus effect (ADR-027).
+        crate::capture::mark(&window);
         let bounds = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
         let reveal_view = NSView::initWithFrame(mtm.alloc::<NSView>(), bounds);
         reveal_view.setWantsLayer(true);

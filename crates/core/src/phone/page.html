@@ -1413,6 +1413,12 @@ function buildApps(v) {
     segments("What stays sharp", P("displays.mode"), [["per-screen", "One per display"], ["global", "Focused only"]]),
     toggle("Every window of the app in use", P("rules.app_wide"), "Not just its front window"),
     toggle("List the apps behind the blur", P("general.app_strip"), "Click one on the blur to switch to it"),
+    // Only the Mac can keep the blur out of captures so far.
+    ...(WIN ? [] : [toggle("Show the blur in recordings and shares", P("displays.show_in_captures"), () => get("displays.show_in_captures") ? "Screenshots, recordings and shared screens show it"
+      : S.status.presenting ? "Off, but Presenter Mode always shows it"
+      : S.status.curtain ? "Off, but Hide Everything always shows it"
+      : S.status.locked ? "Off, but a Guest Lock always shows it"
+      : "Only you see it. Some capture apps may show it anyway")]),
   ]));
 
   // Ignored apps.

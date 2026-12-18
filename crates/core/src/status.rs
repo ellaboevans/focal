@@ -212,6 +212,10 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         "check_for_updates": settings.general.check_for_updates,
         "phone_remote": settings.general.phone_remote,
         "blur_on": crate::settings::blur_on_name(settings.displays.blur_on),
+        // The setting, and whether the blur is in captures now: Presenter
+        // Mode, the curtain and a guest lock show it whatever the setting.
+        "show_in_captures": settings.displays.show_in_captures,
+        "captured": status.captured,
         // The look in use (its values match the settings exactly), and
         // every look, built-in ones first, as `focal looks` lists them.
         "look": status.look,
@@ -263,6 +267,7 @@ mod tests {
             presenting: false,
             front_ignored: false,
             look: None,
+            captured: true,
             displays: Vec::new(),
             active_display: None,
         }
@@ -324,6 +329,13 @@ mod tests {
         assert_eq!(v["frontmost"]["pid"], 42);
         assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
         assert!(v["effect"]["blur"].is_number());
+        assert_eq!((&v["show_in_captures"], &v["captured"]), (&json!(true), &json!(true)));
+        // The setting off while a privacy state shows the blur anyway:
+        // both are reported, so a script can tell them apart.
+        let mut hiding = settings.clone();
+        hiding.displays.show_in_captures = false;
+        let v = json(&s, &hiding);
+        assert_eq!((&v["show_in_captures"], &v["captured"]), (&json!(false), &json!(true)));
         s.suspended = vec![Suspension::CornerPeek];
         assert_eq!(json(&s, &settings)["state"], "peeking");
         assert_eq!(json(&s, &settings)["suspended"][0], "corner-peek");

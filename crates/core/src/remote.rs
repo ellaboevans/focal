@@ -64,6 +64,9 @@ pub enum Edit {
     /// Blur one screen or leave it alone: its number (from 1, left to
     /// right), its name or its key, as `focal status` lists them.
     Screen(String, Switch),
+    /// Show the blur in screenshots, recordings and shared screens, or
+    /// keep it out of them (`capture`, ADR-027).
+    Capture(Switch),
 }
 
 /// What the adapter remembers to turn a switch back on: the last gradient
@@ -83,6 +86,15 @@ impl Edit {
             let connected: Vec<&str> = screens.iter().map(|d| d.key.as_str()).collect();
             let on = sw.resolve(s.displays.blurs(screen, None));
             s.displays.set_screen(&screen.key, on, &connected);
+            return Ok(());
+        }
+        if let Edit::Capture(sw) = self {
+            // Nothing on Windows or Linux acts on it yet: say so rather
+            // than save a setting that does nothing.
+            if !cfg!(target_os = "macos") {
+                return Err("keeping the blur out of recordings is on the Mac only so far".into());
+            }
+            s.displays.show_in_captures = sw.resolve(s.displays.show_in_captures);
             return Ok(());
         }
         let e = &mut s.effect;
@@ -124,7 +136,7 @@ impl Edit {
             Edit::CheckForUpdates(sw) => s.general.check_for_updates = sw.resolve(s.general.check_for_updates),
             Edit::PhoneRemote(sw) => s.general.phone_remote = sw.resolve(s.general.phone_remote),
             Edit::BlurOn(b) => s.displays.blur_on = *b,
-            Edit::Screen(..) => unreachable!("handled above"),
+            Edit::Screen(..) | Edit::Capture(_) => unreachable!("handled above"),
         }
         Ok(())
     }
@@ -200,6 +212,11 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["screens", b] => return Err(format!("\"{b}\" is not a choice: use all, active or chosen")),
         // A screen's name keeps its case for the reply; matching ignores it.
         ["screen", _, s] => Request::Edit(Edit::Screen(parts[1].to_string(), switch(s)?)),
+        // Whether the blur is in screenshots, recordings and shared screens.
+        ["capture", "show"] => Request::Edit(Edit::Capture(Switch::On)),
+        ["capture", "hide"] => Request::Edit(Edit::Capture(Switch::Off)),
+        ["capture", "toggle"] => Request::Edit(Edit::Capture(Switch::Toggle)),
+        ["capture", ..] => return Err("use \"focal capture show\" or \"focal capture hide\" (or toggle)".into()),
         ["quit"] => Request::Command(Command::Quit),
         ["ignore"] => Request::IgnoreFrontmost(Switch::On),
         ["unignore"] => Request::IgnoreFrontmost(Switch::Off),
@@ -508,6 +525,12 @@ pub const HELP: &str = help!(
   hidden list                the hidden parts, as JSON: each one's app and
                              box, nothing else
   hidden clear [bundle-id]   remove every hidden part, or one app's
+  capture show|hide|toggle   show the blur in screenshots, recordings and
+                             shared screens (the default), or keep it out
+                             of them; Presenter Mode, Hide Everything and
+                             a Guest Lock are always in them. How far a
+                             capture app goes along with it is that app's
+                             choice: see the README
 "
 );
 
@@ -594,6 +617,12 @@ mod tests {
         assert_eq!(edit("strip/toggle"), Edit::AppStrip(Switch::Toggle));
         assert_eq!(edit("auto-updates/off"), Edit::CheckForUpdates(Switch::Off));
         assert_eq!(edit("phone/on"), Edit::PhoneRemote(Switch::On));
+        assert_eq!(edit("capture/hide"), Edit::Capture(Switch::Off));
+        assert_eq!(edit("focal://capture/SHOW"), Edit::Capture(Switch::On));
+        assert_eq!(edit("capture/toggle"), Edit::Capture(Switch::Toggle));
+        for bad in ["capture", "capture/off", "capture/hide/now"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
         assert_eq!(parse("peek/2.5"), Ok(Request::Peek(2.5)));
         assert_eq!(parse("pin"), Ok(Request::Command(Command::PinFocused(true))));
         assert_eq!(parse("focal://unpin"), Ok(Request::Command(Command::PinFocused(false))));
@@ -675,6 +704,15 @@ mod tests {
         assert_eq!(s.effect.texture, Texture::None);
         Edit::BlurFree(Switch::Toggle).apply(&mut s, last, &[]).unwrap();
         assert!(s.effect.blur_free);
+        // Captures: only where something acts on the setting.
+        let hidden = Edit::Capture(Switch::Off).apply(&mut s, last, &[]);
+        if cfg!(target_os = "macos") {
+            assert!(hidden.is_ok() && !s.displays.show_in_captures);
+            Edit::Capture(Switch::Toggle).apply(&mut s, last, &[]).unwrap();
+            assert!(s.displays.show_in_captures);
+        } else {
+            assert!(hidden.unwrap_err().contains("Mac only") && s.displays.show_in_captures, "refused, and nothing saved");
+        }
     }
 
     #[test]

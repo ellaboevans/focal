@@ -98,6 +98,10 @@ fn tile(mtm: MainThreadMarker) -> Retained<NSWindow> {
     );
     // Nothing to read: VoiceOver goes to the locked windows and the menu bar.
     window.setAccessibilityElement(false);
+    // In captures or not, as every window of the focus effect (ADR-027).
+    // A lock is always captured (`focal_core::capture`), so while these
+    // are up they are; the mark keeps them in step all the same.
+    crate::capture::mark(&window);
     window
 }
 
@@ -173,6 +177,14 @@ impl Barrier {
             log::debug!("click catchers up: {} windows", placed.len());
         }
         self.shown = placed;
+    }
+
+    /// Mark the catchers and the Dock's veils as captured or not, after
+    /// the answer changed (`capture`).
+    pub fn recapture(&self) {
+        for w in self.tiles.iter().chain(&self.veils) {
+            crate::capture::mark(w);
+        }
     }
 
     pub fn take_down(&mut self) {

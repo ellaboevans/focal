@@ -3,6 +3,7 @@
 //! platform adapters feed it events and draw what it plans. See
 //! docs/08-architecture.md and docs/adr/ADR-001.
 
+pub mod capture;
 pub mod color;
 pub mod command;
 pub mod controller;

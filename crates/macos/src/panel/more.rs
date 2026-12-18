@@ -39,6 +39,7 @@ pub enum Field {
     FocusedOnly,
     AppWide,
     AppStrip,
+    ShowInCaptures,
     CheckForUpdates,
     Shake,
     Peek,
@@ -77,6 +78,14 @@ const DARK_LOOK_SHARED: &str = "Light and dark mode share this look";
 const DARK_LOOK_DARK: &str = "Editing the dark mode look";
 const DARK_LOOK_LIGHT: &str = "Editing the light mode look";
 
+/// The captures switch's caption (ADR-027): what it does on and off, and
+/// that Presenter Mode shows the blur whatever it says.
+const CAPTURE_ON: &str = "The blur is in screenshots and calls too";
+const CAPTURE_OFF: &str = "Only you see it. Some apps still show it";
+const CAPTURE_PRESENTING: &str = "Off, but Presenter Mode always shows it";
+/// The switch's title has no room for all of it: VoiceOver says this.
+const CAPTURE_SPOKEN: &str = "Show the blur in recordings and shares";
+
 /// Corner Peek's caption, and its warning when macOS has a Hot Corner there.
 const CORNER_HINT: &str = "Push the pointer into the corner to peek";
 const CORNER_TAKEN: &str = "A macOS Hot Corner is set here too";
@@ -103,7 +112,7 @@ fn seconds(v: i64) -> String {
 }
 
 /// Every row, by tag: a control's tag is its index here.
-const ROWS: [Row; 26] = [
+const ROWS: [Row; 27] = [
     Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
     Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
@@ -139,6 +148,12 @@ const ROWS: [Row; 26] = [
         detail: Some("Click one on the blur to switch to it"),
         kind: Kind::Switch,
     },
+    Row {
+        field: Field::ShowInCaptures,
+        title: "Show in recordings and shares",
+        detail: Some(CAPTURE_ON),
+        kind: Kind::Switch,
+    },
     Row { field: Field::Shake, title: "Shake to toggle", detail: Some("Shake the pointer to turn it on or off"), kind: Kind::Switch },
     Row { field: Field::Peek, title: "Hold ⇧ and shake to peek", detail: Some("See behind the blur while Shift is down"), kind: Kind::Switch },
     Row { field: Field::Sensitivity, title: "Sensitivity", detail: None, kind: Kind::Slider(1, 10, plain) },
@@ -172,7 +187,7 @@ const ROWS: [Row; 26] = [
     Row {
         field: Field::CheckForUpdates,
         title: "Check for updates automatically",
-        detail: Some("Once a day. Nothing installs until you click"),
+        detail: Some("Once a day. Installs only when you click"),
         kind: Kind::Switch,
     },
 ];
@@ -182,9 +197,9 @@ const SECTIONS: [(&str, std::ops::Range<usize>); 6] = [
     ("LOOK", 0..6),
     ("GRADIENT", 6..9),
     ("TEXTURE", 9..11),
-    ("DISPLAYS", 11..15),
-    ("GESTURES", 15..21),
-    ("GENERAL", 21..26),
+    ("DISPLAYS", 11..16),
+    ("GESTURES", 16..22),
+    ("GENERAL", 22..27),
 ];
 
 pub fn field(tag: isize) -> Option<Field> {
@@ -210,6 +225,7 @@ pub fn value(s: &Settings, f: Field) -> i64 {
         Field::FocusedOnly => b(s.displays.mode == DisplayMode::Global),
         Field::AppWide => b(s.rules.app_wide),
         Field::AppStrip => b(s.general.app_strip),
+        Field::ShowInCaptures => b(s.displays.show_in_captures),
         Field::CheckForUpdates => b(s.general.check_for_updates),
         Field::Shake => b(s.gestures.shake_toggle),
         Field::Peek => b(s.gestures.shake_peek),
@@ -244,6 +260,7 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
         Field::FocusedOnly => s.displays.mode = if on { DisplayMode::Global } else { DisplayMode::PerScreen },
         Field::AppWide => s.rules.app_wide = on,
         Field::AppStrip => s.general.app_strip = on,
+        Field::ShowInCaptures => s.displays.show_in_captures = on,
         Field::CheckForUpdates => s.general.check_for_updates = on,
         Field::Shake => s.gestures.shake_toggle = on,
         Field::Peek => s.gestures.shake_peek = on,
@@ -698,6 +715,9 @@ pub struct More {
     /// The dark-look switch's caption, and the text it shows.
     dark_look_detail: Option<Retained<NSTextField>>,
     dark_look_shown: Option<&'static str>,
+    /// The captures switch's caption, and the text it shows.
+    capture_detail: Option<Retained<NSTextField>>,
+    capture_shown: Option<&'static str>,
 }
 
 /// What the saved-looks card last showed: the looks, the open one, whether
@@ -768,6 +788,7 @@ impl More {
         let mut blur_free_detail = None;
         let mut corner_detail = None;
         let mut dark_look_detail = None;
+        let mut capture_detail = None;
         let mut icons = vec![];
         let mut chips = vec![back.clone()];
         let mut controls = Vec::new();
@@ -897,6 +918,9 @@ impl More {
                             }
                             if row.field == Field::DarkLook {
                                 dark_look_detail = Some(dl.clone());
+                            }
+                            if row.field == Field::ShowInCaptures {
+                                capture_detail = Some(dl.clone());
                             }
                             items.push((as_view(&dl), rect(0.0, 20.0, ROW_W - 52.0, 17.0)));
                         }
@@ -1179,6 +1203,8 @@ impl More {
             corner_shown: None,
             dark_look_detail,
             dark_look_shown: None,
+            capture_detail,
+            capture_shown: None,
             icons,
             chips,
             swatches,
@@ -2403,6 +2429,7 @@ impl More {
         lock: &LockPanel,
         looks: &[Entry],
         hidden: (&[(String, usize)], bool),
+        presenting: bool,
         look: (bool, bool),
         p: &Palette,
     ) {
@@ -2492,6 +2519,24 @@ impl More {
                 sw.setAccessibilityHelp(Some(&NSString::from_str(text)));
             }
             self.dark_look_shown = Some(text);
+        }
+        // Captures: what the switch does as it stands, and that Presenter
+        // Mode shows the blur whatever it says (`focal_core::capture`).
+        let text = match (s.displays.show_in_captures, presenting) {
+            (true, _) => CAPTURE_ON,
+            (false, true) => CAPTURE_PRESENTING,
+            (false, false) => CAPTURE_OFF,
+        };
+        if self.capture_shown != Some(text) {
+            if let Some(l) = &self.capture_detail {
+                l.setStringValue(&NSString::from_str(text));
+            }
+            let row = ROWS.iter().position(|r| r.field == Field::ShowInCaptures);
+            if let Some(Control::Switch(sw)) = row.and_then(|i| self.controls.get(i)) {
+                sw.setAccessibilityLabel(Some(&NSString::from_str(CAPTURE_SPOKEN)));
+                sw.setAccessibilityHelp(Some(&NSString::from_str(text)));
+            }
+            self.capture_shown = Some(text);
         }
         // Corner Peek: warn if macOS already uses that corner.
         let corner = s.gestures.corner_peek;
@@ -2593,6 +2638,33 @@ mod tests {
     use super::*;
 
     /// Every row's control writes what it reads, at both ends of its range.
+    /// A switch row's title and caption each fit beside the switch, so
+    /// neither is cut short with an ellipsis.
+    #[test]
+    fn switch_rows_fit_their_labels() {
+        use objc2::runtime::NSObject;
+        let width = |text: &str, size: CGFloat, weight: CGFloat| -> CGFloat {
+            let font = NSFont::systemFontOfSize_weight(size, weight);
+            let attributes: Retained<NSObject> = unsafe { msg_send![objc2::class!(NSDictionary), dictionaryWithObject: &*font, forKey: ns_string!("NSFont")] };
+            let size: CGSize = unsafe { msg_send![&*NSString::from_str(text), sizeWithAttributes: &*attributes] };
+            size.width
+        };
+        // A label keeps 2 points clear of its text at each end.
+        let room = ROW_W - 52.0 - 4.0;
+        let switches = ROWS.iter().filter(|r| matches!(r.kind, Kind::Switch));
+        let captions = switches.clone().filter_map(|r| r.detail).chain([CAPTURE_OFF, CAPTURE_PRESENTING, DARK_LOOK_DARK, DARK_LOOK_LIGHT, BLUR_FREE_FORCED]);
+        for title in switches.map(|r| r.title) {
+            let w = width(title, 14.0, unsafe { NSFontWeightMedium });
+            println!("{w:6.1} of {room:.1}  {title}");
+            assert!(w <= room, "\"{title}\" is {w:.1} points wide; there is room for {room:.1}");
+        }
+        for caption in captions {
+            let w = width(caption, 12.0, unsafe { NSFontWeightRegular });
+            println!("{w:6.1} of {room:.1}  {caption}");
+            assert!(w <= room, "\"{caption}\" is {w:.1} points wide; there is room for {room:.1}");
+        }
+    }
+
     #[test]
     fn fields_round_trip() {
         for (tag, row) in ROWS.iter().enumerate() {

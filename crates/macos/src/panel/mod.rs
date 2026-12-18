@@ -2116,6 +2116,7 @@ impl Panel {
                 &state.lock,
                 &state.looks,
                 (&state.hidden, state.hidden_outlines),
+                state.presenting,
                 look,
                 &p,
             );

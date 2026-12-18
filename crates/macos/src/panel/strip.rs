@@ -351,6 +351,8 @@ impl Strip {
         );
         window.setAnimationBehavior(NSWindowAnimationBehavior::None);
         window.setTitle(ns_string!("Apps behind the blur"));
+        // In captures or not, with the blur it sits on (ADR-027).
+        crate::capture::mark(&window);
 
         let glass_frame = rect(MARGIN, MARGIN, DOT, DOT);
         let content: Retained<Content> =
@@ -401,6 +403,12 @@ impl Strip {
 
     pub fn number(&self) -> u64 {
         self.window.windowNumber() as u64
+    }
+
+    /// Mark the strip as captured or not, after the answer changed
+    /// (`capture`).
+    pub fn recapture(&self) {
+        crate::capture::mark(&self.window);
     }
 
     /// Whether light or dark mode, or the contrast setting, changed since

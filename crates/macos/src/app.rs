@@ -38,6 +38,7 @@ use focal_core::shake::{Gestures, Sample};
 use focal_core::{Action, App, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
 
 use crate::barrier::Barrier;
+use crate::capture;
 use crate::mc_cover::{self, McCover};
 use crate::displays::{self, Screen};
 use crate::guard::{self, Guard};
@@ -1945,7 +1946,23 @@ impl Controller {
         }
     }
 
+    /// Mark the focus effect's windows as in screenshots, recordings and
+    /// shared screens, or out of them, as the engine says now (ADR-027).
+    /// Before anything is drawn: a blur that hides something (Presenter
+    /// Mode, the curtain, a lock) is captured from its first frame.
+    fn follow_capture(&mut self) {
+        let shown = self.engine.captured();
+        if !capture::set(shown) {
+            return;
+        }
+        overlay::recapture(&self.overlays);
+        self.strip.recapture();
+        self.barrier.recapture();
+        log::info!("the blur is {} screenshots, recordings and shared screens", if shown { "in" } else { "kept out of" });
+    }
+
     fn render(&mut self) {
+        self.follow_capture();
         let plan = self.engine.plan();
         self.follow_lock();
         self.follow_hidden(&plan);

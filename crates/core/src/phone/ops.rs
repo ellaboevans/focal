@@ -205,6 +205,7 @@ const PATHS: &[&str] = &[
     "displays.mode",
     "displays.blur_on",
     "displays.chosen",
+    "displays.show_in_captures",
     "gestures.shake_toggle",
     "gestures.shake_peek",
     "gestures.sensitivity",

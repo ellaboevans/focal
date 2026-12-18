@@ -186,6 +186,11 @@ pub struct Displays {
     /// With `BlurOn::Chosen`: the screens to blur, by `Display::key`. A
     /// screen that isn't connected stays on the list for when it's back.
     pub chosen: Vec<String>,
+    /// Show the blur in screenshots, screen recordings and shared screens
+    /// (ADR-027). Off: it is for the person at the computer only. Presenter
+    /// Mode, the privacy curtain and a guest lock are captured whatever
+    /// this says (`capture::shown`). macOS.
+    pub show_in_captures: bool,
 }
 
 impl Displays {
@@ -397,7 +402,7 @@ impl Default for Gradient {
 
 impl Default for Displays {
     fn default() -> Self {
-        Self { mode: DisplayMode::PerScreen, blur_on: BlurOn::All, chosen: Vec::new() }
+        Self { mode: DisplayMode::PerScreen, blur_on: BlurOn::All, chosen: Vec::new(), show_in_captures: true }
     }
 }
 
@@ -605,7 +610,7 @@ pub fn parse(text: &str) -> Result<(Settings, Resolved, Vec<String>), String> {
 /// The settings file's text, with the lines that differ per platform
 /// filled in (a macro, so the result stays a `&'static str`).
 macro_rules! default_file {
-    ($menu:literal, $ignored:literal, $groups:literal, $hotkeys:literal, $lock:literal) => {
+    ($menu:literal, $capture:literal, $ignored:literal, $groups:literal, $hotkeys:literal, $lock:literal) => {
         concat!(r##"# Focal settings. Saved changes apply immediately.
 version = 1
 
@@ -636,7 +641,7 @@ softness = 70               # 0–100: 0 = a hard line, 100 = fades over the who
 mode = "per-screen"         # "per-screen": each display keeps its front window sharp; "global": only the focused window
 blur_on = "all"             # which screens to blur: "all", "active" (only the one with the window in use) or "chosen"
 chosen = []                 # with "chosen": the screens to blur, as listed by `focal status` (Settings › Displays fills it in)
-
+"##, $capture, r##"
 [gestures]
 shake_toggle = true         # shake the pointer to turn the blur on or off
 shake_peek = true           # hold Shift and shake to see behind the blur (2 s, or while Shift is held)
@@ -662,6 +667,8 @@ pub const DEFAULT_FILE: &str = default_file!(
 app_strip = true            # list the apps behind the blur in a strip on it; click one to bring it forward
 check_for_updates = true    # look for a new version once a day; nothing installs until you click
 phone_remote = false        # true: a phone you paired can control Focal over this network (More settings › Phone)
+"##,
+    r##"show_in_captures = true     # false: keep the blur out of screenshots, recordings and shared screens (Presenter Mode, Hide Everything and Guest Lock always show)
 "##,
     r##"# Apps that switch the blur off while they are in front (bundle IDs).
 ignored_apps = ["com.apple.finder"]
@@ -701,6 +708,7 @@ app_strip = true            # list the apps behind the blur in a strip on it; cl
 check_for_updates = true    # look for a new version once a day; nothing installs until you click
 phone_remote = false        # true: a phone you paired can control Focal over this network (Settings › Phone)
 "##,
+    "",
     r##"# Apps that switch the blur off while they are in front (program file names).
 ignored_apps = ["explorer.exe"]
 "##,
@@ -730,6 +738,7 @@ time_limit = 0              # minutes until the locked window is covered too; 0:
 pub const DEFAULT_FILE: &str = default_file!(
     r##"menu_bar_click = "toggle"   # left click on the tray icon: "toggle" or "menu"
 "##,
+    "",
     r##"# Apps that switch the blur off while they are in front (app IDs: the
 # name of the app's .desktop file without the extension).
 ignored_apps = []
@@ -954,6 +963,11 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
         chosen.push(k.as_str());
     }
     set("displays", "chosen", Value::Array(chosen))?;
+    // Only macOS can keep the blur out of captures so far: other files
+    // don't gain the key.
+    if cfg!(target_os = "macos") {
+        set("displays", "show_in_captures", s.displays.show_in_captures.into())?;
+    }
     set("gestures", "shake_toggle", s.gestures.shake_toggle.into())?;
     set("gestures", "shake_peek", s.gestures.shake_peek.into())?;
     set("gestures", "sensitivity", s.gestures.sensitivity.into())?;
@@ -1345,6 +1359,28 @@ mod tests {
         // Blank and repeated keys are dropped.
         let (s, _, _) = parse("[displays]\nblur_on = \"chosen\"\nchosen = [\"a\", \"\", \"a\", \"b\"]\n").unwrap();
         assert_eq!(s.displays.chosen, ["a", "b"]);
+    }
+
+    #[test]
+    fn showing_the_blur_in_captures_is_read_and_written() {
+        // On by default, in the file written on first run and in a file
+        // from before the setting: captures look as they always did.
+        assert!(parse(DEFAULT_FILE).unwrap().0.displays.show_in_captures);
+        assert!(parse("[displays]\nmode = \"global\"\n").unwrap().0.displays.show_in_captures);
+        assert!(!parse("[displays]\nshow_in_captures = false\n").unwrap().0.displays.show_in_captures);
+        assert!(parse("[displays]\nshow_in_captures = \"no\"\n").is_err(), "a value of the wrong kind is refused, like any other");
+        // Written back where captures can be told to leave it out.
+        let mut s = Settings::default();
+        s.displays.show_in_captures = false;
+        let text = set_all(DEFAULT_FILE, &s).unwrap();
+        if cfg!(target_os = "macos") {
+            assert!(text.contains("show_in_captures = false") && text.contains("# false: keep the blur out of"), "the comment is kept: {text}");
+            assert_eq!(parse(&text).unwrap().0, s);
+            // A file from before gains the key when something is saved.
+            assert!(!parse(&set_all("[displays]\nmode = \"global\"\n", &s).unwrap()).unwrap().0.displays.show_in_captures);
+        } else {
+            assert!(!text.contains("show_in_captures"), "no key where it would do nothing");
+        }
     }
 
     #[test]

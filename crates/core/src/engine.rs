@@ -68,6 +68,9 @@ pub struct Status {
     pub front_ignored: bool,
     /// The look in use (`looks::active`), if any.
     pub look: Option<String>,
+    /// The blur shows in screenshots, recordings and shared screens now
+    /// (`capture::shown`): the setting, or a privacy state over it.
+    pub captured: bool,
     /// The connected screens, and the one with the window in use.
     pub displays: Vec<crate::geometry::Display>,
     pub active_display: Option<crate::geometry::DisplayId>,
@@ -285,6 +288,16 @@ impl Engine {
         self.pins.iter().any(|(p, _)| *p == id)
     }
 
+    /// Whether the focus effect's windows show in screenshots, recordings
+    /// and shared screens now (ADR-027): as the setting says, unless the
+    /// blur is hiding something (Presenter Mode, the privacy curtain, a
+    /// guest lock), which is always captured. The adapter marks its
+    /// windows to match before it draws a plan.
+    pub fn captured(&self) -> bool {
+        let privacy = crate::capture::Privacy { presenting: self.presenting(), curtain: self.curtain, locked: self.lock.locked() };
+        crate::capture::shown(&self.settings, privacy)
+    }
+
     pub fn plan(&self) -> Plan {
         let dark = self.settings.dark_look_in_use(self.environment.dark);
         let view = dark.then(|| self.settings.editing_view(true));
@@ -351,6 +364,7 @@ impl Engine {
             presenting: self.presenting(),
             front_ignored: self.snapshot.frontmost.as_ref().and_then(|a| a.id.as_deref()).is_some_and(|id| self.settings.is_ignored(id)),
             look: crate::looks::active(&self.settings),
+            captured: self.captured(),
             displays: self.snapshot.displays.clone(),
             active_display: self.snapshot.focused_window().and_then(|w| self.snapshot.display_of(w)),
         }
@@ -1062,6 +1076,45 @@ mod tests {
         assert_eq!(e.plan().bypass, Some(Bypass::Desktop));
         e.handle(Command::Suspend(Suspension::Peek), Source::Gesture);
         assert_eq!(e.status().suspended, vec![Suspension::Peek]);
+    }
+
+    #[test]
+    fn the_blur_stays_out_of_captures_until_it_hides_something() {
+        use crate::remote::Switch;
+        let hide = |e: &mut Engine| {
+            let mut s = e.settings().clone();
+            s.displays.show_in_captures = false;
+            let (r, _) = s.validate();
+            e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+        };
+        // As it always was: captured.
+        let mut e = engine();
+        assert!(e.captured() && e.status().captured);
+        hide(&mut e);
+        assert!(!e.captured() && !e.status().captured);
+        // Presenter Mode: captured whatever the setting says, and left out
+        // again when it ends. The setting itself is not touched, so
+        // nothing has to be put back.
+        present(&mut e, true);
+        assert!(e.captured() && !e.settings().displays.show_in_captures);
+        present(&mut e, false);
+        assert!(!e.captured() && !e.settings().displays.show_in_captures, "what was kept from before leaves the setting alone");
+        // The privacy curtain: Hide Everything hides it from a recording too.
+        e.handle(Command::Curtain(Switch::On), Source::Hotkey);
+        assert!(e.captured());
+        e.handle(Command::Curtain(Switch::Off), Source::Hotkey);
+        assert!(!e.captured());
+        // A guest lock: a guest's screenshot shows what the guest sees.
+        e.allow_guest_lock();
+        e.handle(Command::Lock, Source::Hotkey);
+        assert!(e.lock().locked() && e.captured());
+        e.handle(Command::Unlock, Source::Hotkey);
+        e.handle(Command::OwnerAnswered(crate::lock::Proof::Verified), Source::System);
+        assert!(!e.lock().locked() && !e.captured());
+        // With the blur off there is nothing to capture either way, and the
+        // rule doesn't depend on it.
+        e.handle(Command::Off, Source::Menu);
+        assert!(!e.captured());
     }
 
     #[test]
