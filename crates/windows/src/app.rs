@@ -113,6 +113,21 @@ const OBSERVE_SOON_MS: u32 = 16;
 /// smaller ones are toolbars and pop-ups.
 const PICK_MIN: f64 = 120.0;
 
+/// Ask for `PBT_APMSUSPEND` and the resume messages on every PC. Windows
+/// broadcasts them to top-level windows only on PCs that sleep the old
+/// way (S3); a PC with Modern Standby (S0 low-power idle, most laptops
+/// now) sends them only to windows registered for them, so without this
+/// Focal never heard it sleep or wake there. Registered for the life of
+/// the process, so never unregistered. If Windows refuses, the old
+/// broadcast still comes where there is one.
+fn listen_for_sleep(main: HWND) {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Power::RegisterSuspendResumeNotification;
+    if let Err(e) = unsafe { RegisterSuspendResumeNotification(HANDLE(main.0), DEVICE_NOTIFY_WINDOW_HANDLE) } {
+        log::warn!("sleep and wake can't be noticed on a PC with Modern Standby ({e})");
+    }
+}
+
 const PBT_APMSUSPEND: usize = 0x4;
 const PBT_APMRESUMESUSPEND: usize = 0x7;
 const PBT_APMRESUMEAUTOMATIC: usize = 0x12;
@@ -2248,9 +2263,11 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
         WM_POWERBROADCAST => {
             match wparam.0 {
                 PBT_APMSUSPEND => {
+                    log::info!("the PC is going to sleep");
                     with(|c| c.handle(Command::Suspend(Suspension::Sleep), Source::System));
                 }
                 PBT_APMRESUMESUSPEND | PBT_APMRESUMEAUTOMATIC => {
+                    log::info!("the PC woke ({})", if wparam.0 == PBT_APMRESUMEAUTOMATIC { "automatic" } else { "by the user" });
                     with(|c| {
                         c.handle(Command::Resume(Suspension::Sleep), Source::System);
                         c.schedule_rebuild("woke from sleep");
@@ -2337,6 +2354,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
         CreateWindowExW(WS_EX_TOOLWINDOW, MAIN_CLASS, w!("Focal"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)?
     };
     MAIN.set(main);
+    listen_for_sleep(main);
     focus_ui::register(instance, main)?;
     TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
 
