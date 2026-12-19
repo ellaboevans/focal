@@ -52,6 +52,10 @@ pub enum Field {
     StartEnabled,
     LaunchAtLogin,
     ClickMenu,
+    /// Focus sessions (ADR-043): the sound at the end, and the minutes by
+    /// the menu-bar icon.
+    FocusSound,
+    FocusMinutes,
 }
 
 enum Kind {
@@ -128,7 +132,7 @@ fn seconds(v: i64) -> String {
 }
 
 /// Every row, by tag: a control's tag is its index here.
-const ROWS: [Row; 27] = [
+const ROWS: [Row; 29] = [
     Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
     Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
@@ -201,16 +205,29 @@ const ROWS: [Row; 27] = [
         detail: Some("Once a day. Nothing installs until you click"),
         kind: Kind::Switch,
     },
+    Row {
+        field: Field::FocusSound,
+        title: "A soft sound when the time is up",
+        detail: Some("And a notification: Focus session done"),
+        kind: Kind::Switch,
+    },
+    Row {
+        field: Field::FocusMinutes,
+        title: "Minutes left by the menu-bar icon",
+        detail: Some("The ring round the icon shows it anyway"),
+        kind: Kind::Switch,
+    },
 ];
 
 /// Sections of `ROWS`, by index range; `None` titles continue a card.
-const SECTIONS: [(&str, std::ops::Range<usize>); 6] = [
+const SECTIONS: [(&str, std::ops::Range<usize>); 7] = [
     ("LOOK", 0..6),
     ("GRADIENT", 6..9),
     ("TEXTURE", 9..11),
     ("DISPLAYS", 11..16),
     ("GESTURES", 16..22),
     ("GENERAL", 22..27),
+    ("FOCUS SESSIONS", 27..29),
 ];
 
 pub fn field(tag: isize) -> Option<Field> {
@@ -248,6 +265,8 @@ pub fn value(s: &Settings, f: Field) -> i64 {
         Field::StartEnabled => b(s.general.start_enabled),
         Field::LaunchAtLogin => b(s.general.launch_at_login),
         Field::ClickMenu => b(s.general.menu_bar_click == ClickAction::Menu),
+        Field::FocusSound => b(s.focus.sound),
+        Field::FocusMinutes => b(s.focus.menu_bar_minutes),
     }
 }
 
@@ -283,6 +302,8 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
         Field::StartEnabled => s.general.start_enabled = on,
         Field::LaunchAtLogin => s.general.launch_at_login = on,
         Field::ClickMenu => s.general.menu_bar_click = if on { ClickAction::Menu } else { ClickAction::Toggle },
+        Field::FocusSound => s.focus.sound = on,
+        Field::FocusMinutes => s.focus.menu_bar_minutes = on,
     }
 }
 

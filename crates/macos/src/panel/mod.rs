@@ -34,9 +34,11 @@ use focal_core::settings::{Edge, Settings, Texture};
 use crate::{app, keycodes};
 
 mod ax;
+mod focus;
 mod more;
 mod strip;
 pub use ax::{announce, spoken_shortcut};
+pub use focus::{FocusCard, Kind as FocusCardKind, Pressed as FocusPressed, lengths_menu as focus_lengths_menu};
 pub use strip::{Strip as AppStrip, StripEntry};
 pub use more::{Field, app_name, apply as apply_field, reset as reset_card, running_apps, set_shortcut, swatch_name};
 
@@ -124,6 +126,8 @@ pub enum PanelAction {
     PresenterShortcut(bool, String),
     /// The quick page's Looks tile: show the menu of looks.
     LooksMenu,
+    /// The quick page's Focus tile: show the lengths, or End Session.
+    FocusMenu,
     /// An item of that menu: switch to the look of this name.
     PickLook(String),
     /// "Save Current Look…": ask for the new look's name.
@@ -211,6 +215,10 @@ pub struct PanelState {
     pub hidden_outlines: bool,
     /// Hide Part of This Window's hotkey as the menu writes it, if set.
     pub hide_part_hint: Option<String>,
+    /// A focus session's minutes left (ADR-043), or `None`.
+    pub focus: Option<u32>,
+    /// A session can start: not during a lock or while presenting.
+    pub focus_enabled: bool,
 }
 
 /// A connected screen, as the Screens card lists it.
@@ -634,6 +642,28 @@ define_class!(
         #[unsafe(method(looksMenu:))]
         fn looks_menu(&self, _s: Option<&AnyObject>) {
             app::panel_action(PanelAction::LooksMenu);
+        }
+        #[unsafe(method(focusMenu:))]
+        fn focus_menu(&self, _s: Option<&AnyObject>) {
+            app::panel_action(PanelAction::FocusMenu);
+        }
+        /// An item of the Focus tile's menu: its tag is the minutes, 0
+        /// for Custom….
+        #[unsafe(method(focusFor:))]
+        fn focus_for(&self, sender: Option<&objc2_app_kit::NSMenuItem>) {
+            match sender.map(|s| s.tag()).unwrap_or(0) {
+                0 => app::focus_custom(),
+                minutes => app::focus_action(focal_core::focus::Op::Start(minutes as u32)),
+            }
+        }
+        #[unsafe(method(endFocus:))]
+        fn end_focus(&self, _s: Option<&AnyObject>) {
+            app::focus_action(focal_core::focus::Op::Stop);
+        }
+        /// "Look During Sessions": the look's name, "" for the look in use.
+        #[unsafe(method(sessionLook:))]
+        fn session_look(&self, sender: Option<&objc2_app_kit::NSMenuItem>) {
+            app::focus_look(picked_look(sender).unwrap_or_default());
         }
         #[unsafe(method(pickLook:))]
         fn pick_look(&self, sender: Option<&objc2_app_kit::NSMenuItem>) {
@@ -1250,6 +1280,9 @@ pub struct Panel {
     /// Looks: icon, title and the look in use. The menu of looks drops
     /// from it.
     looks_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
+    /// Focus sessions (ADR-043): icon, title and the lengths, or the time
+    /// left. Lit during a session. Its menu drops from it.
+    focus_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>, Retained<NSTextField>),
     /// Hide Everything (the privacy curtain) and Presenter Mode, side by
     /// side: each a switch, with its icon and title.
     curtain_button: (Retained<Tile>, Retained<NSImageView>, Retained<NSTextField>),
@@ -1287,7 +1320,7 @@ pub struct Panel {
 impl Panel {
     pub fn new(mtm: MainThreadMarker) -> Self {
         let target = Target::new(mtm);
-        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 22.0 + PAD;
+        let height = PAD + 64.0 + GAP + 62.0 + GAP + 122.0 + GAP + 58.0 + GAP + 64.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 46.0 + GAP + 22.0 + PAD;
         let frame = rect(0.0, 0.0, WIDTH, height);
         let window_frame = rect(0.0, 0.0, WIDTH + 2.0 * MARGIN, height + 2.0 * MARGIN);
         let window: Retained<KeyPanel> = unsafe {
@@ -1512,6 +1545,30 @@ impl Panel {
             (t, g, title, current)
         };
 
+        // Row 6b: focus sessions. The tile drops a menu of lengths, or
+        // End Session during one, when it is lit and says the time left.
+        y += 46.0 + GAP;
+        let focus_button = {
+            let t = tile(mtm, rect(PAD, y, INNER, 46.0), &target, sel!(focusMenu:), "Focus");
+            if let Some(layer) = t.layer() {
+                layer.setCornerRadius(23.0);
+            }
+            let g = symbol(mtm, "timer", 15.0);
+            g.setFrame(rect(14.0, 12.0, 22.0, 22.0));
+            let title = label(mtm, "Focus", 13.0, unsafe { NSFontWeightSemibold });
+            title.setFrame(rect(42.0, 14.0, 80.0, 18.0));
+            let current = label(mtm, "", 13.0, unsafe { NSFontWeightRegular });
+            current.setAlignment(NSTextAlignment::Right);
+            current.setFrame(rect(INNER - 14.0 - 190.0, 14.0, 190.0, 18.0));
+            for v in [&*g as &NSView, &title, &current] {
+                t.addSubview(v);
+            }
+            content.addSubview(&t);
+            ax::quiet_children(&t);
+            t.setAccessibilityHelp(Some(ns_string!("Turns the blur on for a set time, then back to how it was. Shows the lengths, or End Session during one")));
+            (t, g, title, current)
+        };
+
         // Row 7: pinned windows and app groups; each opens its card in More
         // settings. Pinned is lit while any window is.
         y += 46.0 + GAP;
@@ -1669,6 +1726,7 @@ impl Panel {
             pins_button,
             groups_button,
             looks_button,
+            focus_button,
             curtain_button,
             presenter_button,
             lock_button,
@@ -1980,6 +2038,13 @@ impl Panel {
         (menu, Retained::into_super(Retained::into_super(Retained::into_super(self.looks_button.0.clone()))))
     }
 
+    /// The Focus tile's menu (`focus::lengths_menu`) and the tile to show
+    /// it under. Shown with [`pop_window_menu`].
+    pub fn focus_menu(&self, focusing: bool, settings: &Settings) -> (Retained<objc2_app_kit::NSMenu>, Retained<NSView>) {
+        let menu = focus::lengths_menu(self.mtm, &self.target, sel!(focusFor:), sel!(endFocus:), sel!(sessionLook:), focusing, settings);
+        (menu, Retained::into_super(Retained::into_super(Retained::into_super(self.focus_button.0.clone()))))
+    }
+
     /// The name of look `i` of the saved-looks card.
     pub fn look_name(&self, i: usize) -> Option<String> {
         self.more.look_names.get(i).cloned()
@@ -2220,6 +2285,31 @@ impl Panel {
                 (None, n) => (format!("{n} saved"), format!("{n} saved looks; the settings match none")),
             };
             current.setStringValue(&NSString::from_str(&shown));
+            t.setToolTip(Some(&NSString::from_str(&spoken)));
+            t.setAccessibilityValueDescription(Some(&NSString::from_str(&spoken)));
+        }
+        // Focus: lit during a session, with the time left; otherwise the
+        // lengths. Off while presenting or locked.
+        {
+            let (t, g, title, current) = &self.focus_button;
+            let (ink, glyph) = paint_tile(t, state.focus.is_some(), &p);
+            g.setContentTintColor(Some(glyph));
+            title.setTextColor(Some(ink));
+            current.setTextColor(Some(ink));
+            current.setAlphaValue(0.7);
+            let (shown, spoken) = match state.focus {
+                Some(left) => {
+                    let shown = format!("{} min left", left.max(1));
+                    (shown.clone(), format!("Focusing, {shown}"))
+                }
+                None if !state.focus_enabled => ("Off while presenting".to_string(), "Focus sessions are off while Presenter Mode is on".to_string()),
+                None => {
+                    let lengths = focal_core::focus::PRESETS.map(|m| m.to_string()).join(" · ");
+                    (format!("{lengths} min"), "Not focusing".to_string())
+                }
+            };
+            current.setStringValue(&NSString::from_str(&shown));
+            t.setEnabled(state.focus_enabled || state.focus.is_some());
             t.setToolTip(Some(&NSString::from_str(&spoken)));
             t.setAccessibilityValueDescription(Some(&NSString::from_str(&spoken)));
         }

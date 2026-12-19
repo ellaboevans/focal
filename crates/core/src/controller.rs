@@ -203,6 +203,15 @@ pub fn present(engine: &Engine, switch: Switch) -> Result<Option<(Settings, Reso
     Ok(Some((s, r, done.to_string())))
 }
 
+/// A focus session asked for (ADR-043), from wherever: the command to
+/// send, or why it can't be done now, to say.
+pub fn focus(engine: &Engine, op: crate::focus::Op) -> Result<Command, String> {
+    match engine.focus_refusal(op) {
+        Some(why) => Err(why.to_string()),
+        None => Ok(Command::Focus(op)),
+    }
+}
+
 /// The changelog, told which version is running. Focal makes no network
 /// requests (ADR-026), so it can't check for updates itself: the page, in
 /// the browser, compares this version with the latest release.
@@ -347,6 +356,7 @@ mod tests {
             displays: Vec::new(),
             active_display: None,
             capture: crate::plan::Capture::Shown,
+            focus: None,
         }
     }
 

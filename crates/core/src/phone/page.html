@@ -597,6 +597,7 @@ const ICONS = {
   eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   present: '<rect x="3.5" y="4.5" width="17" height="11.5" rx="2"/><path d="M12 16v3.5M8 19.5h8"/><path d="M8.5 12.5l2.5-3 2 2 2.5-3"/>',
+  focus: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2"/><path d="M9.5 3h5"/>',
   more: '<circle cx="6" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="18" cy="12" r="1.4" fill="currentColor"/>',
   hide: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 4l16 16"/>',
   mono: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>',
@@ -1232,6 +1233,14 @@ function buildFocus(v) {
       S.status.presenting = on;
       render();
       cmd("present/" + (on ? "on" : "off"), "present");
+    }, { wide: true }),
+    // A focus session: the blur on for a set time, then back to how it
+    // was. Tap to pick a length, or during one, to end it.
+    tile("Focus", "focus", () => !!S.status.focus, () => S.status.focus ? "Focusing · " + Math.max(1, S.status.focus.minutes_left) + " min left · tap to end" : S.status.presenting ? "Off while Presenter Mode is on" : "The blur for a set time, then back to how it was", () => {
+      if (S.status.focus) return cmd("focus/stop", "focus");
+      if (S.status.presenting) return toast("Presenter Mode is on, so the blur is already held on.");
+      openSheet("Focus for", body => body.append(h("div", { style: "display:flex;flex-direction:column;gap:10px" },
+        [15, 25, 50].map(m => h("button", { type: "button", class: "btn wide" + (m === 25 ? " primary" : ""), onclick: () => { closeSheet(); cmd("focus/" + m, "focus"); } }, m + " minutes")))));
     }, { wide: true }),
     tile("Hide Everything", "hide", () => S.status.curtain, () => S.status.curtain ? "On · every screen is covered" : "Cover every screen of your " + PC + " at once", () => cmd("curtain/toggle"), { wide: true }),
     tile("Looks", "look", null, () => { const saved = looks().filter(l => !l.built_in).length; return S.status.look ? "In use · " + S.status.look : saved ? saved + " saved · tap to switch" : "Save the look you have now"; }, () => go("look", "l-looks"), { link: true, wide: true }),

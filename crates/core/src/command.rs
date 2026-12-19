@@ -84,6 +84,9 @@ pub enum Command {
     /// The boxes drawn are settings; this only opens the drawing layer
     /// and takes it down.
     HidePart,
+    /// A focus session (ADR-043): start one, end it, or answer "End your
+    /// focus session?".
+    Focus(crate::focus::Op),
     /// Look for a new version of Focal now ("Check for Updates…").
     CheckForUpdates,
     Quit,

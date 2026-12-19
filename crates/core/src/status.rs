@@ -23,6 +23,11 @@ pub fn describe(status: &Status) -> String {
     if status.presenting {
         return format!("Presenting · {}", blur_state(status));
     }
+    // A focus session says how long is left, whatever the blur is doing
+    // for the app in front (ADR-043).
+    if let Some(f) = status.focus {
+        return crate::focus::label(f.minutes_left);
+    }
     blur_state(status)
 }
 
@@ -89,6 +94,11 @@ pub struct MenuText {
     /// Not during a guest lock (boxes are settings, which it holds), nor
     /// under the curtain (the window to draw over is covered).
     pub hide_part_enabled: bool,
+    /// During a focus session: "Focusing · 18 min left", shown with End
+    /// Session under it instead of "Focus for". `None`: no session.
+    pub focusing: Option<String>,
+    /// "Focus for": not during a guest lock or while presenting.
+    pub focus_enabled: bool,
 }
 
 pub fn menu_text(status: &Status) -> MenuText {
@@ -127,6 +137,8 @@ pub fn menu_text(status: &Status) -> MenuText {
         presenter_on: status.presenting,
         presenter_enabled: !status.locked,
         hide_part_enabled: front.is_some_and(|a| a.id.is_some()) && !status.locked && !status.curtain,
+        focusing: status.focus.map(|f| crate::focus::label(f.minutes_left)),
+        focus_enabled: !status.locked && !status.presenting,
     }
 }
 
@@ -229,6 +241,12 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         "phone_remote": settings.general.phone_remote,
         "blur_on": crate::settings::blur_on_name(settings.displays.blur_on),
         "captures": captures(status.capture, settings),
+        // A focus session (ADR-043), or null.
+        "focus": status.focus.map(|f| json!({
+            "minutes": f.minutes,
+            "minutes_left": f.minutes_left,
+            "seconds_left": f.seconds_left,
+        })),
         // The look in use (its values match the settings exactly), and
         // every look, built-in ones first, as `focal looks` lists them.
         "look": status.look,
@@ -283,6 +301,7 @@ mod tests {
             displays: Vec::new(),
             active_display: None,
             capture: Capture::Shown,
+            focus: None,
         }
     }
 

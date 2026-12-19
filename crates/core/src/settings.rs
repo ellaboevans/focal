@@ -36,6 +36,9 @@ pub struct Settings {
     pub presenter: crate::presenter::Presenter,
     /// Hidden parts: `[[hidden]]` tables (see `hidden`). None to start with.
     pub hidden: Vec<crate::hidden::Hidden>,
+    /// Focus sessions (ADR-043): the look to draw, the sound, the minutes
+    /// by the icon. Nothing about a session itself is saved.
+    pub focus: crate::focus::FocusSettings,
 }
 
 /// How a guest lock locks (ADR-038). Which windows is chosen each time,
@@ -331,6 +334,7 @@ impl Default for Settings {
             looks: Vec::new(),
             presenter: Default::default(),
             hidden: Vec::new(),
+            focus: Default::default(),
         }
     }
 }
@@ -471,6 +475,7 @@ impl Settings {
         for name in [&mut self.presenter.start_shortcut, &mut self.presenter.end_shortcut] {
             *name = crate::presenter::clean_shortcut_name(name);
         }
+        self.focus.look = self.focus.look.split_whitespace().collect::<Vec<_>>().join(" ");
         for (name, value, lo, hi) in [
             ("gestures.sensitivity", &mut self.gestures.sensitivity, 1, 10),
             ("guest_lock.time_limit", &mut self.guest_lock.time_limit, 0, MAX_TIME_LIMIT),
@@ -703,6 +708,13 @@ time_limit = 0              # minutes until the locked windows are covered too; 
 # with no peeking. Turn it on in the menu, the panel or with `focal present on`.
 start_shortcut = ""         # a shortcut in the Shortcuts app to run when Presenter Mode turns on; "" for none
 end_shortcut = ""           # the same, when it turns off
+
+[focus]
+# Focus sessions: the blur on for a set time, from "Focus for" in the menu or
+# `focal focus 25`. Nothing about a session is saved, only these.
+look = ""                   # a saved look to use during sessions; "" for the look in use
+sound = true                # a soft sound when a session's time is up
+menu_bar_minutes = false    # show the minutes left next to the menu-bar icon
 "##
 );
 
@@ -737,6 +749,13 @@ hide_part = ""                  # draw boxes over parts of the window in front t
 # not a security boundary.
 strict = false              # true: also block app switching, the Windows key and the app's shortcuts
 time_limit = 0              # minutes until the locked window is covered too; 0: no limit
+
+[focus]
+# Focus sessions: the blur on for a set time, from "Focus for" in the tray menu
+# or `focal focus 25`. Nothing about a session is saved, only these.
+look = ""                   # a saved look to use during sessions; "" for the look in use
+sound = true                # a soft sound when a session's time is up
+menu_bar_minutes = false    # show the minutes left on the tray icon
 "##
 );
 
@@ -1023,6 +1042,7 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     crate::looks::write(&mut doc, &s.looks);
     // Hidden parts, the same way: no tables until there is one.
     crate::hidden::write(&mut doc, &s.hidden);
+    crate::focus::write(&mut doc, &s.focus);
     Ok(doc.to_string())
 }
 
@@ -1271,6 +1291,28 @@ mod tests {
         assert!(out.contains("blur = 12                   # 0–100"), "{out}");
         assert_eq!(parse(&out).unwrap().0, s);
         assert_eq!(set_all(DEFAULT_FILE, &Settings::default()).unwrap(), DEFAULT_FILE, "no-op write changes nothing");
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", windows))]
+    fn focus_settings_are_saved_and_an_older_file_gains_them() {
+        let mut s = Settings::default();
+        s.focus.look = "  Deep   work ".into();
+        s.focus.sound = false;
+        s.focus.menu_bar_minutes = true;
+        let _ = s.validate();
+        assert_eq!(s.focus.look, "Deep work", "single-spaced and trimmed");
+        let out = set_all(DEFAULT_FILE, &s).unwrap();
+        assert!(out.contains("sound = false ") && out.contains("# a soft sound when"), "comments kept: {out}");
+        assert_eq!(parse(&out).unwrap().0.focus, s.focus);
+        // A file from before focus sessions: the defaults, and the table
+        // with its note the first time anything is saved.
+        let old = "version = 1\n[effect]\nblur = 30\n";
+        let (o, _, _) = parse(old).unwrap();
+        assert_eq!(o.focus, crate::focus::FocusSettings { look: String::new(), sound: true, menu_bar_minutes: false });
+        let out = set_all(old, &o).unwrap();
+        assert!(out.contains("[focus]") && out.contains("# Focus sessions"), "{out}");
+        assert_eq!(parse(&out).unwrap().0, o);
     }
 
     #[test]

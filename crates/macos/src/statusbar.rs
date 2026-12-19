@@ -6,9 +6,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBezierPath, NSColor, NSCompositingOperation, NSControlStateValueOff, NSControlStateValueOn,
-    NSEventModifierFlags, NSEventMask, NSEventType, NSGraphicsContext, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength,
+    NSAccessibility, NSApplication, NSBezierPath, NSCellImagePosition, NSColor, NSCompositingOperation, NSControlStateValueOff,
+    NSControlStateValueOn, NSEventModifierFlags, NSEventMask, NSEventType, NSFont, NSFontWeightMedium, NSGraphicsContext, NSImage,
+    NSLineCapStyle, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSData, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, ns_string};
 
@@ -89,6 +89,26 @@ define_class!(
             app::dispatch(Command::Lock);
         }
 
+        /// An item of "Focus for": its tag is the minutes, 0 for Custom….
+        #[unsafe(method(focusFor:))]
+        fn focus_for(&self, sender: Option<&NSMenuItem>) {
+            match sender.map(|s| s.tag()).unwrap_or(0) {
+                0 => app::focus_custom(),
+                minutes => app::focus_action(focal_core::focus::Op::Start(minutes as u32)),
+            }
+        }
+
+        #[unsafe(method(endFocus:))]
+        fn end_focus(&self, _sender: Option<&AnyObject>) {
+            app::focus_action(focal_core::focus::Op::Stop);
+        }
+
+        /// "Look During Sessions": the look's name, "" for the look in use.
+        #[unsafe(method(sessionLook:))]
+        fn focus_look(&self, sender: Option<&NSMenuItem>) {
+            app::focus_look(crate::panel::picked_look(sender).unwrap_or_default());
+        }
+
         #[unsafe(method(loginItem:))]
         fn login_item(&self, _sender: Option<&AnyObject>) {
             app::toggle_launch_at_login();
@@ -131,10 +151,35 @@ pub struct Hints {
     pub hide_part: Option<String>,
 }
 
+/// A focus session, as the menu-bar icon draws it (ADR-043).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FocusDraw {
+    /// How much of the session is left, 1 to 0: the ring round the icon.
+    pub left: f64,
+    pub minutes_left: u32,
+    /// The minutes next to the icon (`[focus] menu_bar_minutes`).
+    pub show_minutes: bool,
+}
+
+/// The ring is drawn in this many steps, so the icon is redrawn only when
+/// a step's worth of the session has gone.
+pub const RING_STEPS: f64 = 120.0;
+
+impl FocusDraw {
+    /// What changes the icon: the ring's step and the minutes shown.
+    pub fn key(&self) -> (u32, u32, bool) {
+        ((self.left * RING_STEPS).ceil() as u32, self.minutes_left, self.show_minutes)
+    }
+}
+
 pub struct StatusBar {
     item: Retained<NSStatusItem>,
     menu: Retained<NSMenu>,
     state: Retained<NSMenuItem>,
+    /// "End Session", under the first line during a focus session.
+    end_focus: Retained<NSMenuItem>,
+    /// "Focus for", with 15, 25 and 50 minutes and Custom….
+    focus_for: Retained<NSMenuItem>,
     toggle: Retained<NSMenuItem>,
     /// "Looks", with its menu of looks.
     looks: Retained<NSMenuItem>,
@@ -194,6 +239,36 @@ fn marked(image: &NSImage, dot: bool, screen: bool) -> Retained<NSImage> {
     marked
 }
 
+/// `image` inside a thin ring that empties as a focus session goes: a
+/// faint track, and from twelve o'clock, clockwise, the part of the
+/// session `left`. A template like the glyph, so it follows the menu bar.
+fn ringed(image: &NSImage, left: f64) -> Retained<NSImage> {
+    let size = image.size();
+    let image = image.retain();
+    let draw = block2::RcBlock::new(move |b: NSRect| -> Bool {
+        let inset = 2.75;
+        image.drawInRect(NSRect::new(NSPoint::new(inset, inset), NSSize::new(b.size.width - 2.0 * inset, b.size.height - 2.0 * inset)));
+        let c = NSPoint::new(b.size.width / 2.0, b.size.height / 2.0);
+        let r = b.size.width / 2.0 - 0.9;
+        let track = NSBezierPath::bezierPathWithOvalInRect(NSRect::new(NSPoint::new(c.x - r, c.y - r), NSSize::new(2.0 * r, 2.0 * r)));
+        track.setLineWidth(1.0);
+        NSColor::blackColor().colorWithAlphaComponent(0.3).setStroke();
+        track.stroke();
+        if left > 0.0 {
+            let arc = NSBezierPath::bezierPath();
+            arc.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(c, r, 90.0, 90.0 - 360.0 * left.min(1.0), true);
+            arc.setLineWidth(1.7);
+            arc.setLineCapStyle(NSLineCapStyle::Round);
+            NSColor::blackColor().setStroke();
+            arc.stroke();
+        }
+        Bool::YES
+    });
+    let ringed = NSImage::imageWithSize_flipped_drawingHandler(size, false, &draw);
+    ringed.setTemplate(true);
+    ringed
+}
+
 /// An 18 pt template image from a 36 px PNG drawn for @2x.
 fn glyph(mtm: MainThreadMarker, png: &'static [u8]) -> Option<Retained<NSImage>> {
     let data = NSData::with_bytes(png);
@@ -229,6 +304,16 @@ impl StatusBar {
         let menu = NSMenu::new(mtm);
         menu.setAutoenablesItems(false);
         let state = item(mtm, "Blur is on", None, &target);
+        let end_focus = item(mtm, focal_core::focus::END, Some(sel!(endFocus:)), &target);
+        end_focus.setToolTip(Some(ns_string!("Ends the focus session now and puts the blur back to how it was")));
+        end_focus.setHidden(true);
+        let focus_for = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc::<NSMenuItem>(), &NSString::from_str(focal_core::focus::FOCUS_FOR), None, ns_string!(""))
+        };
+        focus_for.setToolTip(Some(ns_string!(
+            "Turns the blur on for a set time, then back to how it was, with a soft sound and a notification"
+        )));
+        // Its menu is filled in `update`.
         let toggle = item(mtm, "Turn Blur Off", Some(sel!(toggle:)), &target);
         // Its menu is filled in `update`. (No action: an item with a
         // submenu opens it.)
@@ -258,8 +343,12 @@ impl StatusBar {
         let updates = item(mtm, "Check for Updates…", Some(sel!(checkUpdates:)), &target);
         updates.setToolTip(Some(ns_string!("Looks for a newer version of Focal")));
         let quit = item(mtm, "Quit Focal", Some(sel!(quit:)), &target);
-        for (i, mi) in [&state, &toggle, &looks, &presenter, &ignore, &pin, &unpin_all, &curtain, &hide_part, &lock, &login, &settings, &version, &updates, &quit].into_iter().enumerate() {
-            if matches!(i, 1 | 4 | 7 | 10 | 12) {
+        let items = [
+            &state, &end_focus, &toggle, &focus_for, &looks, &presenter, &ignore, &pin, &unpin_all, &curtain, &hide_part, &lock, &login, &settings,
+            &version, &updates, &quit,
+        ];
+        for (i, mi) in items.into_iter().enumerate() {
+            if matches!(i, 2 | 6 | 9 | 12 | 14) {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }
             menu.addItem(mi);
@@ -271,12 +360,41 @@ impl StatusBar {
         ];
         let with = |dot: bool, screen: bool| plain.each_ref().map(|g| g.as_deref().map(|g| marked(g, dot, screen)));
         let glyphs = [plain.clone(), with(true, false), with(false, true), with(true, true)];
-        Self { item: status_item, menu, state, toggle, looks, ignore, pin, unpin_all, curtain, hide_part, presenter, lock, login, updates, glyphs, _target: target }
+        Self {
+            item: status_item,
+            menu,
+            state,
+            end_focus,
+            focus_for,
+            toggle,
+            looks,
+            ignore,
+            pin,
+            unpin_all,
+            curtain,
+            hide_part,
+            presenter,
+            lock,
+            login,
+            updates,
+            glyphs,
+            _target: target,
+        }
     }
 
     /// Refresh the icon, tooltip and menu titles. `looks`: every look,
-    /// with the one in use, for the Looks menu.
-    pub fn update(&self, mtm: MainThreadMarker, status: &Status, launch_at_login: bool, hints: &Hints, looks: &[focal_core::looks::Entry]) {
+    /// with the one in use, for the Looks menu. `focus`: a focus session,
+    /// drawn as a ring round the icon (and its minutes, if chosen).
+    /// `settings`: Launch at Login's tick and the Focus menu's looks.
+    pub fn update(
+        &self,
+        mtm: MainThreadMarker,
+        status: &Status,
+        hints: &Hints,
+        looks: &[focal_core::looks::Entry],
+        focus: Option<FocusDraw>,
+        settings: &focal_core::Settings,
+    ) {
         let (toggle_hint, curtain_hint, present_hint) = (&hints.toggle, &hints.curtain, &hints.present);
         let text = describe(status);
         // Under the curtain everything is blurred: the icon says so.
@@ -292,8 +410,26 @@ impl StatusBar {
         if let Some(button) = self.item.button(mtm) {
             match glyph {
                 Some(image) => {
+                    // During a focus session the icon sits in a ring that
+                    // empties as the time goes.
+                    let image = match focus {
+                        Some(f) => ringed(image, f.left),
+                        None => image.clone(),
+                    };
                     image.setAccessibilityDescription(Some(&NSString::from_str(&text)));
-                    button.setImage(Some(image));
+                    button.setImage(Some(&image));
+                    // The minutes beside it, if chosen: "18m".
+                    match focus.filter(|f| f.show_minutes) {
+                        Some(f) => {
+                            button.setTitle(&NSString::from_str(&format!(" {}", focal_core::focus::short_label(f.minutes_left))));
+                            button.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(12.0, unsafe { NSFontWeightMedium })));
+                            button.setImagePosition(NSCellImagePosition::ImageLeft);
+                        }
+                        None => {
+                            button.setTitle(ns_string!(""));
+                            button.setImagePosition(NSCellImagePosition::ImageOnly);
+                        }
+                    }
                 }
                 None => button.setTitle(ns_string!("◐")),
             }
@@ -319,6 +455,14 @@ impl StatusBar {
         }
         self.state.setTitle(&NSString::from_str(&text));
         let m = focal_core::status::menu_text(status);
+        // A focus session: "Focusing · 18 min left" is the first line, with
+        // End Session under it; otherwise "Focus for".
+        self.end_focus.setHidden(m.focusing.is_none());
+        self.end_focus.setEnabled(!status.locked);
+        self.focus_for.setHidden(m.focusing.is_some());
+        self.focus_for.setEnabled(m.focus_enabled);
+        let lengths = crate::panel::focus_lengths_menu(mtm, &self._target, sel!(focusFor:), sel!(endFocus:), sel!(sessionLook:), false, settings);
+        self.focus_for.setSubmenu(Some(&lengths));
         let toggle = match &toggle_hint {
             Some(hk) => format!("{}    {hk}", m.toggle),
             None => m.toggle,
@@ -361,7 +505,7 @@ impl StatusBar {
         self.lock.setTitle(&NSString::from_str(&format!("Lock to This Window    {}", crate::app::lock_hint())));
         // Not under the curtain: a lock would show the window in front.
         self.lock.setEnabled(m.pin_enabled && !status.locked && !status.curtain);
-        self.login.setState(if launch_at_login { NSControlStateValueOn } else { NSControlStateValueOff });
+        self.login.setState(if settings.general.launch_at_login { NSControlStateValueOn } else { NSControlStateValueOff });
         let updates = match &waiting {
             Some(v) => format!("Update to Focal {v}…"),
             None => "Check for Updates…".to_string(),

@@ -38,6 +38,7 @@ use focal_core::shake::{Gestures, Sample};
 use focal_core::{Action, App, Command, EffectParams, Engine, Snapshot, Source, Suspension, Target};
 
 use crate::barrier::Barrier;
+use crate::focus;
 use crate::mc_cover::{self, McCover};
 use crate::displays::{self, Screen};
 use crate::guard::{self, Guard};
@@ -107,7 +108,8 @@ struct Controller {
     drawn: Option<(EffectParams, Rgb)>,
     /// Runs only while a fade is in progress.
     frame_timer: Option<Retained<NSTimer>>,
-    clock: std::time::Instant,
+    /// `focus::clock` when Focal started: `now` counts from here.
+    clock: f64,
     /// When the front app was first seen without a window, and the timer
     /// that looks again once the grace period is over.
     no_window: NoWindowGrace,
@@ -119,6 +121,8 @@ struct Controller {
     pointer_moved_ms: f64,
     status: StatusBar,
     panel: Panel,
+    /// The focus session's card: the question, or Custom's minutes.
+    focus_card: panel::FocusCard,
     /// The gradient edge and monochrome amount to restore when the panel
     /// turns them back on.
     memory: Memory,
@@ -291,7 +295,7 @@ struct DragWatch {
 
 /// What the menu-bar item last showed: the status line, Launch at Login,
 /// the hotkeys, the app in front, and the looks.
-type StatusShown = (String, bool, statusbar::Hints, String, Vec<looks::Entry>);
+type StatusShown = (String, bool, statusbar::Hints, String, Vec<looks::Entry>, (Option<(u32, u32, bool)>, String));
 
 thread_local! {
     static APP: RefCell<Option<Controller>> = const { RefCell::new(None) };
@@ -432,6 +436,61 @@ pub fn look_action(op: looks::Op) {
     });
     if done.is_none() {
         DispatchQueue::main().exec_async(move || look_action(op));
+    }
+}
+
+/// Start or end a focus session (ADR-043) from the menu or the panel, now
+/// or on the next main-queue turn if the controller is busy (a menu is
+/// tracking). Why it can't be done is said for VoiceOver.
+pub fn focus_action(op: focal_core::focus::Op) {
+    let done = with(|c| {
+        if let Err(why) = c.focus(op, Source::Menu) {
+            log::info!("focus: {why}");
+            objc2_app_kit::NSBeep();
+            panel::announce(c.mtm, &why);
+        }
+    });
+    if done.is_none() {
+        DispatchQueue::main().exec_async(move || focus_action(op));
+    }
+}
+
+/// "Look During Sessions": the saved look to draw during focus sessions,
+/// "" for the look in use. A setting like any other, saved to the file.
+pub fn focus_look(name: String) {
+    let again = name.clone();
+    let done = with(move |c| {
+        let mut view = c.editable();
+        view.focus.look = name;
+        c.change_settings(view);
+        c.update_status(true);
+    });
+    if done.is_none() {
+        DispatchQueue::main().exec_async(move || focus_look(again));
+    }
+}
+
+/// "Custom…": the card asking for the minutes, under the menu-bar icon.
+/// On the next main-queue turn: the menu is still closing now.
+pub fn focus_custom() {
+    DispatchQueue::main().exec_async(|| {
+        if with(|c| {
+            c.panel.close();
+            let anchor = c.status.anchor(c.mtm);
+            c.focus_card.custom(c.mtm, anchor);
+        })
+        .is_none()
+        {
+            focus_custom();
+        }
+    });
+}
+
+/// Something was pressed on the focus session's card (or it timed out).
+pub fn focus_card(pressed: panel::FocusPressed) {
+    let again = pressed.clone();
+    if with(move |c| c.focus_card_pressed(pressed)).is_none() {
+        DispatchQueue::main().exec_async(move || focus_card(again));
     }
 }
 
@@ -607,6 +666,12 @@ pub fn panel_action(action: PanelAction) {
     }
     if action == PanelAction::LooksMenu {
         if let Some((menu, view)) = with(|c| c.panel.looks_menu(&c.panel_state().looks)) {
+            panel::pop_window_menu(&menu, &view);
+        }
+        return;
+    }
+    if action == PanelAction::FocusMenu {
+        if let Some((menu, view)) = with(|c| c.panel.focus_menu(c.engine.focus().is_some(), c.engine.settings())) {
             panel::pop_window_menu(&menu, &view);
         }
         return;
@@ -1169,6 +1234,35 @@ impl Controller {
             Action::LockEnded(summary) => self.lock_ended(summary),
             Action::Curtain(up) => self.curtain_changed(up),
             Action::Presenting(on) => self.presenting_changed(on),
+            Action::FocusStarted(minutes) => {
+                self.focus_card.close();
+                panel::announce(self.mtm, &format!("Focusing for {minutes} minutes."));
+                self.update_status(true);
+            }
+            Action::AskEndFocus => {
+                let left = self.engine.status().focus.map_or(1, |f| f.minutes_left);
+                // The panel would sit where the card goes.
+                self.panel.close();
+                let anchor = self.status.anchor(self.mtm);
+                self.focus_card.ask(self.mtm, anchor, left);
+            }
+            Action::FocusEnded(ended) => {
+                if self.focus_card.kind() == Some(panel::FocusCardKind::Ask) {
+                    self.focus_card.close();
+                }
+                if ended.announced() {
+                    if self.engine.settings().focus.sound {
+                        focus::chime();
+                    }
+                    // Focal's own card: Notification Center doesn't take
+                    // background-only apps (ADR-033).
+                    let anchor = self.status.anchor(self.mtm);
+                    self.focus_card.done(self.mtm, anchor);
+                } else if ended != (focal_core::focus::Ended::TimeUp { quiet: true }) {
+                    panel::announce(self.mtm, "Focus session ended.");
+                }
+                self.update_status(true);
+            }
             Action::Quit => {
                 self.end_hide_draw();
                 self.hidden_parts.close();
@@ -1183,8 +1277,64 @@ impl Controller {
         }
     }
 
+    /// Seconds since Focal started, counting sleep (`focus::clock`): the
+    /// engine's clock, for a focus session and a guest lock's time limit.
     fn now(&self) -> f64 {
-        self.clock.elapsed().as_secs_f64()
+        focus::clock() - self.clock
+    }
+
+    /// Start or end a focus session (ADR-043), or say why not.
+    fn focus(&mut self, op: focal_core::focus::Op, source: Source) -> Result<(), String> {
+        self.engine.tick(self.now());
+        let command = controller::focus(&self.engine, op)?;
+        self.handle(command, source);
+        Ok(())
+    }
+
+    /// A press on the focus session's card.
+    fn focus_card_pressed(&mut self, pressed: panel::FocusPressed) {
+        use focal_core::focus::Op;
+        use panel::FocusPressed;
+        match pressed {
+            FocusPressed::Keep => {
+                self.focus_card.close();
+                self.handle(Command::Focus(Op::Answer(false)), Source::Menu);
+            }
+            FocusPressed::End => {
+                self.focus_card.close();
+                self.handle(Command::Focus(Op::Answer(true)), Source::Menu);
+            }
+            // Escape on the question is Keep Focusing; on Custom, cancel.
+            FocusPressed::Cancel if self.focus_card.kind() == Some(panel::FocusCardKind::Ask) => {
+                self.focus_card_pressed(FocusPressed::Keep);
+            }
+            FocusPressed::Cancel | FocusPressed::Dismiss => self.focus_card.close(),
+            FocusPressed::Start(_) => match focal_core::focus::parse_minutes(&self.focus_card.text()) {
+                Ok(minutes) => {
+                    if let Err(why) = self.focus(Op::Start(minutes), Source::Menu) {
+                        self.focus_card.problem(self.mtm, &why);
+                    }
+                }
+                Err(why) => self.focus_card.problem(self.mtm, &why),
+            },
+        }
+    }
+
+    /// Each `TICK`: a focus session's clock. The icon's ring and minutes
+    /// follow; the end (the time ran out) is carried out here when no
+    /// command came first.
+    fn focus_tick(&mut self) {
+        if self.engine.focus().is_some() && self.engine.tick(self.now()) {
+            self.render();
+        }
+        let actions = self.engine.take_actions();
+        let ended = !actions.is_empty();
+        for action in actions {
+            self.run_action(action);
+        }
+        if ended || self.engine.focus().is_some() {
+            self.update_status(false);
+        }
     }
 
     /// The lock hotkey, unless one of the person's own hotkeys is the same.
@@ -2080,7 +2230,8 @@ impl Controller {
     fn update_strip(&mut self, plan: &focal_core::Plan) {
         // Not during a guest lock: it would sit under the barrier, and
         // switching apps is what the lock is there to stop (ADR-038).
-        let wanted = self.engine.settings().general.app_strip && !self.engine.lock().locked() && !plan.curtain;
+        // During a focus session, as its look has it.
+        let wanted = self.engine.drawn_settings().general.app_strip && !self.engine.lock().locked() && !plan.curtain;
         let model = wanted.then(|| focal_core::strip::behind(self.engine.snapshot(), plan)).flatten();
         if model.is_none() || model != self.strip_shown || self.strip.look_changed() || self.strip.stale() {
             self.strip_below = model.as_ref().and_then(|m| self.lay_out_strip(m));
@@ -2202,6 +2353,8 @@ impl Controller {
             hidden: focal_core::hidden::apps(&s.hidden),
             hidden_outlines: self.hidden_parts.outlines(),
             hide_part_hint: self.engine.resolved().hotkeys.hide_part.map(|h| h.to_string()),
+            focus: status.focus.map(|f| f.minutes_left),
+            focus_enabled: focal_core::status::menu_text(&status).focus_enabled,
         }
     }
 
@@ -2234,6 +2387,7 @@ impl Controller {
             Request::Present(switch) => {
                 self.present(switch)?;
             }
+            Request::Focus(op) => self.focus(op, source)?,
             // Only each box's app and geometry: that is all there is.
             Request::Hidden(focal_core::hidden::Op::List) => return Ok(focal_core::hidden::list(&self.engine.settings().hidden)),
             Request::Hidden(focal_core::hidden::Op::Clear(app)) => {
@@ -2331,7 +2485,7 @@ impl Controller {
             }
             PanelAction::IgnoreFront => self.handle(Command::ToggleIgnoreFrontmost, Source::Menu),
             // Shown outside the app's state: see `panel_action`.
-            PanelAction::LooksMenu => return,
+            PanelAction::LooksMenu | PanelAction::FocusMenu => return,
             PanelAction::PickLook(name) => {
                 self.panel_look(looks::Op::Apply(name));
             }
@@ -2778,12 +2932,18 @@ impl Controller {
         };
         let front = status.frontmost.as_ref().and_then(|a| a.name.clone()).unwrap_or_default();
         let listed = looks::entries(self.engine.settings(), status.look.as_deref());
-        let key = (focal_core::status::describe(&status), login, hints.clone(), front, listed.clone());
+        // A focus session: the ring round the icon, and the minutes by it.
+        let focus = self.engine.focus().map(|f| statusbar::FocusDraw {
+            left: f.fraction_left(self.engine.now()),
+            minutes_left: f.minutes_left(self.engine.now()),
+            show_minutes: self.engine.settings().focus.menu_bar_minutes,
+        });
+        let key = (focal_core::status::describe(&status), login, hints.clone(), front, listed.clone(), (focus.map(|f| f.key()), self.engine.settings().focus.look.clone()));
         if self.status_cache.as_ref().map(|k| &k.0) != Some(&key.0) {
             log::info!("{}", key.0);
         }
         if force || self.status_cache.as_ref() != Some(&key) {
-            self.status.update(self.mtm, &status, login, &hints, &listed);
+            self.status.update(self.mtm, &status, &hints, &listed, focus, self.engine.settings());
             self.status_cache = Some(key);
         }
     }
@@ -3314,6 +3474,7 @@ impl Controller {
         if self.engine.lock().locked() {
             self.lock_tick();
         }
+        self.focus_tick();
         self.update_mc_watch();
         self.request_observation();
     }
@@ -3415,7 +3576,7 @@ pub fn run() {
         sliding: false,
         drawn: None,
         frame_timer: None,
-        clock: std::time::Instant::now(),
+        clock: focus::clock(),
         no_window: NoWindowGrace::default(),
         grace_timer: None,
         gestures: Gestures::new(&settings_gestures),
@@ -3424,6 +3585,7 @@ pub fn run() {
         pointer_moved_ms: 0.0,
         status: StatusBar::new(mtm),
         panel: Panel::new(mtm),
+        focus_card: panel::FocusCard::new(mtm),
         memory,
         save_timer: None,
         written: SaveEcho::default(),
