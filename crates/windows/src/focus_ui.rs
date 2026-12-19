@@ -343,6 +343,7 @@ fn tell(what: usize, minutes: u32) {
 fn chosen(kind: Kind, button: usize) {
     match (kind, button) {
         (Kind::Ask, b) => {
+            log::info!("focus: {}", if b == 0 { "keep focusing" } else { "end the session" });
             tell(if b == 0 { KEEP } else { END }, 0);
             close(Kind::Ask);
         }
