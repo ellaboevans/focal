@@ -7,6 +7,7 @@ mod app;
 mod barrier;
 mod capture;
 mod displays;
+mod focus;
 mod guard;
 mod hidden;
 mod hide_draw;

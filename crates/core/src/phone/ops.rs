@@ -159,6 +159,9 @@ pub fn allowed(request: &Request) -> bool {
     match request {
         // Looks: a paired phone does what the panel does.
         Request::Status | Request::Peek(_) | Request::IgnoreFrontmost(_) | Request::Looks | Request::Look(_) | Request::Present(_) => true,
+        // Focus sessions: start and end, as from the panel. The question
+        // asked when the blur is turned off is answered at the computer.
+        Request::Focus(op) => !matches!(op, crate::focus::Op::Answer(_)),
         Request::Command(c) => matches!(
             c,
             Command::Toggle

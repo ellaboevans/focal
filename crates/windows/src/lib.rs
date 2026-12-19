@@ -9,6 +9,7 @@ mod app;
 mod displays;
 mod effect;
 mod env;
+mod focus_ui;
 mod guest;
 mod capture;
 mod hidden;

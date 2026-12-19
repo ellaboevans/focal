@@ -35,7 +35,7 @@ use crate::remote::{WM_REMOTE, WM_REMOTE_QUIT};
 use crate::strip::{self, Strip};
 use crate::hidden::Patches;
 use crate::hide_draw::{HideDraw, HideEvent};
-use crate::{guest, hidden, hide_draw, hotkeys, keyfilter, lockguard, login, owner, phone, pointer, remote};
+use crate::{focus_ui, guest, hidden, hide_draw, hotkeys, keyfilter, lockguard, login, owner, phone, pointer, remote};
 
 pub const MAIN_CLASS: PCWSTR = w!("FocalMain");
 
@@ -74,6 +74,10 @@ const HIDDEN_WATCH_MS: u32 = 100;
 /// "Hide Part of a Window…" in the Settings window: it has gone out of the
 /// way, so the window to draw over is the one in front again.
 const TIMER_HIDE_PART: usize = 16;
+/// During a focus session (ADR-043): move the engine's clock on every
+/// second, so the session ends on time and the minutes left stay current.
+const TIMER_FOCUS: usize = 17;
+const FOCUS_EVERY_MS: u32 = 1000;
 /// The Settings window asks for the drawing layer (`wParam` 0), or for
 /// hidden parts' outlines on (1) or off (2).
 pub const WM_HIDDEN_FROM_SETTINGS: u32 = WM_APP + 53;
@@ -125,7 +129,8 @@ struct Controller {
     /// During a lock: where each display's blur takes clicks, as last set
     /// (see `update_click_area`).
     click_area: Vec<focal_core::lock::Cover>,
-    clock: Instant,
+    /// The engine's clock starts at this interrupt time (`now`).
+    clock: u64,
     no_window: NoWindowGrace,
     grace_pending: bool,
     animating: bool,
@@ -190,6 +195,8 @@ struct Controller {
     hide_draw: Option<HideDraw>,
     /// Why the layer last didn't go up, for a command's answer.
     hide_refused: Option<&'static str>,
+    /// Whether `TIMER_FOCUS` runs (there is a focus session).
+    focus_ticking: bool,
 }
 
 /// An app's window that came forward during a lock.
@@ -225,6 +232,13 @@ struct LockWatch {
     time_up_said: bool,
     /// A settings file change, held until the lock ends.
     held_settings: Option<String>,
+}
+
+/// Windows' interrupt time, in 100 ns units: it keeps counting while the
+/// PC sleeps or hibernates, so a focus session, or a guest lock's time
+/// limit, ends on time across sleep (ADR-043, amending ADR-038).
+fn interrupt_time() -> u64 {
+    unsafe { windows::Win32::System::WindowsProgramming::QueryInterruptTime() }
 }
 
 /// The time in Unix seconds.
@@ -274,8 +288,9 @@ fn observe_soon() {
 }
 
 impl Controller {
+    /// Seconds since Focal started, sleep included (`interrupt_time`).
     fn now(&self) -> f64 {
-        self.clock.elapsed().as_secs_f64()
+        interrupt_time().saturating_sub(self.clock) as f64 / 1e7
     }
 
     fn handle(&mut self, command: Command, source: Source) {
@@ -365,6 +380,41 @@ impl Controller {
         }
     }
 
+    /// Run `TIMER_FOCUS` while there is a focus session, and only then.
+    fn follow_focus(&mut self) {
+        let on = self.engine.focus().is_some();
+        if on == self.focus_ticking {
+            return;
+        }
+        self.focus_ticking = on;
+        unsafe {
+            if on {
+                SetTimer(Some(self.main), TIMER_FOCUS, FOCUS_EVERY_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.main), TIMER_FOCUS);
+            }
+        }
+    }
+
+    /// Each second of a focus session: move the engine's clock on, carry
+    /// out the end if the time is up, and show the minutes left.
+    fn focus_tick(&mut self) {
+        if self.engine.tick(self.now()) {
+            self.render();
+        }
+        self.run_pending();
+        self.update_status();
+        self.follow_focus();
+    }
+
+    /// What the engine's clock queued (a session's time ran out), when
+    /// moved on outside `handle`.
+    fn run_pending(&mut self) {
+        for action in self.engine.take_actions() {
+            self.run_action(action);
+        }
+    }
+
     fn run_action(&mut self, action: Action) {
         match action {
             Action::PersistIgnoredApps(apps) => {
@@ -410,8 +460,26 @@ impl Controller {
                     }
                 }
             }
+            Action::FocusStarted(minutes) => {
+                log::info!("focus session: {minutes} min");
+                self.follow_focus();
+            }
+            // The blur was turned off by hand during a session: ask first.
+            Action::AskEndFocus => focus_ui::ask(self.instance, &self.screens, self.engine.environment().dark, self.accent),
+            Action::FocusEnded(ended) => {
+                focus_ui::close_ask();
+                self.render();
+                if ended.announced() {
+                    if self.engine.settings().focus.sound {
+                        focus_ui::play_done_sound();
+                    }
+                    self.tray.notify(focal_core::focus::DONE_TITLE, focal_core::focus::DONE_BODY);
+                }
+                self.follow_focus();
+            }
             Action::Quit => {
                 self.tray.remove();
+                focus_ui::close_all();
                 self.end_hide_draw();
                 self.hidden_parts.close();
                 for d in &self.overlays {
@@ -739,7 +807,8 @@ impl Controller {
             }
             return;
         }
-        let wanted = self.engine.settings().general.app_strip;
+        // A focus session's look may list them, or not (ADR-043).
+        let wanted = self.engine.drawn_settings().general.app_strip;
         let mut model = wanted.then(|| focal_core::strip::behind(self.engine.snapshot(), plan)).flatten();
         // The settings window runs in a process of its own, so it is an app
         // like any other to the blur (it stays sharp while in use). The
@@ -895,7 +964,9 @@ impl Controller {
         if let Some(v) = &waiting {
             tip.push_str(&format!("\nFocal {v} is available: it's in the menu"));
         }
-        self.tray.update(tray::glyph(&status), waiting.is_some(), status.presenting, &tip);
+        // The minutes left on the icon too, if asked for (ADR-043).
+        let minutes = status.focus.filter(|_| self.engine.settings().focus.menu_bar_minutes).map(|f| f.minutes_left);
+        self.tray.update(tray::glyph(&status), waiting.is_some(), status.presenting, minutes, &tip);
     }
 
     /// The tray menu for the state now.
@@ -908,8 +979,23 @@ impl Controller {
             None => m.toggle,
         };
         let action = |id, label: String, enabled| Item::Action { id, label, enabled, checked: false };
-        vec![
-            Item::Text(focal_core::status::describe(&status)),
+        // During a focus session the first line says how long is left
+        // ("Focusing · 18 min left"), with End Session under it (ADR-043).
+        let mut items = vec![Item::Text(focal_core::status::describe(&status))];
+        if m.focusing.is_some() {
+            items.push(action(tray::ID_FOCUS_END, focal_core::focus::END.into(), true));
+        }
+        let focus_for = m.focusing.is_none().then(|| {
+            let mut lengths: Vec<Item> = focal_core::focus::PRESETS
+                .iter()
+                .enumerate()
+                .map(|(i, &minutes)| action(tray::ID_FOCUS_PRESETS + i as u32, focal_core::focus::preset_label(minutes), true))
+                .collect();
+            lengths.push(Item::Separator);
+            lengths.push(action(tray::ID_FOCUS_CUSTOM, focal_core::focus::CUSTOM.into(), true));
+            Item::Menu { label: focal_core::focus::FOCUS_FOR.into(), items: lengths, enabled: m.focus_enabled }
+        });
+        items.extend([
             Item::Separator,
             // Greyed while presenting: the blur stays on until it is off.
             action(tray::ID_TOGGLE, toggle, m.toggle_enabled),
@@ -919,6 +1005,9 @@ impl Controller {
             action(tray::ID_PIN, m.pin, m.pin_enabled),
             action(tray::ID_UNPIN_ALL, m.unpin_all, m.unpin_all_enabled),
             Item::Separator,
+        ]);
+        items.extend(focus_for);
+        items.extend([
             // Ticked while it is on.
             Item::Action {
                 id: tray::ID_PRESENTER,
@@ -972,7 +1061,8 @@ impl Controller {
                 true,
             ),
             action(tray::ID_QUIT, "Quit Focal".into(), true),
-        ]
+        ]);
+        items
     }
 
     /// The tray menu's Looks: each look, ticked if the settings match it,
@@ -1017,6 +1107,12 @@ impl Controller {
                     self.look_quietly(&focal_core::looks::Op::Apply(l.name.clone()));
                 }
             }
+            id if (tray::ID_FOCUS_PRESETS..tray::ID_FOCUS_PRESETS + focal_core::focus::PRESETS.len() as u32).contains(&id) => {
+                let minutes = focal_core::focus::PRESETS[(id - tray::ID_FOCUS_PRESETS) as usize];
+                self.focus_quietly(focal_core::focus::Op::Start(minutes));
+            }
+            tray::ID_FOCUS_CUSTOM => focus_ui::ask_minutes(self.instance, &self.screens, self.engine.environment().dark, self.accent),
+            tray::ID_FOCUS_END => self.focus_quietly(focal_core::focus::Op::Stop),
             tray::ID_TOGGLE => self.handle(Command::Toggle, Source::Menu),
             tray::ID_IGNORE => self.handle(Command::ToggleIgnoreFrontmost, Source::Menu),
             tray::ID_PIN => self.handle(Command::TogglePinFocused, Source::Menu),
@@ -1205,6 +1301,7 @@ impl Controller {
         // Said once, whichever noticed first: this or a command (`handle`
         // moves the clock on too).
         self.engine.tick(now);
+        self.run_pending();
         if self.engine.lock().expired() && !self.guard.time_up_said {
             self.guard.time_up_said = true;
             log::info!("guest lock: the time limit ran out; everything is blurred until the owner unlocks");
@@ -1500,6 +1597,15 @@ impl Controller {
         }
     }
 
+    /// A focus session from the tray menu, or an answer to the question:
+    /// why not goes to the log.
+    fn focus_quietly(&mut self, op: focal_core::focus::Op) {
+        match controller::focus(&self.engine, op) {
+            Ok(command) => self.handle(command, Source::Menu),
+            Err(why) => log::info!("focus: {why}"),
+        }
+    }
+
     /// A look from a hotkey or the tray menu, where there is no one to
     /// answer: why not goes to the log.
     fn look_quietly(&mut self, op: &focal_core::looks::Op) {
@@ -1528,6 +1634,10 @@ impl Controller {
             }
             Request::Present(switch) => {
                 self.present(switch)?;
+            }
+            Request::Focus(op) => {
+                let command = controller::focus(&self.engine, op)?;
+                self.handle(command, source);
             }
             // Only each box's app and geometry: that is all there is.
             Request::Hidden(focal_core::hidden::Op::List) => return Ok(focal_core::hidden::list(&self.engine.settings().hidden)),
@@ -1888,6 +1998,7 @@ impl Controller {
     fn timer(&mut self, id: usize) {
         match id {
             TIMER_TICK => self.tick(),
+            TIMER_FOCUS => self.focus_tick(),
             TIMER_LOCK_WATCH | TIMER_CURTAIN_WATCH | TIMER_HIDDEN_WATCH => self.observe(),
             TIMER_HIDE_PART => {
                 self.observe();
@@ -1955,7 +2066,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                     let _ = KillTimer(Some(hwnd), id);
                 }
             }
-            if with(|c| c.timer(id)).is_none() && !matches!(id, TIMER_FRAME | TIMER_TICK | TIMER_SAMPLE | TIMER_STRIP_GRACE | strip::TIMER) {
+            if with(|c| c.timer(id)).is_none() && !matches!(id, TIMER_FRAME | TIMER_TICK | TIMER_FOCUS | TIMER_SAMPLE | TIMER_STRIP_GRACE | strip::TIMER) {
                 observe_soon();
             }
             LRESULT(0)
@@ -2061,6 +2172,22 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             })
             .is_none()
             {
+                unsafe {
+                    let _ = PostMessageW(Some(hwnd), msg, wparam, lparam);
+                }
+            }
+            LRESULT(0)
+        }
+        focus_ui::WM_FOCUS => {
+            use focal_core::focus::Op;
+            let op = match wparam.0 {
+                focus_ui::START => Op::Start(lparam.0 as u32),
+                focus_ui::END => Op::Answer(true),
+                _ => Op::Answer(false),
+            };
+            // Never lost: an unanswered question would keep the session
+            // from asking again.
+            if with(|c| c.focus_quietly(op)).is_none() {
                 unsafe {
                     let _ = PostMessageW(Some(hwnd), msg, wparam, lparam);
                 }
@@ -2210,6 +2337,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
         CreateWindowExW(WS_EX_TOOLWINDOW, MAIN_CLASS, w!("Focal"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)?
     };
     MAIN.set(main);
+    focus_ui::register(instance, main)?;
     TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
 
     let file = SettingsFile::new(settings::default_path());
@@ -2251,7 +2379,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
         screens,
         overlays,
         click_area: Vec::new(),
-        clock: Instant::now(),
+        clock: interrupt_time(),
         no_window: NoWindowGrace::default(),
         grace_pending: false,
         animating: false,
@@ -2289,6 +2417,7 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
         hidden_watching: false,
         hide_draw: None,
         hide_refused: None,
+        focus_ticking: false,
     };
     APP.with(|a| *a.borrow_mut() = Some(controller));
 

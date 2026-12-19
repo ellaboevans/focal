@@ -10,6 +10,7 @@ pub mod corner;
 pub mod desktop;
 pub mod engine;
 pub mod fade;
+pub mod focus;
 pub mod geometry;
 pub mod hidden;
 pub mod hotkey;

@@ -34,6 +34,11 @@ pub const ID_CURTAIN: u32 = 19;
 pub const ID_SAVE_LOOK: u32 = 20;
 pub const ID_PRESENTER: u32 = 21;
 pub const ID_HIDE_PART: u32 = 22;
+/// Focus sessions (ADR-043): End Session, Custom…, and the first of the
+/// "Focus for" lengths (`focus::PRESETS`, one ID each from here).
+pub const ID_FOCUS_END: u32 = 23;
+pub const ID_FOCUS_CUSTOM: u32 = 24;
+pub const ID_FOCUS_PRESETS: u32 = 30;
 /// The first item of the Looks menu; the next look's is one more, and so on.
 pub const ID_LOOKS: u32 = 1000;
 
@@ -81,15 +86,55 @@ fn light_taskbar() -> bool {
     ok.is_ok() && value == 1
 }
 
+/// The digits 0–9 in a 3×5 pixel font, a row of three bits (left first)
+/// for each line: the minutes left on the tray icon.
+const DIGITS: [[u8; 5]; 10] = [
+    [0b111, 0b101, 0b101, 0b101, 0b111],
+    [0b010, 0b110, 0b010, 0b010, 0b111],
+    [0b111, 0b001, 0b111, 0b100, 0b111],
+    [0b111, 0b001, 0b111, 0b001, 0b111],
+    [0b101, 0b101, 0b111, 0b001, 0b001],
+    [0b111, 0b100, 0b111, 0b001, 0b111],
+    [0b111, 0b100, 0b111, 0b101, 0b111],
+    [0b111, 0b001, 0b001, 0b001, 0b001],
+    [0b111, 0b101, 0b111, 0b101, 0b111],
+    [0b111, 0b101, 0b111, 0b001, 0b111],
+];
+
+/// The minutes left in a focus session (ADR-043), in a solid tag along
+/// the icon's bottom right with the digits cut out of it, in the pixel
+/// font scaled to whole pixels (sharp at any size), and a clear margin
+/// round the tag so it stands apart from the glyph.
+fn draw_minutes(pixels: &mut [[u8; 4]], size: usize, ink: u8, minutes: u32) {
+    let digits: Vec<usize> = minutes.to_string().bytes().map(|b| usize::from(b - b'0')).collect();
+    let k = (size / 16).max(1);
+    let (w, h) = ((digits.len() * 4 - 1) * k + 2 * k, 5 * k + 2 * k);
+    let (left, top) = (size.saturating_sub(w), size.saturating_sub(h));
+    for (i, px) in pixels.iter_mut().enumerate() {
+        let (x, y) = (i % size, i / size);
+        if x >= left && y >= top {
+            let (cx, cy) = ((x - left) as isize / k as isize - 1, (y - top) as isize / k as isize - 1);
+            let lit = cx >= 0 && (0..5).contains(&cy) && {
+                let (n, col) = (cx as usize / 4, cx as usize % 4);
+                col < 3 && digits.get(n).is_some_and(|&d| DIGITS[d][cy as usize] & (0b100 >> col) != 0)
+            };
+            *px = if lit { [0, 0, 0, 0] } else { [ink, ink, ink, 255] };
+        } else if x + k >= left && y + k >= top {
+            *px = [0, 0, 0, 0];
+        }
+    }
+}
+
 /// An icon from a PNG, scaled to the tray's size, white on a dark taskbar,
 /// with a dot at its top right when `dot` (an update is waiting) and a
 /// small screen at its bottom right when `screen` (Presenter Mode is on):
-/// a different shape in a different corner, so both can show.
-fn icon(png: &[u8], white: bool, dot: bool, screen: bool) -> Option<HICON> {
+/// a different shape in a different corner, so both can show. With
+/// `minutes`, a focus session's minutes left take the bottom right.
+fn icon(png: &[u8], white: bool, dot: bool, screen: bool, minutes: Option<u32>) -> Option<HICON> {
     let dpi = unsafe { GetDpiForSystem() };
     let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) };
     let icon = unsafe { CreateIconFromResourceEx(png, true, 0x0003_0000, size, size, LR_DEFAULTCOLOR) }.ok()?;
-    if !white && !dot && !screen {
+    if !white && !dot && !screen && minutes.is_none() {
         return Some(icon);
     }
     // Recolour (every pixel white, keeping its alpha) and draw the marks.
@@ -150,6 +195,9 @@ fn icon(png: &[u8], white: bool, dot: bool, screen: bool) -> Option<HICON> {
                     }
                 }
             }
+            if let Some(m) = minutes {
+                draw_minutes(pixels.as_chunks_mut::<4>().0, size as usize, ink, m);
+            }
             SetDIBits(Some(dc), info.hbmColor, 0, size as u32, pixels.as_ptr().cast(), &bmi, DIB_RGB_COLORS);
         }
         ReleaseDC(None, dc);
@@ -178,29 +226,34 @@ fn copy_into(dst: &mut [u16], text: &str) {
 pub struct Tray {
     hwnd: HWND,
     icons: Vec<HICON>,
-    shown: Option<(usize, String)>,
+    /// The icon with a focus session's minutes on it, made as they change:
+    /// for which icon in `icons`, and how many minutes.
+    with_minutes: Option<(usize, u32, HICON)>,
+    white: bool,
+    shown: Option<(usize, Option<u32>, String)>,
     added: bool,
 }
 
 impl Tray {
     pub fn new(hwnd: HWND) -> Self {
-        let mut tray = Self { hwnd, icons: Vec::new(), shown: None, added: false };
+        let mut tray = Self { hwnd, icons: Vec::new(), with_minutes: None, white: false, shown: None, added: false };
         tray.load_icons();
         tray
     }
 
     fn load_icons(&mut self) {
-        for i in self.icons.drain(..) {
+        for i in self.icons.drain(..).chain(self.with_minutes.take().map(|(_, _, i)| i)) {
             unsafe {
                 let _ = DestroyIcon(i);
             }
         }
         let white = !light_taskbar();
+        self.white = white;
         // The glyphs, then the same with each mix of the two marks (see
         // `index`): the update dot, Presenter Mode's screen, both.
         self.icons = [(false, false), (true, false), (false, true), (true, true)]
             .iter()
-            .flat_map(|&(dot, screen)| GLYPHS.iter().filter_map(move |png| icon(png, white, dot, screen)))
+            .flat_map(|&(dot, screen)| GLYPHS.iter().filter_map(move |png| icon(png, white, dot, screen, None)))
             .collect();
         if self.icons.len() != 4 * GLYPHS.len() {
             log::warn!("tray icons could not be loaded");
@@ -212,21 +265,43 @@ impl Tray {
     }
 
     /// Show `glyph` with `tip`, adding the icon if it isn't there yet;
-    /// with the update dot when `dot`, and Presenter Mode's screen when
-    /// `presenting`.
-    pub fn update(&mut self, glyph: usize, dot: bool, presenting: bool, tip: &str) {
-        self.show(index(glyph, dot, presenting), tip);
+    /// with the update dot when `dot`, Presenter Mode's screen when
+    /// `presenting`, and a focus session's `minutes` left.
+    pub fn update(&mut self, glyph: usize, dot: bool, presenting: bool, minutes: Option<u32>, tip: &str) {
+        self.show(index(glyph, dot, presenting), minutes, tip);
     }
 
-    /// Show the icon at `glyph` (a place in `icons`, marks counted) with `tip`.
-    fn show(&mut self, glyph: usize, tip: &str) {
-        if self.added && self.shown.as_ref().is_some_and(|(g, t)| *g == glyph && t == tip) {
+    /// The icon at `glyph` in `icons`, with `minutes` on it: made once
+    /// for each new number.
+    fn with_minutes(&mut self, glyph: usize, minutes: u32) -> Option<HICON> {
+        if let Some((g, m, icon)) = self.with_minutes
+            && g == glyph
+            && m == minutes
+        {
+            return Some(icon);
+        }
+        let n = GLYPHS.len();
+        let (dot, screen) = ((glyph / n) & 1 == 1, (glyph / n) & 2 == 2);
+        let made = icon(GLYPHS[glyph % n], self.white, dot, screen, Some(minutes))?;
+        if let Some((_, _, old)) = self.with_minutes.replace((glyph, minutes, made)) {
+            unsafe {
+                let _ = DestroyIcon(old);
+            }
+        }
+        Some(made)
+    }
+
+    /// Show the icon at `glyph` (a place in `icons`, marks counted), with
+    /// `minutes` on it if any, and `tip`.
+    fn show(&mut self, glyph: usize, minutes: Option<u32>, tip: &str) {
+        if self.added && self.shown.as_ref().is_some_and(|(g, m, t)| *g == glyph && *m == minutes && t == tip) {
             return;
         }
         let mut nid = self.data();
         nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
         nid.uCallbackMessage = WM_TRAY;
-        nid.hIcon = self.icons.get(glyph).copied().unwrap_or_default();
+        let plain = self.icons.get(glyph).copied();
+        nid.hIcon = minutes.and_then(|m| self.with_minutes(glyph, m)).or(plain).unwrap_or_default();
         copy_into(&mut nid.szTip, tip);
         unsafe {
             if self.added {
@@ -244,7 +319,7 @@ impl Tray {
                 log::warn!("could not add the tray icon");
             }
         }
-        self.shown = Some((glyph, tip.to_string()));
+        self.shown = Some((glyph, minutes, tip.to_string()));
     }
 
     /// A short notification from the icon (Guest Lock's "Locked" and
@@ -269,8 +344,8 @@ impl Tray {
     pub fn recreate(&mut self) {
         self.added = false;
         self.load_icons();
-        if let Some((g, t)) = self.shown.take() {
-            self.show(g, &t);
+        if let Some((g, m, t)) = self.shown.take() {
+            self.show(g, m, &t);
         }
     }
 
@@ -278,8 +353,8 @@ impl Tray {
     /// the current one again.
     pub fn refresh(&mut self) {
         self.load_icons();
-        if let Some((g, t)) = self.shown.take() {
-            self.show(g, &t);
+        if let Some((g, m, t)) = self.shown.take() {
+            self.show(g, m, &t);
         }
     }
 

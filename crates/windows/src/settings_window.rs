@@ -346,6 +346,13 @@ slint::slint! {
         in property <string> looks-note;
         // PRESENTER MODE: on while the settings keep what to go back to.
         in-out property <bool> presenting;
+        // FOCUS SESSIONS (ADR-043): "The look in use", then each saved
+        // look (the choice shows only when there is one); the sound; the
+        // minutes on the tray icon.
+        in property <[string]> focus-look-choices;
+        in-out property <int> focus-look;
+        in-out property <bool> focus-sound;
+        in-out property <bool> focus-minutes;
         // SHORTCUTS: the six in order, and which one is listening (-1: none).
         in property <[string]> shortcuts;
         in-out property <int> recording: -1;
@@ -625,6 +632,33 @@ slint::slint! {
                                     accessible-label: "Cancel saving a look";
                                     clicked => { root.look-naming = false; }
                                 }
+                            }
+                        }
+                        Card {
+                            title: "FOCUS SESSIONS";
+                            Text {
+                                text: "Start one from \"Focus for\" in the tray menu: the blur comes on for that long, then goes back to how it was.";
+                                font-size: 12px;
+                                opacity: 0.7;
+                                wrap: word-wrap;
+                            }
+                            if root.focus-look-choices.length > 1: ChoiceRow {
+                                title: "Look during sessions";
+                                detail: "Shown for the session only: your own look comes back after it";
+                                choices: root.focus-look-choices;
+                                index <=> root.focus-look;
+                                edited => { root.edited(); }
+                            }
+                            SwitchRow {
+                                title: "Play a sound when a session ends";
+                                checked <=> root.focus-sound;
+                                edited => { root.edited(); }
+                            }
+                            SwitchRow {
+                                title: "Show the minutes on the tray icon";
+                                detail: "The tray icon's tooltip always has them";
+                                checked <=> root.focus-minutes;
+                                edited => { root.edited(); }
                             }
                         }
                     }
@@ -1765,6 +1799,12 @@ fn push(ui: &SettingsWindow, s: &State) {
         .map(|(app, n)| HiddenApp { name: app.into(), detail: if n == 1 { "1 part hidden".into() } else { format!("{n} parts hidden").into() } })
         .collect();
     ui.set_hidden_apps(ModelRc::new(VecModel::from(hidden)));
+    let (choices, index) = focus_look_choices(&s.current);
+    let choices: Vec<SharedString> = choices.into_iter().map(SharedString::from).collect();
+    ui.set_focus_look_choices(ModelRc::new(VecModel::from(choices)));
+    ui.set_focus_look(index as i32);
+    ui.set_focus_sound(s.current.focus.sound);
+    ui.set_focus_minutes(s.current.focus.menu_bar_minutes);
     let lock = &view.guest_lock;
     ui.set_lock_strict(lock.strict);
     let (choices, index) = time_limit_choices(lock.time_limit);
@@ -1792,6 +1832,32 @@ fn time_limit_choices(minutes: i64) -> (Vec<String>, usize) {
         }
     }
 }
+
+/// The "Look during sessions" choices: the look in use, then each saved
+/// look, and which is chosen. A look named in the file that isn't saved
+/// (deleted or renamed: sessions ignore it) is one more choice, so opening
+/// Settings doesn't lose it. Only the look in use while there are no saved
+/// looks: then the row isn't shown.
+fn focus_look_choices(s: &Settings) -> (Vec<String>, usize) {
+    let mut names = vec![FOCUS_LOOK_IN_USE.to_string()];
+    if s.looks.is_empty() {
+        return (names, 0);
+    }
+    names.extend(s.looks.iter().map(|l| l.name.clone()));
+    let chosen = s.focus.look.trim();
+    if chosen.is_empty() {
+        return (names, 0);
+    }
+    match s.looks.iter().position(|l| l.name.eq_ignore_ascii_case(chosen)) {
+        Some(i) => (names, i + 1),
+        None => {
+            names.push(format!("{chosen} (not saved)"));
+            (names, s.looks.len() + 1)
+        }
+    }
+}
+
+const FOCUS_LOOK_IN_USE: &str = "The look in use";
 
 /// Read every control into `view` (the look being edited).
 fn read(ui: &SettingsWindow, view: &mut Settings) {
@@ -1840,6 +1906,20 @@ fn read(ui: &SettingsWindow, view: &mut Settings) {
     view.general.check_for_updates = ui.get_check_for_updates();
     view.general.menu_bar_click = if ui.get_tray_click() == 1 { ClickAction::Menu } else { ClickAction::Toggle };
     view.general.phone_remote = ui.get_phone_remote();
+    // With no saved looks the choice isn't shown: the file's is kept, as
+    // it is past the saved ones (a look that isn't saved).
+    if !view.looks.is_empty() {
+        match ui.get_focus_look().max(0) as usize {
+            0 => view.focus.look.clear(),
+            i => {
+                if let Some(look) = view.looks.get(i - 1) {
+                    view.focus.look = look.name.clone();
+                }
+            }
+        }
+    }
+    view.focus.sound = ui.get_focus_sound();
+    view.focus.menu_bar_minutes = ui.get_focus_minutes();
     view.guest_lock.strict = ui.get_lock_strict();
     // Past the list: the file's own limit, kept.
     if let Some(minutes) = TIME_LIMITS.get(ui.get_lock_time().max(0) as usize) {
@@ -2237,6 +2317,19 @@ mod tests {
         looks::run(&mut s, &looks::Op::Apply(presenting)).unwrap();
         assert!(focal_core::presenter::on(&s));
         assert_eq!(look_rows(&s)[0].detail, "In use · Built in");
+    }
+
+    #[test]
+    fn the_session_look_is_chosen_from_the_saved_ones() {
+        let mut s = Settings::default();
+        assert_eq!(focus_look_choices(&s), (vec![FOCUS_LOOK_IN_USE.to_string()], 0), "no saved looks: no choice to show");
+        looks::run(&mut s, &looks::Op::Save("Deep work".into())).unwrap();
+        assert_eq!(focus_look_choices(&s).1, 0, "the look in use");
+        s.focus.look = "deep WORK".into();
+        assert_eq!(focus_look_choices(&s), (vec![FOCUS_LOOK_IN_USE.to_string(), "Deep work".to_string()], 1), "case doesn't matter");
+        s.focus.look = "Gone".into();
+        let (names, index) = focus_look_choices(&s);
+        assert_eq!((names[index].as_str(), index), ("Gone (not saved)", 2), "a look that isn't saved is kept");
     }
 
     #[test]

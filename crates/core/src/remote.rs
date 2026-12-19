@@ -183,6 +183,9 @@ pub enum Request {
     Present(Switch),
     /// List the hidden parts, as JSON, or remove them (`hidden`).
     Hidden(crate::hidden::Op),
+    /// Start a focus session, or end it (ADR-043). Never an answer to the
+    /// question: that is asked where the person is.
+    Focus(crate::focus::Op),
 }
 
 /// The longest peek a command can ask for.
@@ -265,6 +268,11 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["hidden", "clear"] => Request::Hidden(crate::hidden::Op::Clear(None)),
         ["hidden", "clear", _] => Request::Hidden(crate::hidden::Op::Clear(Some(decode(parts[2])))),
         ["hidden", ..] => return Err("use \"focal hidden list\" or \"focal hidden clear\" (with an app's ID, for that app's only)".into()),
+        // Focus sessions: on their own, the usual length.
+        ["focus"] => Request::Focus(crate::focus::Op::Start(crate::focus::DEFAULT_MINUTES)),
+        ["focus", "stop" | "end" | "off"] => Request::Focus(crate::focus::Op::Stop),
+        ["focus", m] => Request::Focus(crate::focus::Op::Start(crate::focus::parse_minutes(m)?)),
+        ["focus", ..] => return Err("use \"focal focus [minutes]\" or \"focal focus stop\"".into()),
         // The privacy curtain: on its own, the shortcut's toggle.
         ["curtain"] => Request::Command(Command::Curtain(Switch::Toggle)),
         ["curtain", s] => Request::Command(Command::Curtain(switch(s)?)),
@@ -459,6 +467,10 @@ With no command, Focal starts. With one, it is sent to the running Focal.
                              with a strong blur over every screen and no
                              peeking; off goes back to the settings from
                              before
+  focus [minutes]            a focus session: the blur on for 25 minutes,
+                             or as long as you say (1 to 480, or 1h30),
+                             then back to how it was, with a soft sound
+  focus stop                 end the session now
   looks                      the saved looks, as JSON
   look <name>                switch to a saved look: its blur, tint,
                              texture, gradient, screens, app-wide and
@@ -641,6 +653,16 @@ mod tests {
         assert_eq!(parse("present/ON"), Ok(Request::Present(Switch::On)));
         assert_eq!(parse("present/off"), Ok(Request::Present(Switch::Off)));
         assert_eq!(parse("present"), Ok(Request::Present(Switch::Toggle)));
+        use crate::focus::Op as F;
+        assert_eq!(parse("focal://focus/"), Ok(Request::Focus(F::Start(crate::focus::DEFAULT_MINUTES))));
+        assert_eq!(parse("focus"), Ok(Request::Focus(F::Start(25))));
+        assert_eq!(parse("focal://focus/50"), Ok(Request::Focus(F::Start(50))));
+        assert_eq!(parse("focus/1h30"), Ok(Request::Focus(F::Start(90))));
+        assert_eq!(parse("focus/STOP"), Ok(Request::Focus(F::Stop)));
+        assert_eq!(parse("focus/end"), Ok(Request::Focus(F::Stop)));
+        for bad in ["focus/0", "focus/never", "focus/25/50", "focus/481"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
         assert!(parse("present/maybe").is_err());
         assert_eq!(parse("looks"), Ok(Request::Looks));
         let look = |path: &str| match parse(path) {

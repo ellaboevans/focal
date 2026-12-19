@@ -51,6 +51,7 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 | 040 | A privacy curtain that hides everything with one shortcut | Product | — | Proposed |
 | 041 | Saved looks, named sets of the look settings | Product | — | Proposed |
 | 042 | Hide part of a window | Product | — | Proposed |
+| 043 | Focus sessions, the blur on for a set time | Product | — | Proposed (amends 038: its time limit counts sleep) |
 
 ## Decision map (how the ADRs relate)
 - **Foundation**: 001 → 002 → 019.

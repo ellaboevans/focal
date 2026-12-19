@@ -42,6 +42,17 @@ pub enum Action {
     /// settings applied say what to draw; this is for what goes with it
     /// (run the person's shortcut, tell VoiceOver).
     Presenting(bool),
+    /// A focus session started (or started again) for this many minutes
+    /// (ADR-043): keep the clock ticking and show the time left.
+    FocusStarted(u32),
+    /// The blur was turned off by hand during a session: ask, in Focal's
+    /// own non-activating style, whether to end it, and send back
+    /// `focus::Op::Answer`.
+    AskEndFocus,
+    /// The session ended: take the question down if it is up, and with
+    /// `Ended::announced`, play the sound (if `[focus] sound`) and post
+    /// "Focus session done". The plan already shows what came back.
+    FocusEnded(crate::focus::Ended),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +84,20 @@ pub struct Status {
     pub active_display: Option<crate::geometry::DisplayId>,
     /// Whether screenshots, recordings and screen shares show the blur.
     pub capture: crate::plan::Capture,
+    /// A focus session is on (ADR-043).
+    pub focus: Option<FocusStatus>,
+}
+
+/// A focus session, as the menu, the panel and `focal status` show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FocusStatus {
+    /// The length asked for.
+    pub minutes: u32,
+    /// Whole minutes left, rounded up ("18 min left").
+    pub minutes_left: u32,
+    pub seconds_left: u32,
+    /// "End your focus session?" is showing.
+    pub asking: bool,
 }
 
 pub struct Engine {
@@ -112,6 +137,15 @@ pub struct Engine {
     /// windows are on their way off the screen, so the blur isn't painted
     /// over the locked windows for them. They still can't be clicked.
     lock_leaving: Vec<i32>,
+    /// A focus session (ADR-043). Never saved.
+    focus: Option<crate::focus::Session>,
+    /// During a session with a look: the settings with that look on them,
+    /// for drawing only (`plan`). `settings` stays the person's own, so
+    /// nothing about the session is written.
+    drawn: Option<(Settings, Resolved)>,
+    /// What `tick` found to do (a session's time ran out), handed out by
+    /// the next `handle` or `take_actions`.
+    pending: Vec<Action>,
 }
 
 impl Engine {
@@ -136,6 +170,9 @@ impl Engine {
             lock_obstacles: Vec::new(),
             lock_controls: Vec::new(),
             lock_leaving: Vec::new(),
+            focus: None,
+            drawn: None,
+            pending: Vec::new(),
         }
     }
 
@@ -200,11 +237,130 @@ impl Engine {
         self.lock.window_closed(id);
     }
 
-    /// The adapter's clock. `true`: a lock's time limit just ran out, so
-    /// draw again.
+    /// The adapter's clock (seconds, counting sleep). `true`: a lock's
+    /// time limit or a focus session's time just ran out, so draw again.
+    /// A session's end is also an `Action::FocusEnded`, handed out by the
+    /// next `handle` or by `take_actions`.
     pub fn tick(&mut self, now: f64) -> bool {
         self.now = now;
-        self.lock.tick(now)
+        let mut redraw = self.lock.tick(now);
+        if let Some(session) = &self.focus
+            && session.over(now)
+        {
+            // Nobody saw or heard it end: asleep, switched out, or noticed
+            // late (the clock only moves on when something wakes Focal).
+            let away = self.suspensions.iter().any(|s| matches!(s, Suspension::Sleep | Suspension::SessionInactive));
+            let quiet = away || session.late(now) || self.lock.locked();
+            let ended = crate::focus::Ended::TimeUp { quiet };
+            self.end_focus(ended);
+            self.pending.push(Action::FocusEnded(ended));
+            redraw = true;
+        }
+        redraw
+    }
+
+    /// What `tick` found to do since the last `handle`.
+    pub fn take_actions(&mut self) -> Vec<Action> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// The focus session in progress, if any (ADR-043).
+    pub fn focus(&self) -> Option<&crate::focus::Session> {
+        self.focus.as_ref()
+    }
+
+    /// The engine's clock at the last `tick`.
+    pub fn now(&self) -> f64 {
+        self.now
+    }
+
+    /// Why a focus session can't start or end now, if it can't. The
+    /// adapter says so where someone asked.
+    pub fn focus_refusal(&self, op: crate::focus::Op) -> Option<&'static str> {
+        use crate::focus::Op;
+        if self.lock.locked() {
+            return Some(crate::lock::REFUSAL);
+        }
+        match op {
+            Op::Start(_) if self.presenting() => Some(crate::focus::PRESENTING),
+            Op::Stop if self.focus.is_none() => Some(crate::focus::NONE),
+            _ => None,
+        }
+    }
+
+    /// The settings drawn: during a focus session with a look, the
+    /// settings with that look on them; otherwise the settings. For what
+    /// the adapter draws itself (the app strip), never for editing or
+    /// saving.
+    pub fn drawn_settings(&self) -> &Settings {
+        self.drawn.as_ref().map_or(&self.settings, |(s, _)| s)
+    }
+
+    /// Work out `drawn` again after the settings changed.
+    fn redraw_focus_look(&mut self) {
+        self.drawn = self.focus.as_ref().and_then(|f| f.look()).map(|look| {
+            let mut s = self.settings.clone();
+            look.apply_to(&mut s);
+            let (r, _) = s.validate();
+            (s, r)
+        });
+    }
+
+    /// End the session: the blur goes back to how it was before it (or
+    /// off, when that is why it ended), and the look drawn with it.
+    fn end_focus(&mut self, how: crate::focus::Ended) {
+        let Some(session) = self.focus.take() else { return };
+        self.enabled = match how {
+            crate::focus::Ended::TurnedOff => false,
+            _ => session.enabled_before(),
+        };
+        self.drawn = None;
+        log::info!("focus session ended: {how:?}");
+    }
+
+    /// Start, end or answer for a focus session (ADR-043).
+    fn handle_focus(&mut self, op: crate::focus::Op) -> Vec<Action> {
+        use crate::focus::{Ended, Op, Session};
+        if let Some(why) = self.focus_refusal(op) {
+            log::info!("focus: {why}");
+            return Vec::new();
+        }
+        match op {
+            Op::Start(minutes) => {
+                if let Some(session) = &mut self.focus {
+                    session.restart(minutes, self.now);
+                    log::info!("focus session started again: {} min", session.minutes());
+                    return vec![Action::FocusStarted(session.minutes())];
+                }
+                let session = Session::new(minutes, self.now, self.enabled, crate::focus::session_look(&self.settings));
+                let minutes = session.minutes();
+                let look = session.look().map(|l| format!(", look \"{}\"", l.name)).unwrap_or_default();
+                log::info!("focus session started: {minutes} min{look}");
+                self.focus = Some(session);
+                self.enabled = true;
+                self.suspensions.remove(&Suspension::Peek);
+                self.suspensions.remove(&Suspension::CornerPeek);
+                self.redraw_focus_look();
+                vec![Action::FocusStarted(minutes)]
+            }
+            Op::Stop => {
+                self.end_focus(Ended::Stopped);
+                vec![Action::FocusEnded(Ended::Stopped)]
+            }
+            Op::Answer(end) => match &mut self.focus {
+                Some(session) if !end => {
+                    session.set_asking(false);
+                    Vec::new()
+                }
+                Some(_) => {
+                    self.end_focus(Ended::TurnedOff);
+                    self.suspensions.remove(&Suspension::Peek);
+                    self.suspensions.remove(&Suspension::CornerPeek);
+                    vec![Action::FocusEnded(Ended::TurnedOff)]
+                }
+                None => Vec::new(),
+            },
+        }
     }
 
     /// Actions to run once at start-up.
@@ -288,11 +444,13 @@ impl Engine {
     }
 
     pub fn plan(&self) -> Plan {
-        let dark = self.settings.dark_look_in_use(self.environment.dark);
-        let view = dark.then(|| self.settings.editing_view(true));
-        let dark_resolved = dark.then(|| Resolved { tint: self.resolved.dark_tint, ..self.resolved.clone() });
-        let settings = view.as_ref().unwrap_or(&self.settings);
-        let resolved = dark_resolved.as_ref().unwrap_or(&self.resolved);
+        // During a focus session with a look, that look is drawn.
+        let (base, base_resolved) = self.drawn.as_ref().map_or((&self.settings, &self.resolved), |(s, r)| (s, r));
+        let dark = base.dark_look_in_use(self.environment.dark);
+        let view = dark.then(|| base.editing_view(true));
+        let dark_resolved = dark.then(|| Resolved { tint: base_resolved.dark_tint, ..base_resolved.clone() });
+        let settings = view.as_ref().unwrap_or(base);
+        let resolved = dark_resolved.as_ref().unwrap_or(base_resolved);
         let mut p = if self.lock.locked() {
             // Guest Lock (ADR-038): the blur shows whether it was on or not,
             // whatever is in front, until the displays can't be drawn on.
@@ -362,10 +520,24 @@ impl Engine {
             displays: self.snapshot.displays.clone(),
             active_display: self.snapshot.focused_window().and_then(|w| self.snapshot.display_of(w)),
             capture: self.capture(),
+            focus: self.focus.as_ref().map(|f| FocusStatus {
+                minutes: f.minutes(),
+                minutes_left: f.minutes_left(self.now),
+                seconds_left: f.seconds_left(self.now).ceil() as u32,
+                asking: f.asking(),
+            }),
         }
     }
 
+    /// Carry out `command`; returns what the adapter must do, starting
+    /// with anything `tick` found since the last call.
     pub fn handle(&mut self, command: Command, source: Source) -> Vec<Action> {
+        let mut actions = std::mem::take(&mut self.pending);
+        actions.extend(self.handle_command(command, source));
+        actions
+    }
+
+    fn handle_command(&mut self, command: Command, source: Source) -> Vec<Action> {
         match &command {
             Command::ApplySettings(_) => log::debug!("command ApplySettings from {source:?}"),
             other => log::debug!("command {other:?} from {source:?}"),
@@ -378,7 +550,27 @@ impl Engine {
             log::info!("command from {source:?} refused: {why}");
             return Vec::new();
         }
+        // Turning the blur off during a focus session. By hand (a
+        // shortcut, a shake, the menu or the panel) it asks first, once:
+        // while the question is up, more of the same don't ask again. From
+        // a command, a URL or a phone nobody is here to ask, so the
+        // session ends with the blur.
+        let turning_off = command == Command::Off || (command == Command::Toggle && self.enabled);
+        if turning_off && let Some(session) = &mut self.focus {
+            if matches!(source, Source::Hotkey | Source::Gesture | Source::Menu) {
+                if session.asking() {
+                    return Vec::new();
+                }
+                session.set_asking(true);
+                return vec![Action::AskEndFocus];
+            }
+            self.end_focus(crate::focus::Ended::TurnedOff);
+            self.suspensions.remove(&Suspension::Peek);
+            self.suspensions.remove(&Suspension::CornerPeek);
+            return vec![Action::FocusEnded(crate::focus::Ended::TurnedOff)];
+        }
         match command {
+            Command::Focus(op) => return self.handle_focus(op),
             Command::Lock => {
                 // The window in front, then the pinned ones.
                 let front = self.snapshot.focused_window().map(|w| (w.id, w.pid));
@@ -460,6 +652,22 @@ impl Engine {
             Command::ApplySettings(new) => {
                 let (mut settings, resolved) = *new;
                 let mut actions = Vec::new();
+                // Presenter Mode turning on ends a focus session first, so
+                // what it keeps from before is what was there before the
+                // session too.
+                if self.focus.is_some() && self.settings.presenter.before.is_none() && crate::presenter::on(&settings) {
+                    self.end_focus(crate::focus::Ended::Stopped);
+                    actions.push(Action::FocusEnded(crate::focus::Ended::Stopped));
+                }
+                // The look changed during a session (a slider, another
+                // look): the person took over, so theirs shows from now on.
+                if let Some(session) = &mut self.focus
+                    && session.look().is_some()
+                    && !crate::looks::Look::capture(String::new(), &self.settings).matches(&settings)
+                {
+                    log::info!("focus: the look was changed; showing it for the rest of the session");
+                    session.drop_look();
+                }
                 if resolved.hotkeys != self.resolved.hotkeys {
                     actions.push(Action::RegisterHotkeys(resolved.hotkeys.clone()));
                 }
@@ -494,6 +702,7 @@ impl Engine {
                 }
                 self.settings = settings;
                 self.resolved = resolved;
+                self.redraw_focus_look();
                 return actions;
             }
             // Peeking only makes sense while the blur is on, and never
@@ -550,6 +759,7 @@ impl Engine {
             return Vec::new();
         }
         self.settings.rules.ignored_apps.push(id);
+        self.redraw_focus_look();
         vec![Action::PersistIgnoredApps(self.settings.rules.ignored_apps.clone())]
     }
 
@@ -559,6 +769,7 @@ impl Engine {
         if self.settings.rules.ignored_apps.len() == before {
             return Vec::new();
         }
+        self.redraw_focus_look();
         vec![Action::PersistIgnoredApps(self.settings.rules.ignored_apps.clone())]
     }
 }
@@ -639,6 +850,316 @@ mod tests {
         let (r, _) = s.validate();
         e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
         assert_eq!(e.plan().effect, light);
+    }
+
+    mod focus_sessions {
+        use super::*;
+        use crate::focus::{Ended, Op};
+
+        const MIN: f64 = 60.0;
+
+        fn start(e: &mut Engine, minutes: u32) -> Vec<Action> {
+            e.handle(Command::Focus(Op::Start(minutes)), Source::Menu)
+        }
+
+        #[test]
+        fn starting_turns_the_blur_on_and_shows_the_time_left() {
+            let mut e = engine();
+            e.handle(Command::Off, Source::Menu);
+            e.tick(100.0);
+            assert_eq!(start(&mut e, 25), vec![Action::FocusStarted(25)]);
+            assert!(e.enabled() && e.plan().overlays[0].visible);
+            e.tick(100.0 + 7.0 * MIN);
+            let st = e.status();
+            assert_eq!(st.focus, Some(FocusStatus { minutes: 25, minutes_left: 18, seconds_left: 18 * 60, asking: false }));
+            assert_eq!(crate::status::describe(&st), "Focusing · 18 min left");
+            assert_eq!(crate::status::menu_text(&st).focusing.as_deref(), Some("Focusing · 18 min left"));
+            assert_eq!(crate::status::json(&st, e.settings())["focus"]["minutes_left"], 18);
+        }
+
+        #[test]
+        fn a_peek_in_progress_ends_when_a_session_starts() {
+            let mut e = engine();
+            e.handle(Command::Suspend(Suspension::Peek), Source::Gesture);
+            start(&mut e, 15);
+            assert!(e.plan().overlays[0].visible);
+        }
+
+        #[test]
+        fn ending_early_puts_back_how_the_blur_was() {
+            // Off before: off again after.
+            let mut e = engine();
+            e.handle(Command::Off, Source::Menu);
+            start(&mut e, 25);
+            assert_eq!(e.handle(Command::Focus(Op::Stop), Source::Menu), vec![Action::FocusEnded(Ended::Stopped)]);
+            assert!(!e.enabled());
+            assert_eq!(e.status().focus, None);
+            // On before: still on.
+            let mut e = engine();
+            start(&mut e, 25);
+            e.handle(Command::Focus(Op::Stop), Source::Cli);
+            assert!(e.enabled());
+            // Nothing to end.
+            assert!(e.handle(Command::Focus(Op::Stop), Source::Cli).is_empty());
+            assert_eq!(e.focus_refusal(Op::Stop), Some(crate::focus::NONE));
+        }
+
+        #[test]
+        fn starting_again_keeps_what_comes_back_at_the_end() {
+            let mut e = engine();
+            e.handle(Command::Off, Source::Menu);
+            e.tick(0.0);
+            start(&mut e, 15);
+            e.tick(10.0 * MIN);
+            assert_eq!(start(&mut e, 50), vec![Action::FocusStarted(50)]);
+            assert_eq!(e.status().focus.map(|f| f.minutes_left), Some(50), "the new length, from now");
+            e.tick(60.0 * MIN);
+            assert_eq!(e.take_actions(), vec![Action::FocusEnded(Ended::TimeUp { quiet: false })]);
+            assert!(!e.enabled(), "off, as before the first start");
+        }
+
+        #[test]
+        fn the_time_running_out_ends_it_with_the_sound_and_the_notification() {
+            let mut e = engine();
+            e.handle(Command::Off, Source::Menu);
+            e.tick(0.0);
+            start(&mut e, 1);
+            assert!(!e.tick(59.0), "not yet");
+            assert!(e.take_actions().is_empty());
+            assert!(e.tick(60.5), "draw again: the blur goes");
+            let actions = e.take_actions();
+            assert_eq!(actions, vec![Action::FocusEnded(Ended::TimeUp { quiet: false })]);
+            assert!(matches!(actions[0], Action::FocusEnded(end) if end.announced()));
+            assert!(!e.enabled() && !e.plan().overlays[0].visible);
+            assert!(e.take_actions().is_empty(), "said once");
+            assert!(!e.tick(200.0));
+        }
+
+        #[test]
+        fn the_end_comes_with_the_next_command_if_nobody_asked_for_it() {
+            let mut e = engine();
+            e.tick(0.0);
+            start(&mut e, 1);
+            e.tick(61.0);
+            // A command arrives before the adapter took the actions.
+            let actions = e.handle(Command::Suspend(Suspension::FileDrag), Source::System);
+            assert_eq!(actions, vec![Action::FocusEnded(Ended::TimeUp { quiet: false })]);
+        }
+
+        #[test]
+        fn a_session_that_ends_while_asleep_ends_quietly_on_waking() {
+            let mut e = engine();
+            e.handle(Command::Off, Source::Menu);
+            e.tick(0.0);
+            start(&mut e, 25);
+            // The Mac sleeps ten minutes in, and wakes two hours later: the
+            // clock counts the sleep, so the session is over by then.
+            e.tick(10.0 * MIN);
+            e.handle(Command::Suspend(Suspension::Sleep), Source::System);
+            e.tick(130.0 * MIN);
+            let actions = e.handle(Command::Resume(Suspension::Sleep), Source::System);
+            assert_eq!(actions, vec![Action::FocusEnded(Ended::TimeUp { quiet: true })]);
+            assert!(!matches!(actions[0], Action::FocusEnded(end) if end.announced()), "no sound, no notification");
+            assert!(!e.enabled(), "back to how it was");
+            assert_eq!(e.status().focus, None);
+        }
+
+        #[test]
+        fn a_session_still_running_after_sleep_goes_on() {
+            let mut e = engine();
+            e.tick(0.0);
+            start(&mut e, 50);
+            e.handle(Command::Suspend(Suspension::Sleep), Source::System);
+            e.tick(20.0 * MIN);
+            assert!(e.handle(Command::Resume(Suspension::Sleep), Source::System).is_empty());
+            assert_eq!(e.status().focus.map(|f| f.minutes_left), Some(30), "sleep counted");
+        }
+
+        #[test]
+        fn an_end_noticed_late_or_switched_out_is_quiet() {
+            let mut e = engine();
+            e.tick(0.0);
+            start(&mut e, 1);
+            e.tick(60.0 + crate::focus::LATE + 1.0);
+            assert_eq!(e.take_actions(), vec![Action::FocusEnded(Ended::TimeUp { quiet: true })]);
+
+            let mut e = engine();
+            e.tick(0.0);
+            start(&mut e, 1);
+            e.handle(Command::Suspend(Suspension::SessionInactive), Source::System);
+            e.tick(61.0);
+            assert_eq!(e.take_actions(), vec![Action::FocusEnded(Ended::TimeUp { quiet: true })]);
+        }
+
+        /// The engine with a saved look "Deep" (blur 90) and a weaker
+        /// look in use (blur 20); `[focus] look` names "Deep".
+        fn engine_with_a_focus_look() -> Engine {
+            let mut e = engine();
+            let mut s = e.settings().clone();
+            s.effect.blur = 90;
+            crate::looks::run(&mut s, &crate::looks::Op::Save("Deep".into())).unwrap();
+            s.effect.blur = 20;
+            s.focus.look = "Deep".into();
+            let (r, _) = s.validate();
+            e.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile);
+            e
+        }
+
+        #[test]
+        fn the_session_look_is_drawn_and_never_saved_and_the_look_before_comes_back() {
+            let mut e = engine_with_a_focus_look();
+            let before = e.settings().clone();
+            let own = e.plan().effect;
+            e.tick(0.0);
+            start(&mut e, 25);
+            let during = e.plan().effect;
+            assert!(during.blur_radius > own.blur_radius, "Deep is drawn");
+            assert_eq!(e.drawn_settings().effect.blur, 90);
+            assert_eq!(e.settings(), &before, "the settings (and so the file) keep the person's own look");
+            assert_eq!(e.status().look, None, "the looks menu shows the person's look, not the session's");
+            // Ignoring an app during the session keeps the session's look.
+            e.handle(Command::IgnoreApp("com.example.other".into()), Source::Menu);
+            assert_eq!(e.plan().effect, during);
+            // The time runs out: the look from before comes back.
+            e.tick(25.0 * MIN);
+            assert_eq!(e.plan().effect, own);
+            assert_eq!(e.drawn_settings(), e.settings());
+        }
+
+        #[test]
+        fn ending_early_also_puts_the_look_back() {
+            let mut e = engine_with_a_focus_look();
+            let own = e.plan().effect;
+            start(&mut e, 25);
+            assert_ne!(e.plan().effect, own);
+            e.handle(Command::Focus(Op::Stop), Source::Menu);
+            assert_eq!(e.plan().effect, own);
+        }
+
+        #[test]
+        fn changing_the_look_during_a_session_shows_the_change() {
+            let mut e = engine_with_a_focus_look();
+            start(&mut e, 25);
+            let mut s = e.settings().clone();
+            s.effect.blur = 40;
+            let (r, _) = s.validate();
+            e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+            assert_eq!(e.drawn_settings().effect.blur, 40, "the person took over");
+            assert!(e.status().focus.is_some(), "the session goes on");
+            // A change that isn't to the look keeps the session's look.
+            let mut e = engine_with_a_focus_look();
+            start(&mut e, 25);
+            let mut s = e.settings().clone();
+            s.gestures.sensitivity = 7;
+            let (r, _) = s.validate();
+            e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+            assert_eq!(e.drawn_settings().effect.blur, 90);
+        }
+
+        #[test]
+        fn a_missing_focus_look_draws_the_look_in_use() {
+            let mut e = engine_with_a_focus_look();
+            let mut s = e.settings().clone();
+            s.focus.look = "Gone".into();
+            let (r, _) = s.validate();
+            e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+            let own = e.plan().effect;
+            start(&mut e, 25);
+            assert_eq!(e.plan().effect, own);
+        }
+
+        #[test]
+        fn turning_the_blur_off_by_hand_asks_once() {
+            let mut e = engine();
+            start(&mut e, 25);
+            for source in [Source::Hotkey, Source::Gesture, Source::Menu] {
+                assert_eq!(e.handle(Command::Toggle, source), vec![Action::AskEndFocus], "{source:?} asks");
+                assert!(e.handle(Command::Toggle, source).is_empty(), "while asking, not again");
+                assert!(e.handle(Command::Off, Source::Menu).is_empty());
+                assert!(e.enabled() && e.status().focus.is_some_and(|f| f.asking));
+                // Keep Focusing.
+                assert!(e.handle(Command::Focus(Op::Answer(false)), Source::Menu).is_empty());
+                assert!(e.enabled() && e.status().focus.is_some_and(|f| !f.asking));
+            }
+            // End Session: the session ends and the blur goes off, which is
+            // what was asked, without the sound.
+            e.handle(Command::Off, Source::Hotkey);
+            let actions = e.handle(Command::Focus(Op::Answer(true)), Source::Menu);
+            assert_eq!(actions, vec![Action::FocusEnded(Ended::TurnedOff)]);
+            assert!(!e.enabled() && e.status().focus.is_none());
+            // An answer with no session changes nothing.
+            assert!(e.handle(Command::Focus(Op::Answer(true)), Source::Menu).is_empty());
+        }
+
+        #[test]
+        fn turning_the_blur_off_from_afar_ends_the_session() {
+            for source in [Source::Cli, Source::Url, Source::Phone] {
+                let mut e = engine();
+                start(&mut e, 25);
+                assert_eq!(e.handle(Command::Off, source), vec![Action::FocusEnded(Ended::TurnedOff)], "{source:?}");
+                assert!(!e.enabled());
+            }
+        }
+
+        #[test]
+        fn turning_the_blur_on_or_peeking_doesnt_ask() {
+            let mut e = engine();
+            start(&mut e, 25);
+            assert!(e.handle(Command::On, Source::Hotkey).is_empty());
+            assert!(e.handle(Command::Suspend(Suspension::Peek), Source::Gesture).is_empty());
+            assert!(!e.plan().overlays[0].visible, "peeking is fine during a session");
+        }
+
+        #[test]
+        fn no_session_while_presenting_and_presenting_ends_one() {
+            let mut e = engine();
+            e.handle(Command::Off, Source::Menu);
+            start(&mut e, 25);
+            let mut s = e.settings().clone();
+            crate::presenter::start(&mut s, e.enabled());
+            let (r, _) = s.validate();
+            let actions = e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+            assert_eq!(actions, vec![Action::FocusEnded(Ended::Stopped), Action::Presenting(true)]);
+            assert_eq!(e.settings().presenter.before.as_ref().map(|b| b.enabled), Some(false), "off, from before the session");
+            assert_eq!(e.focus_refusal(Op::Start(25)), Some(crate::focus::PRESENTING));
+            assert!(start(&mut e, 25).is_empty());
+            assert!(e.status().focus.is_none());
+            assert!(!crate::status::menu_text(&e.status()).focus_enabled);
+        }
+
+        #[test]
+        fn a_guest_lock_holds_the_session_and_its_end_is_quiet() {
+            let mut e = engine();
+            e.allow_guest_lock();
+            e.handle(Command::Off, Source::Menu);
+            e.tick(0.0);
+            start(&mut e, 1);
+            e.handle(Command::Lock, Source::Hotkey);
+            assert!(e.status().locked);
+            assert!(e.handle(Command::Focus(Op::Stop), Source::Menu).is_empty(), "refused during a lock");
+            assert!(e.handle(Command::Focus(Op::Start(50)), Source::Phone).is_empty());
+            assert_eq!(e.focus_refusal(Op::Start(5)), Some(crate::lock::REFUSAL));
+            e.tick(61.0);
+            assert_eq!(e.take_actions(), vec![Action::FocusEnded(Ended::TimeUp { quiet: true })]);
+            assert!(e.plan().overlays[0].visible, "the lock still covers");
+        }
+
+        #[test]
+        fn under_the_curtain_a_session_starts_and_carries_on_after() {
+            let mut e = engine();
+            e.handle(Command::Curtain(Switch::On), Source::Hotkey);
+            assert_eq!(start(&mut e, 25), vec![Action::FocusStarted(25)]);
+            e.handle(Command::Curtain(Switch::Off), Source::Hotkey);
+            assert!(e.status().focus.is_some() && e.enabled());
+        }
+
+        #[test]
+        fn a_new_engine_has_no_session() {
+            // Nothing about a session is saved: a restart starts with none.
+            let s = Settings::default();
+            let (r, _) = s.clone().validate();
+            assert!(Engine::new(s, r).status().focus.is_none());
+        }
     }
 
     #[test]
