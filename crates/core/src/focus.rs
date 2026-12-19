@@ -153,8 +153,11 @@ impl Session {
         self.asking = asking;
     }
 
+    /// To the millisecond: `ends` is `now` plus whole minutes, and the sum
+    /// can come back a hair over (60.00000000000001 s), which would read
+    /// as a minute more than the session has.
     pub fn seconds_left(&self, now: f64) -> f64 {
-        (self.ends - now).max(0.0)
+        ((self.ends - now) * 1000.0).round().max(0.0) / 1000.0
     }
 
     /// Whole minutes left, rounded up: "1 min left" until the very end.
@@ -289,6 +292,12 @@ mod tests {
         assert_eq!(s.minutes_left(100.0 + 60.0 * 7.0 + 1.0), 18, "18 minutes and a bit: 18");
         assert_eq!(s.minutes_left(100.0 + 25.0 * 60.0 - 10.0), 1, "the last seconds still say 1 min");
         assert_eq!(label(s.minutes_left(100.0 + 25.0 * 60.0 - 10.0)), "Focusing · 1 min left");
+        // A start where `now + 60 - now` isn't exactly 60: still 1 min.
+        for start in [4.001, 4.004, 10.215, 12345.678] {
+            let s = Session::new(1, start, false, None);
+            assert_eq!(s.minutes_left(start), 1, "started at {start}");
+            assert_eq!(s.seconds_left(start), 60.0, "started at {start}");
+        }
         assert!((s.fraction_left(100.0 + 12.5 * 60.0) - 0.5).abs() < 1e-9);
         assert!(!s.over(100.0 + 25.0 * 60.0 - 0.01));
         assert!(s.over(100.0 + 25.0 * 60.0));
