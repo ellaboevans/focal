@@ -1,7 +1,8 @@
 # Security Policy
 
 Focal is a local macOS utility built on two promises: it needs **no permissions**
-by default (Guest Lock's Strict mode asks for Accessibility only when turned on), and it **stays off the network** apart from what you can see and turn
+by default (Guest Lock's Strict mode asks for Accessibility, and the experimental
+onlooker guard for the camera, each only when turned on), and it **stays off the network** apart from what you can see and turn
 off: one update check a day (ADR-036), and, only if you turn it on, a listener
 for phones you pair on your own network (ADR-037). No telemetry, analytics or
 licensing. Those promises are the security model. Anything that breaks them is a
@@ -15,6 +16,12 @@ Please treat these as security reports, not ordinary bugs:
   Accessibility, Automation, …) without the user opting in and being told why.
 - Any network connection made by the app or one of its dependencies, other than
   the update check and the phone remote.
+- The onlooker guard (experimental, ADR-044): any way to turn the camera on
+  without the user turning the guard on at the Mac (a `focal://` link or a phone
+  must not), to use any camera but the Mac's built-in one, to keep it on while
+  the guard is off or the screen is asleep or locked, or to get a frame, or a
+  count of faces, out of Focal: onto disk, into the log, over the network or the
+  phone remote.
 - The phone remote (More settings › Phone on macOS, Settings › Phone on
   Windows): any way to send it a command or read
   its replies without a phone the user allowed, to reach it from outside the

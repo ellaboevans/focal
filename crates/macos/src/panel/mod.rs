@@ -35,10 +35,12 @@ use crate::{app, keycodes};
 
 mod ax;
 mod focus;
+mod note;
 mod more;
 mod strip;
 pub use ax::{announce, spoken_shortcut};
 pub use focus::{FocusCard, Kind as FocusCardKind, Pressed as FocusPressed, lengths_menu as focus_lengths_menu};
+pub use note::CurtainNote;
 pub use strip::{Strip as AppStrip, StripEntry};
 pub use more::{Field, app_name, apply as apply_field, reset as reset_card, running_apps, set_shortcut, swatch_name};
 
@@ -219,6 +221,8 @@ pub struct PanelState {
     pub focus: Option<u32>,
     /// A session can start: not during a lock or while presenting.
     pub focus_enabled: bool,
+    /// The onlooker guard (ADR-044): what it is doing, or why not.
+    pub onlooker: focal_core::onlooker::State,
 }
 
 /// A connected screen, as the Screens card lists it.
@@ -2184,6 +2188,7 @@ impl Panel {
                 &state.looks,
                 (&state.hidden, state.hidden_outlines),
                 state.capture,
+                state.onlooker,
                 look,
                 &p,
             );

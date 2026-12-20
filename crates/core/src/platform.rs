@@ -21,6 +21,10 @@ pub const NO_TRANSPARENCY_SETTING: &str = "a desktop setting";
 /// ("exclude from capture"). Linux has none.
 pub const CAPTURE_EXCLUSION: bool = cfg!(any(target_os = "macos", windows));
 
+/// Whether the onlooker guard (ADR-044) is built here: the Mac only, so
+/// far. Elsewhere `[experimental] onlooker_guard` stays off.
+pub const ONLOOKER_GUARD: bool = cfg!(target_os = "macos");
+
 /// What identifies an app in the settings file and commands: macOS bundle
 /// IDs (`com.apple.Safari`); on Windows the program's file name
 /// (`chrome.exe`), which survives updates into new versioned folders; on

@@ -175,7 +175,9 @@ pub fn allowed(request: &Request) -> bool {
                 | Command::Curtain(_)
                 | Command::CheckForUpdates
         ),
-        Request::Edit(e) => !matches!(e, Edit::PhoneRemote(_)),
+        // Not the onlooker guard either: it turns the camera on, which is
+        // done at the Mac (ADR-044).
+        Request::Edit(e) => !matches!(e, Edit::PhoneRemote(_) | Edit::OnlookerGuard(_)),
         // Hidden parts are drawn, listed and removed at the computer: a
         // phone has no business with what its owner keeps out of sight.
         Request::Hidden(_) => false,

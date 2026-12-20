@@ -86,6 +86,11 @@ pub struct Status {
     pub capture: crate::plan::Capture,
     /// A focus session is on (ADR-043).
     pub focus: Option<FocusStatus>,
+    /// The onlooker guard (ADR-044): what it is doing, or why not.
+    pub onlooker: crate::onlooker::State,
+    /// The curtain is up because the guard saw a second face (not the
+    /// owner's own Hide Everything).
+    pub curtain_by_guard: bool,
 }
 
 /// A focus session, as the menu, the panel and `focal status` show it.
@@ -139,6 +144,15 @@ pub struct Engine {
     lock_leaving: Vec<i32>,
     /// A focus session (ADR-043). Never saved.
     focus: Option<crate::focus::Session>,
+    /// The onlooker guard's count over time (ADR-044). Never saved.
+    guard: crate::onlooker::Guard,
+    /// What the adapter knows about camera access, power and the lid.
+    guard_conditions: crate::onlooker::Conditions,
+    /// The curtain is up because the guard put it up: the guard takes it
+    /// down when only one face is left, and the owner's shortcut takes it
+    /// down and rests the guard. The owner's own curtain is never the
+    /// guard's to lift.
+    curtain_by_guard: bool,
     /// During a session with a look: the settings with that look on them,
     /// for drawing only (`plan`). `settings` stays the person's own, so
     /// nothing about the session is written.
@@ -171,6 +185,9 @@ impl Engine {
             lock_controls: Vec::new(),
             lock_leaving: Vec::new(),
             focus: None,
+            guard: Default::default(),
+            guard_conditions: Default::default(),
+            curtain_by_guard: false,
             drawn: None,
             pending: Vec::new(),
         }
@@ -257,6 +274,107 @@ impl Engine {
             redraw = true;
         }
         redraw
+    }
+
+    /// What the adapter knows about camera access, power and the lid, for
+    /// the onlooker guard (`onlooker_state`).
+    pub fn set_onlooker_conditions(&mut self, c: crate::onlooker::Conditions) {
+        if c != self.guard_conditions {
+            log::info!("onlooker guard: {c:?}");
+        }
+        self.guard_conditions = c;
+    }
+
+    /// What the onlooker guard is doing, or why not. The camera runs only
+    /// in `Watching` and `Raised` (`State::camera`).
+    pub fn onlooker_state(&self) -> crate::onlooker::State {
+        use crate::onlooker::{Access, State};
+        if !crate::platform::ONLOOKER_GUARD {
+            return State::Unavailable;
+        }
+        if !self.settings.experimental.onlooker_guard {
+            return State::Off;
+        }
+        let c = self.guard_conditions;
+        match c.access {
+            Access::NotAsked => return State::Asking,
+            Access::Denied => return State::NoAccess,
+            Access::Granted => {}
+        }
+        if !c.lid_open || self.suspensions.iter().any(|s| matches!(s, Suspension::Sleep | Suspension::SessionInactive)) {
+            return State::Asleep;
+        }
+        if self.settings.onlooker_guard.battery_only && c.on_battery != Some(true) {
+            return State::OnPower;
+        }
+        if self.lock.locked() || (self.curtain && !self.curtain_by_guard) {
+            return State::Covered;
+        }
+        if let Some(left) = self.guard.paused(self.now) {
+            return State::Paused(left);
+        }
+        if self.curtain_by_guard { State::Raised } else { State::Watching }
+    }
+
+    /// Whether the curtain is up because the guard saw a second face.
+    pub fn curtain_by_guard(&self) -> bool {
+        self.curtain_by_guard
+    }
+
+    /// A frame's faces from the guard's camera, at `now` (the adapter's
+    /// clock). Frames that arrive after the camera was meant to stop are
+    /// ignored. Never a `Command`: commands are logged, and nothing about a
+    /// frame is (ADR-044).
+    pub fn onlooker_frame(&mut self, faces: &[crate::onlooker::Face], now: f64) -> Vec<Action> {
+        use crate::onlooker::Decision;
+        self.tick(now);
+        let mut actions = std::mem::take(&mut self.pending);
+        if !self.onlooker_state().camera() {
+            return actions;
+        }
+        match self.guard.frame(faces, now, &self.settings.onlooker_guard) {
+            Some(Decision::Raise) if !self.curtain && !self.lock.locked() => {
+                self.curtain = true;
+                self.curtain_by_guard = true;
+                self.suspensions.remove(&Suspension::Peek);
+                self.suspensions.remove(&Suspension::CornerPeek);
+                log::info!("onlooker guard: a second face; everything is hidden");
+                actions.push(Action::Curtain(true));
+            }
+            Some(Decision::Raise) => self.guard.not_raised(),
+            Some(Decision::Lift) if self.curtain && self.curtain_by_guard => {
+                self.curtain = false;
+                self.curtain_by_guard = false;
+                log::info!("onlooker guard: one face again; everything shows");
+                actions.push(Action::Curtain(false));
+            }
+            _ => {}
+        }
+        actions
+    }
+
+    /// The adapter stopped the guard's camera. Its count starts again when
+    /// the camera is back. While asleep a curtain it put up stays up (the
+    /// Mac wakes into it, and frames take it down); for any other reason
+    /// (turned off, on power with "only on battery", no camera access) it
+    /// can't tell when to take it down, so it does now.
+    pub fn onlooker_camera_stopped(&mut self) -> Vec<Action> {
+        self.guard.camera_stopped();
+        if self.curtain_by_guard && self.onlooker_state() != crate::onlooker::State::Asleep {
+            return self.lift_guard_curtain();
+        }
+        Vec::new()
+    }
+
+    fn lift_guard_curtain(&mut self) -> Vec<Action> {
+        self.guard.not_raised();
+        if !(self.curtain && self.curtain_by_guard) {
+            return Vec::new();
+        }
+        self.curtain = false;
+        self.curtain_by_guard = false;
+        log::info!("onlooker guard: stopped watching; everything shows");
+        vec![Action::Curtain(false)]
     }
 
     /// What `tick` found to do since the last `handle`.
@@ -520,6 +638,8 @@ impl Engine {
             displays: self.snapshot.displays.clone(),
             active_display: self.snapshot.focused_window().and_then(|w| self.snapshot.display_of(w)),
             capture: self.capture(),
+            onlooker: self.onlooker_state(),
+            curtain_by_guard: self.curtain && self.curtain_by_guard,
             focus: self.focus.as_ref().map(|f| FocusStatus {
                 minutes: f.minutes(),
                 minutes_left: f.minutes_left(self.now),
@@ -595,12 +715,27 @@ impl Engine {
             Command::OwnerSignedIn => return self.lock.owner_signed_in().map(Action::LockEnded).into_iter().collect(),
             Command::Curtain(switch) => {
                 let up = switch.resolve(self.curtain);
+                // Asked to keep the guard's curtain up: it is the owner's
+                // now, and the guard won't take it down.
+                if up && self.curtain && self.curtain_by_guard {
+                    self.curtain_by_guard = false;
+                    self.guard.not_raised();
+                    log::info!("privacy curtain: kept up by the owner");
+                    return Vec::new();
+                }
                 // A lock refuses the command before this (`check_command`),
                 // and covers what it should already.
                 if up == self.curtain || (up && self.lock.locked()) {
                     return Vec::new();
                 }
                 self.curtain = up;
+                // The owner took the guard's curtain down (the shortcut, the
+                // menu, a command): the guard rests a minute.
+                if !up && self.curtain_by_guard {
+                    self.curtain_by_guard = false;
+                    self.guard.owner_lifted(self.now);
+                    log::info!("onlooker guard: the owner showed the screen; resting {} s", crate::onlooker::PAUSE_AFTER_OWNER);
+                }
                 log::info!("privacy curtain {}", if up { "up" } else { "down" });
                 // Nothing to peek behind, and none left over for after.
                 self.suspensions.remove(&Suspension::Peek);
@@ -667,6 +802,12 @@ impl Engine {
                 {
                     log::info!("focus: the look was changed; showing it for the rest of the session");
                     session.drop_look();
+                }
+                // The guard turned off: forget what it learned, and take
+                // down a curtain it put up.
+                if self.settings.experimental.onlooker_guard && !settings.experimental.onlooker_guard {
+                    actions.extend(self.lift_guard_curtain());
+                    self.guard.reset();
                 }
                 if resolved.hotkeys != self.resolved.hotkeys {
                     actions.push(Action::RegisterHotkeys(resolved.hotkeys.clone()));
@@ -850,6 +991,180 @@ mod tests {
         let (r, _) = s.validate();
         e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
         assert_eq!(e.plan().effect, light);
+    }
+
+    #[cfg(target_os = "macos")]
+    mod onlooker_guard {
+        use super::*;
+        use crate::onlooker::{Access, Conditions, FPS, Face, PAUSE_AFTER_OWNER, State};
+
+        const DT: f64 = 1.0 / FPS;
+
+        fn face(x: f64, w: f64) -> Face {
+            Face { confidence: 0.9, yaw: Some(5.0), x, y: 0.3, w, h: w * 1.3 }
+        }
+        /// The owner, close, moving a little as people do.
+        fn owner(i: usize) -> Face {
+            face(0.40 + 0.012 * (i % 2) as f64, 0.20)
+        }
+        /// Someone over the shoulder.
+        fn other(i: usize) -> Face {
+            face(0.72 + 0.01 * ((i / 2) % 2) as f64, 0.11)
+        }
+
+        /// An engine with the guard on and camera access granted.
+        fn guarded() -> Engine {
+            let mut e = engine();
+            let mut s = e.settings().clone();
+            s.experimental.onlooker_guard = true;
+            let (r, _) = s.validate();
+            e.handle(Command::ApplySettings(Box::new((s, r))), Source::SettingsFile);
+            e.set_onlooker_conditions(Conditions { access: Access::Granted, ..Default::default() });
+            e
+        }
+
+        /// Frames `from..from+n`, each with these faces; every action.
+        fn frames(e: &mut Engine, from: usize, n: usize, faces: impl Fn(usize) -> Vec<Face>) -> Vec<(usize, Action)> {
+            (from..from + n).flat_map(|i| e.onlooker_frame(&faces(i), i as f64 * DT).into_iter().map(move |a| (i, a))).collect()
+        }
+
+        #[test]
+        fn off_by_default_and_frames_do_nothing() {
+            let mut e = engine();
+            assert_eq!(e.onlooker_state(), State::Off);
+            assert!(!e.onlooker_state().camera());
+            assert!(frames(&mut e, 0, 10, |i| vec![owner(i), other(i)]).is_empty());
+            assert!(!e.curtain());
+            let json = crate::status::json(&e.status(), e.settings());
+            assert_eq!(json["onlooker_guard"]["on"], false);
+            assert_eq!(json["onlooker_guard"]["state"], "off");
+        }
+
+        #[test]
+        fn a_second_face_hides_everything_and_its_going_shows_it_again() {
+            let mut e = guarded();
+            assert_eq!(e.onlooker_state(), State::Watching);
+            assert!(frames(&mut e, 0, 20, |i| vec![owner(i)]).is_empty());
+            assert_eq!(frames(&mut e, 20, 2, |i| vec![owner(i), other(i)]), vec![(21, Action::Curtain(true))]);
+            let st = e.status();
+            assert!(e.plan().curtain && st.curtain && st.curtain_by_guard);
+            assert_eq!(e.onlooker_state(), State::Raised);
+            assert_eq!(crate::status::describe(&st), "Everything is hidden: someone else is looking");
+            assert_eq!(crate::status::json(&st, e.settings())["onlooker_guard"]["curtain"], true);
+            assert!(frames(&mut e, 22, 30, |i| vec![owner(i), other(i)]).is_empty(), "stays up while they look");
+            // They go: 3 s with only the owner (9 frames), then it shows.
+            assert_eq!(frames(&mut e, 52, 12, |i| vec![owner(i)]), vec![(61, Action::Curtain(false))]);
+            assert!(!e.curtain() && !e.status().curtain_by_guard);
+            assert_eq!(e.onlooker_state(), State::Watching);
+        }
+
+        #[test]
+        fn the_owners_shortcut_shows_the_screen_and_rests_the_guard_a_minute() {
+            let mut e = guarded();
+            frames(&mut e, 0, 2, |i| vec![owner(i), other(i)]);
+            assert!(e.curtain_by_guard());
+            assert_eq!(e.handle(Command::Curtain(Switch::Toggle), Source::Hotkey), vec![Action::Curtain(false)]);
+            assert!(!e.curtain());
+            assert!(matches!(e.onlooker_state(), State::Paused(s) if (s - PAUSE_AFTER_OWNER).abs() < 1.0));
+            assert!(!e.onlooker_state().camera(), "the camera rests too");
+            assert_eq!(crate::status::json(&e.status(), e.settings())["onlooker_guard"]["state"], "paused");
+            // Frames still arriving while resting change nothing.
+            let rest = (PAUSE_AFTER_OWNER * FPS) as usize;
+            assert!(frames(&mut e, 2, rest - 4, |i| vec![owner(i), other(i)]).is_empty());
+            // After the minute it watches again.
+            e.tick((rest + 3) as f64 * DT);
+            assert_eq!(e.onlooker_state(), State::Watching);
+            assert_eq!(frames(&mut e, rest + 3, 2, |i| vec![owner(i), other(i)]), vec![(rest + 4, Action::Curtain(true))]);
+        }
+
+        #[test]
+        fn the_owners_own_curtain_is_never_the_guards_to_lift() {
+            let mut e = guarded();
+            e.handle(Command::Curtain(Switch::On), Source::Hotkey);
+            assert_eq!(e.onlooker_state(), State::Covered, "nothing to watch for: the camera is off");
+            assert!(frames(&mut e, 0, 30, |i| vec![owner(i)]).is_empty());
+            assert!(e.curtain() && !e.curtain_by_guard());
+            // The guard's curtain, kept up by the owner, becomes theirs.
+            let mut e = guarded();
+            frames(&mut e, 0, 2, |i| vec![owner(i), other(i)]);
+            assert!(e.handle(Command::Curtain(Switch::On), Source::Cli).is_empty());
+            assert!(e.curtain() && !e.curtain_by_guard());
+            assert!(frames(&mut e, 2, 30, |i| vec![owner(i)]).is_empty(), "stays up");
+            assert!(e.curtain());
+        }
+
+        #[test]
+        fn camera_access_is_asked_for_and_without_it_nothing_watches() {
+            let mut e = guarded();
+            e.set_onlooker_conditions(Conditions { access: Access::NotAsked, ..Default::default() });
+            assert_eq!(e.onlooker_state(), State::Asking);
+            assert!(frames(&mut e, 0, 5, |i| vec![owner(i), other(i)]).is_empty());
+            e.set_onlooker_conditions(Conditions { access: Access::Denied, ..Default::default() });
+            assert_eq!(e.onlooker_state(), State::NoAccess);
+            assert_eq!(crate::status::json(&e.status(), e.settings())["onlooker_guard"]["state"], "no-camera-access");
+        }
+
+        #[test]
+        fn asleep_locked_or_lid_closed_the_camera_stops_and_its_curtain_waits() {
+            let mut e = guarded();
+            frames(&mut e, 0, 2, |i| vec![owner(i), other(i)]);
+            e.handle(Command::Suspend(Suspension::Sleep), Source::System);
+            assert_eq!(e.onlooker_state(), State::Asleep);
+            assert!(e.onlooker_camera_stopped().is_empty(), "the Mac wakes into the curtain");
+            assert!(frames(&mut e, 2, 20, |i| vec![owner(i)]).is_empty(), "late frames are ignored");
+            e.handle(Command::Resume(Suspension::Sleep), Source::System);
+            assert_eq!(frames(&mut e, 100, 12, |i| vec![owner(i)]), vec![(109, Action::Curtain(false))]);
+            // The session switched out, or the lid closed: asleep too.
+            e.handle(Command::Suspend(Suspension::SessionInactive), Source::System);
+            assert_eq!(e.onlooker_state(), State::Asleep);
+            e.handle(Command::Resume(Suspension::SessionInactive), Source::System);
+            e.set_onlooker_conditions(Conditions { access: Access::Granted, lid_open: false, on_battery: None });
+            assert_eq!(e.onlooker_state(), State::Asleep);
+        }
+
+        #[test]
+        fn only_on_battery_waits_for_battery_and_unplugging_starts_it() {
+            let mut e = guarded();
+            let mut s = e.settings().clone();
+            s.onlooker_guard.battery_only = true;
+            let (r, _) = s.validate();
+            e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+            e.set_onlooker_conditions(Conditions { access: Access::Granted, on_battery: Some(true), lid_open: true });
+            assert_eq!(e.onlooker_state(), State::Watching);
+            frames(&mut e, 0, 2, |i| vec![owner(i), other(i)]);
+            // Plugged in while raised: the camera stops, and with it the
+            // guard's curtain (nothing would take it down otherwise).
+            e.set_onlooker_conditions(Conditions { access: Access::Granted, on_battery: Some(false), lid_open: true });
+            assert_eq!(e.onlooker_state(), State::OnPower);
+            assert_eq!(e.onlooker_camera_stopped(), vec![Action::Curtain(false)]);
+            assert!(!e.curtain());
+            // A Mac with no battery never watches with "only on battery".
+            e.set_onlooker_conditions(Conditions { access: Access::Granted, on_battery: None, lid_open: true });
+            assert_eq!(e.onlooker_state(), State::OnPower);
+        }
+
+        #[test]
+        fn turning_it_off_takes_its_curtain_down_and_forgets() {
+            let mut e = guarded();
+            frames(&mut e, 0, 2, |i| vec![owner(i), other(i)]);
+            let mut s = e.settings().clone();
+            s.experimental.onlooker_guard = false;
+            let (r, _) = s.validate();
+            let actions = e.handle(Command::ApplySettings(Box::new((s, r))), Source::Menu);
+            assert_eq!(actions, vec![Action::Curtain(false)]);
+            assert!(!e.curtain());
+            assert_eq!(e.onlooker_state(), State::Off);
+        }
+
+        #[test]
+        fn a_guest_lock_covers_enough_and_the_guard_waits() {
+            let mut e = guarded();
+            e.allow_guest_lock();
+            e.handle(Command::Lock, Source::Hotkey);
+            assert_eq!(e.onlooker_state(), State::Covered);
+            assert!(frames(&mut e, 0, 10, |i| vec![owner(i), other(i)]).is_empty());
+            assert!(!e.status().curtain);
+        }
     }
 
     mod focus_sessions {

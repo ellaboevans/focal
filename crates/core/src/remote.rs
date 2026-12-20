@@ -67,6 +67,10 @@ pub enum Edit {
     /// Show the blur in screenshots, recordings and screen shares (on), or
     /// keep it out of them (ADR-027).
     ShowInCaptures(Switch),
+    /// The onlooker guard (ADR-044, experimental): watch the camera and
+    /// hide everything while a second face is in view. Never turned on by a
+    /// link or a phone (`onlooker::refusal`).
+    OnlookerGuard(Switch),
 }
 
 /// What the adapter remembers to turn a switch back on: the last gradient
@@ -86,6 +90,13 @@ impl Edit {
                 return Err(NO_CAPTURE_EXCLUSION.into());
             }
             s.displays.show_in_captures = sw.resolve(s.displays.show_in_captures);
+            return Ok(());
+        }
+        if let Edit::OnlookerGuard(sw) = self {
+            if !crate::platform::ONLOOKER_GUARD {
+                return Err(crate::onlooker::NOT_HERE.into());
+            }
+            s.experimental.onlooker_guard = sw.resolve(s.experimental.onlooker_guard);
             return Ok(());
         }
         if let Edit::Screen(which, sw) = self {
@@ -134,7 +145,7 @@ impl Edit {
             Edit::CheckForUpdates(sw) => s.general.check_for_updates = sw.resolve(s.general.check_for_updates),
             Edit::PhoneRemote(sw) => s.general.phone_remote = sw.resolve(s.general.phone_remote),
             Edit::BlurOn(b) => s.displays.blur_on = *b,
-            Edit::Screen(..) | Edit::ShowInCaptures(_) => unreachable!("handled above"),
+            Edit::Screen(..) | Edit::ShowInCaptures(_) | Edit::OnlookerGuard(_) => unreachable!("handled above"),
         }
         Ok(())
     }
@@ -219,6 +230,9 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ["capture", "hide" | "off"] => Request::Edit(Edit::ShowInCaptures(Switch::Off)),
         ["capture", "toggle"] => Request::Edit(Edit::ShowInCaptures(Switch::Toggle)),
         ["capture", ..] => return Err("use \"focal capture show\", \"hide\" or \"toggle\"".into()),
+        // The onlooker guard (experimental): on its own, a switch.
+        ["guard"] => Request::Edit(Edit::OnlookerGuard(Switch::Toggle)),
+        ["guard", s] => Request::Edit(Edit::OnlookerGuard(switch(s)?)),
         // A screen's name keeps its case for the reply; matching ignores it.
         ["screen", _, s] => Request::Edit(Edit::Screen(parts[1].to_string(), switch(s)?)),
         ["quit"] => Request::Command(Command::Quit),
@@ -542,6 +556,10 @@ pub const HELP: &str = help!(
   hidden list                the hidden parts, as JSON: each one's app and
                              box, nothing else
   hidden clear [bundle-id]   remove every hidden part, or one app's
+  guard on|off|toggle        experimental: watch the built-in camera and
+                             hide everything while a second face is in
+                             view (asks for camera access; frames are
+                             never stored, sent or logged)
 "
 );
 

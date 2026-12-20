@@ -91,6 +91,7 @@ $icon_key
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSBackgroundOnly</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSCameraUsageDescription</key><string>Focal uses the camera only if you turn on the experimental onlooker guard. It looks for a second face so it can hide your screen. Frames are looked at on this Mac, in memory, and are never stored, sent or logged.</string>
 $update_keys
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>io.github.ellaboevans.focal</string>
@@ -125,9 +126,11 @@ if [ -z "$identity" ]; then
   identity="-"
   printf 'No signing identity found: signing ad hoc, so Launch at Login may need re-approving after each update.\n' >&2
 fi
-# The hardened runtime is required for notarization, and Focal needs none of
-# the exceptions it can grant (it only receives Apple Events, for focal://
-# links). Release builds also get a secure timestamp, which needs the network.
+# The hardened runtime is required for notarization. Focal needs one of the
+# exceptions it can grant: the camera, for the experimental onlooker guard
+# (ADR-044; packaging/macos/Focal.entitlements). macOS still asks the owner,
+# and only when the guard is turned on. Release builds also get a secure
+# timestamp, which needs the network.
 timestamp=""
 [ "${FOCAL_RELEASE:-}" = 1 ] && timestamp="--timestamp"
 sign() {
@@ -142,5 +145,5 @@ if [ -d "$framework" ]; then
   sign "$framework/Versions/B/Updater.app"
   sign "$framework"
 fi
-sign "$app"
+sign --entitlements packaging/macos/Focal.entitlements "$app"
 printf 'Built %s (signed by %s)\n' "$app" "$identity"
