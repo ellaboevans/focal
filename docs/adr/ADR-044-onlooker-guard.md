@@ -1,6 +1,6 @@
 # ADR-044: An experimental onlooker guard, from the built-in camera
 
-- **Status**: Proposed. Experimental (ADR-030), macOS only, off by default. Spike S13 passed for cost and for one person at a desk; the second-person cases are for the owner's test with the test build (`docs/onlooker-guard-research.md`).
+- **Status**: Proposed. Experimental (ADR-030), macOS and Windows, off by default. Spike S13 passed for cost and for one person at a desk; the second-person cases are for the owner's test with the test build (`docs/onlooker-guard-research.md`).
 - **Date**: 2026-12-20
 
 ## Context
@@ -66,7 +66,21 @@ Option 1, as an experiment.
   - Someone walking past who looks at the screen counts.
   - In the dark, Vision may find fewer faces: darkened frames lost none in S13, but a real dark room (noise, the camera raising its gain) is still to be tried.
 - **Focal now asks for a second permission.** SECURITY.md and the privacy notes in README and the guide say what it is for.
-- **Windows:** not built. A file shared with a Mac may say `onlooker_guard = true`; Windows logs a warning and leaves it off, and `focal guard` there says it's only on the Mac.
+- **Windows** (built after spike S14, `spikes/onlooker-guard-windows/RESULT.md`):
+  - **The camera:** `Windows.Media.Capture` on a thread of Focal's own, with exclusive control so it can choose the smallest format at least 640 wide (640×360 at 15 fps on the test laptop). If a call already has the camera, the guard shares it, read only, at the call's format.
+  - **Face detection:** `FaceDetector` on at most 3 frames a second, from a `Realtime` frame reader. It reports boxes only, with no confidence and no yaw. Faces reach the core with confidence 1 and no yaw, so every face in view counts and "only faces looking at the screen" has no effect there; Settings says so.
+  - **Access:** there's no prompt for a desktop app. Windows' camera privacy settings decide, read from the consent store. If the camera is refused, the guard shows "No camera access" and a tray notification says where to allow it.
+  - **When the camera is off:** the screen asleep (`GUID_CONSOLE_DISPLAY_STATE`), the lid closed (`GUID_LIDSWITCH_STATE_CHANGE`), or the session locked, all folded into `Conditions::lid_open`; sleep (#98); and the same cases as the Mac.
+  - **Shown:**
+    - The note on the curtain is a small topmost window on each screen. The curtain goes directly below it rather than to the top, so other apps' topmost windows can't make it blink.
+    - The tray menu shows the guard's state; choosing it turns the guard off.
+    - Settings › Experimental has the switch, the frames, the seconds and "Only on battery power".
+  - **Windows 11's own onlooker detection** (`HumanPresenceSensorReading.OnlookerPresence`) needs a presence sensor. The test laptop has none, so it isn't used yet; where it can be read, it should be preferred.
+  - **Tested by hand** on Windows 11 26H2, Core Ultra 7 255H:
+    - A second person raised the curtain 8 times, and it came down again each time.
+    - Win+L turned the camera off within 0.6 s, and signing in turned it back on.
+    - Hide Everything's shortcut showed the screen and rested the guard with the camera off.
+    - The tray menu item turned the guard off.
 
 ## Revisit when
 - The owner's test with a second person shows false alarms or misses (then tune `LOOKING_YAW`, `STILL`, the defaults, or drop the feature: option 4).

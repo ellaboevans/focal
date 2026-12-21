@@ -73,24 +73,21 @@ pub fn show(instance: HINSTANCE, screens: &[Screen], dark: bool) {
         made.push(Note { hwnd, scale: s.scale, dark });
     }
     NOTES.with_borrow_mut(|n| *n = made);
-    for hwnd in hwnds() {
+    // In front of everything once; from then on the curtain goes below the
+    // lowest note (`overlay::set_above_curtain`), so nothing of Focal's
+    // covers it and it isn't raised again: no blinking.
+    let notes = hwnds();
+    for hwnd in &notes {
         unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(*hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
     }
-    raise();
-}
-
-/// Back in front of the curtain, which was just placed topmost.
-pub fn raise() {
-    for hwnd in hwnds() {
-        unsafe {
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
-    }
+    // The first raised is the lowest.
+    crate::overlay::set_above_curtain(notes.first().copied());
 }
 
 pub fn hide() {
+    crate::overlay::set_above_curtain(None);
     for n in NOTES.with_borrow_mut(std::mem::take) {
         unsafe {
             let _ = DestroyWindow(n.hwnd);

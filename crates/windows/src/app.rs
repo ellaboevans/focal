@@ -1296,10 +1296,6 @@ impl Controller {
             let mask = plan.overlays.iter().find(|o| o.display == d.display).map_or(&[][..], |o| o.mask.as_slice());
             d.draw(now, &plan.effect, self.accent, mask, reveal, reorder, &between);
         }
-        // The guard's note stays in front of the curtain.
-        if plan.curtain && curtain_note::is_shown() {
-            curtain_note::raise();
-        }
         if let (Some(below), Some(strip)) = (self.strip_below, &mut self.strip)
             && !strip.place(below)
         {

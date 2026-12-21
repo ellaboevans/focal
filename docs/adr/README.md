@@ -52,7 +52,7 @@ ADRs start as **Proposed** and move to **Accepted** once the Phase 0 spikes (see
 | 041 | Saved looks, named sets of the look settings | Product | — | Proposed |
 | 042 | Hide part of a window | Product | — | Proposed |
 | 043 | Focus sessions, the blur on for a set time | Product | — | Proposed (amends 038: its time limit counts sleep) |
-| 044 | An experimental onlooker guard, from the built-in camera | Product / privacy | S13 (onlooker-guard) | Proposed (experimental, ADR-030; macOS) |
+| 044 | An experimental onlooker guard, from the built-in camera | Product / privacy | S13 (onlooker-guard), S14 (onlooker-guard-windows) | Proposed (experimental, ADR-030; macOS and Windows) |
 
 ## Decision map (how the ADRs relate)
 - **Foundation**: 001 → 002 → 019.

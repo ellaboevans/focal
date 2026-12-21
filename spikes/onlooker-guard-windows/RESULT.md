@@ -69,8 +69,13 @@
   - **sleep:** the PBT messages, which Focal hears on Modern Standby since #98
   - **"only on battery":** `GetSystemPowerStatus`
 
+## With a second person (the built guard, 2026-12-21)
+- A second person looking over the shoulder raised the curtain 8 times in two runs. It came down 3.6–21 s later, each time once only one face was left.
+- No false second face was logged with one person.
+- This doesn't cover walking past, a profile, an angle or glasses.
+
 ## Still to test
-- A second person: over the shoulder, walking past, in profile, at an angle, glasses.
+- A second person walking past, in profile, at an angle, or with glasses.
 - A dark room.
 - A picture on the wall.
 - Sharing the camera with a call (`--shared`).
