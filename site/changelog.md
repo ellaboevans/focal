@@ -2,8 +2,36 @@
 
 > What's new in each version of Focal, newest first. The page: https://tryfocal.elabo.me/changelog
 
-The current version is 1.9.0. From 1.5.0, Focal updates itself:
+The current version is 1.10.0. From 1.5.0, Focal updates itself:
 choose **Update to Focal x.y.z…** in its menu when the icon shows a dot.
+
+## 1.10.0: Focus sessions, and an experimental onlooker guard
+
+Released 21 December 2026.
+
+Turn the blur on for a set time and let it end by itself, and try a guard that hides your screen while someone else is looking. On 1.5.0 or later, choose **Update to Focal 1.10.0…** in Focal's menu.
+
+### New
+
+- **Focus sessions.** Turn the blur on for 15, 25 or 50 minutes, or choose **Custom…** for up to 8 hours. When the time is up, the blur fades back to how you had it, a soft sound plays and **Focus session done** shows. Choose **Focus for** in Focal's menu, use your phone, run `focal focus 25` or open a `focal://focus/25` link. During a session the menu shows the minutes left, with **End Session** under it, and turning the blur off asks once whether to end the session. With saved looks, you can pick one to show during sessions; your own look comes back afterwards. The time counts while the computer sleeps. Nothing about a session is saved: no stats, history or streaks.
+- **On the Mac,** the menu-bar icon sits in a thin ring that empties as the time goes, and can show the minutes beside it. The quick panel has a **Focus** tile, **Focus session done** shows in a small glass card under the icon, and the sound and minutes are in More settings › Focus Sessions.
+- **On Windows,** **Focus for** is in the tray menu. The tray icon's tooltip shows the minutes left, and the icon can show them as a small tag. **Focus session done** shows as a notification, and the sound and minutes are in Settings › Saved looks.
+
+### Experimental
+
+- **Onlooker guard.** With your permission, Focal watches the built-in camera and hides everything while a second face is in view, as Hide Everything does, with **Someone else is looking** at the top of each screen. The screen shows again a few seconds after only you are left, or when you press Hide Everything's shortcut. Frames are looked at on your computer, in memory, and never stored, sent or logged. It's off by default and can't be turned on from a link or your phone. It's experimental: it can miss someone or hide the screen when nobody is there, and it may change or go away in a later version. Turn it on in the Experimental settings or with `focal guard on`.
+- **On the Mac,** it's in More settings › Experimental, and macOS asks for camera access the first time you turn it on, never before. The closest face counts as yours, and an option watches only on battery power.
+- **On Windows,** it's in Settings › Experimental. There's no prompt: Windows' camera privacy setting decides, and the tray menu says if the camera is refused. Windows can't tell which way a face is turned, so every face in view counts, someone walking past included.
+
+### Improved
+
+- Guest Lock's time limit now counts the time the computer is asleep, so a lock ends when it says, even if the computer slept in between.
+
+### Fixed
+
+- **On Windows,** Focal now notices when a laptop with Modern Standby goes to sleep and wakes, so the blur is set up again properly on waking, and a focus session that ended during sleep ends quietly.
+
+[Release on GitHub](https://github.com/ellaboevans/focal/releases/tag/v1.10.0) · [Every change since 1.9.0](https://github.com/ellaboevans/focal/compare/v1.9.0...v1.10.0)
 
 ## 1.9.0: Hide part of a window, and keep the blur out of recordings
 
