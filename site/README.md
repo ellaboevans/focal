@@ -141,11 +141,12 @@ with Binance's own QR code in `img/usdt-trc20-qr.png`. If the address or its
 network changes, update the address, the chips, the warning and the QR code
 together, and check the new QR code scans to the same address.
 
-Share cards, 1200×630: `img/og.jpg` (home), `img/og-changelog.jpg` and
-`img/og-windows.jpg`. Each shows one window sharp on the blurred wallpaper,
-with the page's line below it. They're drawn in `site-src/og/` (`home.html`,
-`changelog.html`, `windows.html`); run `site-src/og/render.sh` after changing
-one, then bump the `?v=` on that page's `og:image` and `twitter:image` tags so
+Share cards, 1200×630: `img/og.jpg` (home), `img/og-changelog.jpg`,
+`img/og-windows.jpg` and `img/og-support.jpg`. Each is the page's headline
+in Instrument Serif beside Focal's icon in a sharp lens, with the page's art
+blurred around it (the same idea as the DMG window). They're drawn in
+`site-src/og/` (`home.html`, `changelog.html`, `windows.html`,
+`support.html`); run `site-src/og/render.sh` after changing one, then bump the `?v=` on that page's `og:image` and `twitter:image` tags so
 social sites fetch the new picture.
 
 **For AI assistants and agents.** `llms.txt` (the [llms.txt](https://llmstxt.org)
