@@ -792,6 +792,17 @@ time_limit = 0              # minutes until the locked window is covered too; 0:
 look = ""                   # a saved look to use during sessions; "" for the look in use
 sound = true                # a soft sound when a session's time is up
 menu_bar_minutes = false    # show the minutes left on the tray icon
+
+[experimental]
+# Features still being tried out (ADR-030). Each is off until you turn it on.
+onlooker_guard = false      # watch the front camera and hide everything while a second face is in view
+
+[onlooker_guard]
+# Frames are looked at in memory and never stored, sent or logged. The camera light is on while it watches.
+frames = 2                  # a second face in this many frames in a row (3 a second) hides the screen; 1–10
+clear_after = 3             # seconds with only you in view until it shows again; 1–60
+only_looking = true         # Windows can't tell which way a face is turned, so every face counts there
+battery_only = false        # watch only while on battery power
 "##
 );
 

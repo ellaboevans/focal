@@ -38,6 +38,8 @@ pub const ID_HIDE_PART: u32 = 22;
 /// "Focus for" lengths (`focus::PRESETS`, one ID each from here).
 pub const ID_FOCUS_END: u32 = 23;
 pub const ID_FOCUS_CUSTOM: u32 = 24;
+/// The onlooker guard's state, while it is on; choosing it turns it off.
+pub const ID_GUARD: u32 = 25;
 pub const ID_FOCUS_PRESETS: u32 = 30;
 /// The first item of the Looks menu; the next look's is one more, and so on.
 pub const ID_LOOKS: u32 = 1000;
