@@ -35,7 +35,7 @@ use crate::remote::{WM_REMOTE, WM_REMOTE_QUIT};
 use crate::strip::{self, Strip};
 use crate::hidden::Patches;
 use crate::hide_draw::{HideDraw, HideEvent};
-use crate::{focus_ui, guest, hidden, hide_draw, hotkeys, keyfilter, lockguard, login, owner, phone, pointer, remote};
+use crate::{curtain_note, focus_ui, onlooker, guest, hidden, hide_draw, hotkeys, keyfilter, lockguard, login, owner, phone, pointer, remote};
 
 pub const MAIN_CLASS: PCWSTR = w!("FocalMain");
 
@@ -129,6 +129,7 @@ fn listen_for_sleep(main: HWND) {
 }
 
 const PBT_APMSUSPEND: usize = 0x4;
+const PBT_POWERSETTINGCHANGE: usize = 0x8013;
 const PBT_APMRESUMESUSPEND: usize = 0x7;
 const PBT_APMRESUMEAUTOMATIC: usize = 0x12;
 
@@ -212,7 +213,19 @@ struct Controller {
     hide_refused: Option<&'static str>,
     /// Whether `TIMER_FOCUS` runs (there is a focus session).
     focus_ticking: bool,
+    /// The onlooker guard's camera, while it runs (ADR-044).
+    guard_camera: Option<onlooker::Camera>,
+    /// When the camera last failed to start (`now`).
+    guard_failed_at: f64,
+    /// When camera access, the battery and the screen were last read.
+    guard_read_at: f64,
 }
+
+/// How often the guard reads camera access and the battery (s), while it
+/// is on.
+const GUARD_READ: f64 = 2.0;
+/// After the camera fails to start, wait this long before trying again (s).
+const GUARD_RETRY: f64 = 10.0;
 
 /// An app's window that came forward during a lock.
 struct Intruder {
@@ -322,6 +335,84 @@ impl Controller {
         self.gestures.configure(&self.engine.settings().gestures);
         self.render();
         self.update_sampler();
+        self.follow_guard();
+    }
+
+    /// The onlooker guard (ADR-044): read what decides whether the camera
+    /// may run, and start or stop the camera as the engine says. The
+    /// camera stops at once when the screen sleeps, the lid closes or the
+    /// PC locks (`onlooker::conditions`), and when the PC sleeps.
+    fn follow_guard(&mut self) {
+        let on = self.engine.settings().experimental.onlooker_guard;
+        let now = self.now();
+        if !on {
+            // Turned on again, it tries the camera afresh.
+            onlooker::set_refused(false);
+        } else if now - self.guard_read_at >= GUARD_READ {
+            self.guard_read_at = now;
+            self.engine.set_onlooker_conditions(onlooker::conditions());
+        }
+        let state = self.engine.onlooker_state();
+        let mut changed = false;
+        match (state.camera(), self.guard_camera.is_some()) {
+            (true, false) if now - self.guard_failed_at >= GUARD_RETRY => {
+                self.guard_failed_at = now;
+                self.guard_camera = Some(onlooker::Camera::start(self.main));
+            }
+            (false, true) => {
+                if let Some(camera) = self.guard_camera.take() {
+                    camera.stop();
+                }
+                self.guard_failed_at = f64::NEG_INFINITY;
+                for action in self.engine.onlooker_camera_stopped() {
+                    self.run_action(action);
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+        // The note goes with whose curtain it is.
+        let note = self.engine.curtain_by_guard();
+        if note != curtain_note::is_shown() {
+            if note {
+                curtain_note::show(self.instance, &self.screens, self.engine.environment().dark);
+            } else {
+                curtain_note::hide();
+            }
+            self.update_status();
+        }
+        if changed {
+            self.render();
+            self.update_status();
+        }
+    }
+
+    /// A frame's faces: the engine decides; the curtain follows.
+    fn guard_frame(&mut self, faces: &[focal_core::onlooker::Face]) {
+        let actions = self.engine.onlooker_frame(faces, self.now());
+        if actions.is_empty() {
+            return;
+        }
+        for action in actions {
+            self.run_action(action);
+        }
+        self.render();
+        self.follow_guard();
+        self.update_status();
+    }
+
+    /// The camera didn't start (`denied`: Windows' camera privacy settings
+    /// keep desktop apps from it).
+    fn guard_failed(&mut self, denied: bool) {
+        self.guard_camera = None;
+        self.guard_failed_at = self.now();
+        if denied {
+            onlooker::set_refused(true);
+            self.guard_read_at = f64::NEG_INFINITY;
+            self.tray.notify("The onlooker guard can't watch", "Windows keeps desktop apps from the camera. Turn on \"Let desktop apps access your camera\" in Settings › Privacy & security › Camera.");
+        }
+        self.follow_guard();
+        self.update_status();
     }
 
     /// One pointer sample for the gestures.
@@ -494,6 +585,10 @@ impl Controller {
             }
             Action::Quit => {
                 self.tray.remove();
+                if let Some(camera) = self.guard_camera.take() {
+                    camera.stop();
+                }
+                curtain_note::hide();
                 focus_ui::close_all();
                 self.end_hide_draw();
                 self.hidden_parts.close();
@@ -520,6 +615,7 @@ impl Controller {
             .chain(guest::toolbar_catchers())
             .chain(self.hidden_parts.hwnds())
             .chain(hide_draw::hwnds())
+            .chain(curtain_note::hwnds())
             .collect()
     }
 
@@ -1077,6 +1173,15 @@ impl Controller {
             ),
             action(tray::ID_QUIT, "Quit Focal".into(), true),
         ]);
+        // The onlooker guard, while it is on (ADR-044): what it is doing.
+        // Choosing it turns it off; it is turned on in Settings ›
+        // Experimental, where it is explained.
+        if self.engine.settings().experimental.onlooker_guard
+            && let Some(at) = items.iter().position(|i| matches!(i, Item::Action { id, .. } if *id == tray::ID_LOGIN))
+        {
+            let label = format!("Onlooker Guard: {}", status.onlooker.describe());
+            items.insert(at.saturating_sub(1), action(tray::ID_GUARD, label, true));
+        }
         items
     }
 
@@ -1128,6 +1233,12 @@ impl Controller {
             }
             tray::ID_FOCUS_CUSTOM => focus_ui::ask_minutes(self.instance, &self.screens, self.engine.environment().dark, self.accent),
             tray::ID_FOCUS_END => self.focus_quietly(focal_core::focus::Op::Stop),
+            tray::ID_GUARD => {
+                let mut view = self.editable();
+                view.experimental.onlooker_guard = false;
+                self.change_settings(view);
+                log::info!("onlooker guard: turned off from the tray menu");
+            }
             tray::ID_TOGGLE => self.handle(Command::Toggle, Source::Menu),
             tray::ID_IGNORE => self.handle(Command::ToggleIgnoreFrontmost, Source::Menu),
             tray::ID_PIN => self.handle(Command::TogglePinFocused, Source::Menu),
@@ -1184,6 +1295,10 @@ impl Controller {
         for d in &self.overlays {
             let mask = plan.overlays.iter().find(|o| o.display == d.display).map_or(&[][..], |o| o.mask.as_slice());
             d.draw(now, &plan.effect, self.accent, mask, reveal, reorder, &between);
+        }
+        // The guard's note stays in front of the curtain.
+        if plan.curtain && curtain_note::is_shown() {
+            curtain_note::raise();
         }
         if let (Some(below), Some(strip)) = (self.strip_below, &mut self.strip)
             && !strip.place(below)
@@ -1505,6 +1620,9 @@ impl Controller {
     /// owner got past it.
     fn session_changed(&mut self, locked: bool) {
         self.guard.session_locked = locked;
+        // The guard's camera goes off while the PC is locked.
+        onlooker::session_locked(locked);
+        self.guard_read_at = f64::NEG_INFINITY;
         if locked {
             self.handle(Command::SystemLocked, Source::System);
         } else {
@@ -1526,6 +1644,7 @@ impl Controller {
         self.check_environment();
         // The safety poll: windows can move without an event we listen to.
         self.observe();
+        self.follow_guard();
     }
 
     fn apply_settings_text(&mut self, text: &str) {
@@ -1632,6 +1751,10 @@ impl Controller {
     /// A request from a URL or the command line (ADR-016). Replies with
     /// the state afterwards.
     fn remote(&mut self, request: Request, source: Source) -> std::result::Result<serde_json::Value, String> {
+        // The camera is turned on at the PC, never by a link (ADR-044).
+        if let Some(why) = focal_core::onlooker::refusal(&request, source) {
+            return Err(why.into());
+        }
         // `focal off` while presenting says why it did nothing.
         if let Request::Command(command) = &request
             && let Some(why) = self.engine.presenting_refusal(command)
@@ -2236,6 +2359,19 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             }
             LRESULT(0)
         }
+        onlooker::WM_GUARD => {
+            match wparam.0 {
+                onlooker::FRAME => {
+                    if let Some(faces) = onlooker::latest() {
+                        with(|c| c.guard_frame(&faces));
+                    }
+                }
+                _ => {
+                    with(|c| c.guard_failed(lparam.0 == 1));
+                }
+            }
+            LRESULT(0)
+        }
         WM_WTSSESSION_CHANGE => {
             match wparam.0 as u32 {
                 WTS_SESSION_LOCK => {
@@ -2262,6 +2398,14 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
         }
         WM_POWERBROADCAST => {
             match wparam.0 {
+                PBT_POWERSETTINGCHANGE => {
+                    if onlooker::power_setting(lparam) {
+                        with(|c| {
+                            c.guard_read_at = f64::NEG_INFINITY;
+                            c.follow_guard();
+                        });
+                    }
+                }
                 PBT_APMSUSPEND => {
                     log::info!("the PC is going to sleep");
                     with(|c| c.handle(Command::Suspend(Suspension::Sleep), Source::System));
@@ -2355,6 +2499,8 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
     };
     MAIN.set(main);
     listen_for_sleep(main);
+    onlooker::listen(main);
+    curtain_note::register(instance)?;
     focus_ui::register(instance, main)?;
     TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
 
@@ -2436,6 +2582,9 @@ fn start(url: Option<String>) -> Result<DispatcherQueueController> {
         hide_draw: None,
         hide_refused: None,
         focus_ticking: false,
+        guard_camera: None,
+        guard_failed_at: f64::NEG_INFINITY,
+        guard_read_at: f64::NEG_INFINITY,
     };
     APP.with(|a| *a.borrow_mut() = Some(controller));
 

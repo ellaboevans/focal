@@ -62,9 +62,12 @@ pub const PAUSE_AFTER_OWNER: f64 = 60.0;
 pub const NOTE: &str = "Someone else is looking";
 pub const NOTE_DETAIL: &str = "Focal's onlooker guard hid the screen. It shows again a few seconds after they've gone, or press Hide Everything's shortcut.";
 /// Said when a link or a phone asks to turn the guard on.
+#[cfg(not(windows))]
 pub const NOT_FROM_AFAR: &str = "the onlooker guard turns the camera on, so it's turned on at the Mac: More settings › Experimental, or \"focal guard on\"";
+#[cfg(windows)]
+pub const NOT_FROM_AFAR: &str = "the onlooker guard turns the camera on, so it's turned on at the PC: Settings › Experimental, or \"focal guard on\"";
 /// Said where the guard isn't built yet.
-pub const NOT_HERE: &str = "the onlooker guard is only on the Mac so far";
+pub const NOT_HERE: &str = "the onlooker guard is only on the Mac and Windows so far";
 
 /// Why `request` from `source` is refused, if it is: turning the guard on
 /// (or switching it) from a `focal://` link, which any web page can open,
@@ -344,7 +347,7 @@ impl State {
     pub fn describe(self) -> String {
         match self {
             State::Off => "Off".into(),
-            State::Unavailable => "Only on the Mac so far".into(),
+            State::Unavailable => "Only on the Mac and Windows so far".into(),
             State::Asking => "Waiting for camera access".into(),
             State::NoAccess => "No camera access: see Privacy settings".into(),
             State::Asleep => "Camera off: screen asleep or locked".into(),
@@ -360,8 +363,12 @@ impl State {
     /// and VoiceOver.
     pub fn help(self) -> Option<&'static str> {
         match self {
-            State::NoAccess => Some("Allow Focal in System Settings › Privacy & Security › Camera, then turn the guard off and on."),
-            State::OnPower => Some("\"Only on battery\" is on, and the Mac is on power."),
+            State::NoAccess => Some(if cfg!(windows) {
+                "Turn on \"Let desktop apps access your camera\" in Settings › Privacy & security › Camera."
+            } else {
+                "Allow Focal in System Settings › Privacy & Security › Camera, then turn the guard off and on."
+            }),
+            State::OnPower => Some(if cfg!(windows) { "\"Only on battery\" is on, and the PC is on power." } else { "\"Only on battery\" is on, and the Mac is on power." }),
             State::Paused(_) => Some("You showed the screen while the guard had it hidden, so it rests a minute."),
             _ => None,
         }

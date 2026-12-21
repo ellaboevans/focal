@@ -12,6 +12,8 @@ mod env;
 mod focus_ui;
 mod guest;
 mod capture;
+mod curtain_note;
+mod onlooker;
 mod hidden;
 mod hide_draw;
 mod hotkeys;

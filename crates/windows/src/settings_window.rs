@@ -305,6 +305,11 @@ slint::slint! {
         in-out property <bool> app-strip;
         // Screenshots, recordings and screen shares show the blur (ADR-027).
         in-out property <bool> show-in-captures;
+        // EXPERIMENTAL: the onlooker guard (ADR-044).
+        in-out property <bool> guard-on;
+        in-out property <float> guard-frames;
+        in-out property <float> guard-clear-after;
+        in-out property <bool> guard-battery-only;
         // GESTURES
         in-out property <bool> shake;
         in-out property <bool> shake-peek;
@@ -411,7 +416,7 @@ slint::slint! {
         callback remove-all-hidden();
         callback outlines-switched();
 
-        property <[string]> pages: ["Look", "Saved looks", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Apps", "General", "Phone", "Guest Lock", "About"];
+        property <[string]> pages: ["Look", "Saved looks", "Gradient and texture", "Displays", "Gestures", "Shortcuts", "Apps", "General", "Phone", "Guest Lock", "Experimental", "About"];
 
         keys := FocusScope {
             key-pressed(event) => {
@@ -1151,6 +1156,49 @@ slint::slint! {
                     }
 
                     if root.page == 10: Page {
+                        heading: "Experimental";
+                        Card {
+                            title: "ONLOOKER GUARD";
+                            SwitchRow {
+                                title: "Hide everything while someone else is looking";
+                                detail: "Watches the front camera and hides every screen while a second face is in view, until a few seconds after they've gone. Frames are looked at on this PC and never stored, sent or logged; the camera light is on while it watches. It sees only what the camera sees, can't tell who is who (the closest face is yours), and uses about 9% of one processor core and some battery. The camera is off while the screen sleeps or the PC is locked. Hide Everything's shortcut shows the screen and rests the guard for a minute.";
+                                checked <=> root.guard-on;
+                                edited => { root.edited(); }
+                            }
+                            if root.guard-on: SliderRow {
+                                title: "Hide after";
+                                detail: "Frames in a row with a second face (3 a second)";
+                                minimum: 1;
+                                maximum: 10;
+                                unit: "";
+                                value <=> root.guard-frames;
+                                edited => { root.edited(); }
+                            }
+                            if root.guard-on: SliderRow {
+                                title: "Show again after";
+                                detail: "Seconds with only you in view";
+                                minimum: 1;
+                                maximum: 60;
+                                unit: "";
+                                value <=> root.guard-clear-after;
+                                edited => { root.edited(); }
+                            }
+                            if root.guard-on: SwitchRow {
+                                title: "Only on battery power";
+                                detail: "The camera stays off while the PC is plugged in";
+                                checked <=> root.guard-battery-only;
+                                edited => { root.edited(); }
+                            }
+                            if root.guard-on: Text {
+                                text: "The tray menu shows what the guard is doing. On Windows it can't tell which way a face is turned, so someone walking past who is in view counts too.";
+                                font-size: 12px;
+                                opacity: 0.7;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if root.page == 11: Page {
                         heading: "About";
                         Card {
                             title: "FOCAL";
@@ -1776,6 +1824,10 @@ fn push(ui: &SettingsWindow, s: &State) {
     ui.set_app_wide(view.rules.app_wide);
     ui.set_app_strip(view.general.app_strip);
     ui.set_show_in_captures(view.displays.show_in_captures);
+    ui.set_guard_on(view.experimental.onlooker_guard);
+    ui.set_guard_frames(view.onlooker_guard.frames as f32);
+    ui.set_guard_clear_after(view.onlooker_guard.clear_after as f32);
+    ui.set_guard_battery_only(view.onlooker_guard.battery_only);
     let g = &view.gestures;
     ui.set_shake(g.shake_toggle);
     ui.set_shake_peek(g.shake_peek);
@@ -1893,6 +1945,10 @@ fn read(ui: &SettingsWindow, view: &mut Settings) {
     view.rules.app_wide = ui.get_app_wide();
     view.general.app_strip = ui.get_app_strip();
     view.displays.show_in_captures = ui.get_show_in_captures();
+    view.experimental.onlooker_guard = ui.get_guard_on();
+    view.onlooker_guard.frames = round(ui.get_guard_frames());
+    view.onlooker_guard.clear_after = round(ui.get_guard_clear_after());
+    view.onlooker_guard.battery_only = ui.get_guard_battery_only();
     let g = &mut view.gestures;
     g.shake_toggle = ui.get_shake();
     g.shake_peek = ui.get_shake_peek();
