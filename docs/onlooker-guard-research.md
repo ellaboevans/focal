@@ -115,3 +115,14 @@ spikes/onlooker-guard/target/release/onlooker-guard watch --seconds 60
 ```
 
 It prints each frame's faces and yaw, and keeps nothing.
+
+## Windows (spike S14, 2026-12-21)
+
+The Windows spike is in [spikes/onlooker-guard-windows/RESULT.md](../spikes/onlooker-guard-windows/RESULT.md). In short:
+- **Windows' own onlooker detection** (Settings › Privacy & security › Presence sensing, read through `HumanPresenceSensorReading.OnlookerPresence`) needs a presence sensor. The test laptop has none, so it couldn't be tried. Where it works, it is preferred.
+- **The camera path:** `Windows.Media.Capture` with a `Realtime` frame reader at 640×360, and `Windows.Media.FaceAnalysis.FaceDetector` on 2.5 frames a second.
+  - **Cost:** 8.9% of one core, 47–51 MB, and about +1 W on battery (+11%) over 10 minutes, on an Intel Core Ultra 7 255H.
+  - **Accuracy:** no false second face in 1,658 frames with one person.
+  - **No head pose:** `FaceDetector` gives only boxes, with no confidence and no yaw, so "only faces looking at the screen" has nothing to go on there.
+- **To test with a second person:** the same cases as on the Mac. Also, whether `FaceDetector` finds a face at an angle or in profile at all.
+
