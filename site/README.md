@@ -1,33 +1,76 @@
 # Focal's landing page
 
-One static page, no build step: `index.html` with its CSS and script inline,
-and the icon and the 1200×630 share card (`img/og.jpg`) in `img/`. Type is
-Geist, with Geist Mono for code (SIL Open Font License, `fonts/OFL.txt`),
-hosted here so the page makes no third-party requests. A resized Arial stands
-in until Geist loads, so text doesn't move when it arrives.
+Four static pages, no build step: `index.html` (the home page),
+`changelog.html`, `windows.html` and `support.html`, each with its CSS and
+script inline. The icon and the 1200×630 share cards are in `img/`, and the
+abstract art in `img/art/`. Headlines are set in Instrument Serif (with its
+italic for the accent word), everything else in Geist, and code and small
+labels in Geist Mono (all SIL Open Font License, `fonts/OFL.txt`), hosted here
+so the pages make no third-party requests. Resized system fonts stand in
+until they load, so text barely moves when they arrive.
 
-The page is dark only, in sheets: rounded panels on a near-black page, a
-floating pill navigation bar, and Focal's violet for the main action. The
-colours are tokens at the top of the style sheet; every text colour passes
-WCAG AA on every ground it sits on (the comment there lists the lowest
-pairs). Keep it that way when adding a colour.
+The pages are dark only: near-black, with Focal's art behind every section,
+translucent surfaces over it, a floating glass navigation bar, a pearl button
+for the main action, and the iris colours (cyan, green, amber, ember, violet)
+as a gradient for accents. The colours are tokens at the top of the style
+sheet.
 
-**The demo** shows three moments (on a call, in a café, with a guest) as tabs
-over a small desktop. The window in front stays sharp and the others blur, as
-Focal does; switching moments moves the windows and the blur. The moments are
-the `SCENES` object in the script. It plays on its own, with a progress bar
-on the selected tab, only while it's on screen and the pointer isn't over it.
-Choosing a moment, or the pause button, stops it. The tabs follow the ARIA
-tabs pattern (arrow keys, Home and End).
+**Shared base styles.** Each page's `<style>` starts with the same block,
+between `/* ======== Shared base: start ========` and `Shared base: end`:
+fonts, tokens, navigation, buttons, art, surfaces, footer, motion, and the
+settings people choose. Edit it in `index.html` only, then run
+`python3 scripts/sync-site-base.py` to copy it to the other pages; CI checks
+they match. Each page's own styles follow the block.
 
-**Motion.** The hero comes in one piece at a time (`.load`, ordered by
-`--d`), then the highlighter marks sweep in. Sections rise in as they scroll
-into view (`.reveal`, staggered by `--i`, run by an IntersectionObserver).
-Cards lift on hover with a light that follows the pointer (`data-spot`), and
-each feature card's picture reacts too. The FAQ opens and closes smoothly.
-Content is hidden for its entrance only once the script has run (`html.js`),
-so the page reads fully without JavaScript. With Reduce Motion everything
-arrives in place, and the demo doesn't play on its own.
+**The art** (`img/art/hero`, `aurora`, `ember`, `dusk` and `tide`, as WebP,
+each with a 1200-wide `-sm` version) is soft folds of light in the iris
+colours, drawn by a shader in `site-src/art/art.html`, procedural like the
+icon. Run `site-src/art/render.sh` (Chrome and `cwebp`) after changing it; it
+also draws the DMG window's art. In the pages it appears as:
+- `.page-art`: the drifting art at the top of a page, behind its heading, with
+  a dark pool (`--scrim`) under the text.
+- `.art-bg` inside a `.scene`: art behind one section, placed with `--pos`,
+  strength `--a`, edges faded with `--mask`, and `--inset` to bleed past the
+  section (to the window's edges: `--inset: -140px calc(50% - 50vw)`).
+- `.ambient`: the same, fixed behind a whole long page, faint.
+Big surfaces over art (`.surface`) are tinted rather than blurred, as the art
+is already soft and scrolling stays smooth; `.glass` blurs, for small things.
+A heading block that sits straight on art gets `.pool`, a dark pool under it.
+
+**Accessibility.** Every text colour passes WCAG AA against what is actually
+drawn behind it, art included. That was measured, not assumed: each page was
+rendered at 1440 and 390 px wide with its text hidden, and each run of text
+compared with the pixels under it (the worst 5%, at the worst scroll
+position). The lowest is about 5:1. When you add text over art, give it a
+surface, a scrim or a pool, and check it. The pages also follow the settings
+people choose: Reduce Motion (everything arrives in place, the art stays
+still, the demo doesn't play on its own), Reduce Transparency (surfaces turn
+solid), Increase Contrast (brighter secondary text and edges, quieter art)
+and forced colours, Windows' contrast themes (the art steps aside, controls
+keep their edges). Buttons are named by their visible text, so voice control
+works by saying what you see. Every page has a skip link, keeps its focus
+ring visible and clear of the fixed navigation, reflows to 320 px wide, and
+keeps its text whole with WCAG's text spacing.
+
+**The demo** is a small desktop with three moments (on a call, in a café,
+with a guest) as tabs. It works as Focal does: a blur layer (`.veil`) sits
+above every window but the one in front. Clicking a window brings it in front
+(under Guest Lock, it nudges the unlock banner instead), and the Focal switch
+sweeps the blur off and on from the menu-bar icon. The moments and their
+windows are the `SCENES` object in the script, drawn by the `KINDS`
+templates. It plays on its own, with a progress bar on the selected tab, only
+while it's on screen and the pointer isn't over it. Choosing a moment, or the
+pause button, stops it. The tabs follow the ARIA tabs pattern (arrow keys,
+Home and End).
+
+**Motion.** The hero comes in one piece at a time (`.load`, ordered by `--d`),
+rising out of a blur, while the art drifts slowly. The statement under the
+demo brings each word into focus as it scrolls up. Sections rise in as they
+scroll into view (`.reveal`, staggered by `--i`, run by an
+IntersectionObserver). Cards lift on hover with a light that follows the
+pointer (`data-spot`). The FAQ opens and closes smoothly. Content is hidden
+for its entrance only once the script has run (`html.js`), so the page reads
+fully without JavaScript.
 
 **Visitor's system.** A script in the head sets `data-os-detected` on
 `<html>` before first paint: `mac`, `windows` or empty (a phone, Linux…).
@@ -36,7 +79,14 @@ the demo's guest banner says Windows Hello, and text that differs by system
 (elements marked `data-os`) shows the Windows version. Add `?os=windows` or
 `?os=mac` to the URL to see either one on any computer.
 
-Preview it with `python3 -m http.server -d site` and open http://localhost:8000.
+Preview it with `node scripts/serve-site.mjs` (Node 18 or later, no
+packages) and open http://localhost:8000. It serves the site as Vercel does:
+clean URLs (`/changelog`, `/windows`, `/support`), the headers in
+`vercel.json`, and the functions in `api/`, run in Node and asking GitHub, so
+the version, download count and stars show as they will live. `--no-api`
+leaves GitHub alone, `--port` picks another port. (A plain
+`python3 -m http.server -d site` also works for the home page, but its links
+to the other pages need clean URLs.)
 
 It is hosted on Vercel at https://tryfocal.elabo.me. The Vercel project's
 Root Directory is `site`, with the "Other" preset and no build command, so
@@ -74,12 +124,14 @@ when contributors are shown again.
 and explains how releases work. Entries are written by hand: see
 docs/releasing.md. The "Current" badge follows `/api/release`. Each release is a panel;
 the script colours each section's tag (New, Fixed, Improved, Thanks) from its heading, so
-entries are written as plain `<h4>New</h4>`. With `?have=<version>` (Focal's
+entries are written as plain `<h4>New</h4>` (the update window's notes are
+read from them; the script tells assistive tech they're level 3, under each
+release's `<h2>`). Each release is `<article class="release surface">`. With `?have=<version>` (Focal's
 Check for Updates… in 1.2.0 to 1.4.0) a bar at the top says whether a newer
 version is out and marks the releases since yours.
 
-`changelog.html` and `windows.html` copy the base styles (tokens, navigation,
-buttons, footer, motion) from `index.html`; keep the three in step.
+`changelog.html`, `windows.html` and `support.html` share the base styles in
+`index.html` (see Shared base styles above).
 
 `support.html` (served at `/support`, linked as "Support Focal" in every
 footer) asks for donations: what they pay for, a Paystack button

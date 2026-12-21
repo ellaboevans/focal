@@ -25,6 +25,6 @@ show_tab_view = False
 icon_size = 128
 text_size = 13
 icon_locations = {
-    os.path.basename(app): (160, 190),
-    "Applications": (480, 190),
+    os.path.basename(app): (160, 215),
+    "Applications": (480, 215),
 }

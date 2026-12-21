@@ -34,6 +34,15 @@ Notarized by Apple · No permissions needed · Collects nothing
 - **In a café.** Work in public without the person behind you reading your other windows.
 - **With a guest.** Hand your computer to someone for a film or a game with Guest Lock, and everything else stays blurred and out of reach until you unlock it.
 
+Your screen is full of things that are nobody else's business. Focal keeps the window you're using sharp, and lets everything else fall softly out of focus.
+
+## Private by default, in every moment
+
+- **Presenter Mode.** Share your whole screen without a second thought. One switch makes your screen safe to share: a strong blur covers everything but the window you're using, and nothing uncovers it (peeking, shaking and ignored apps can't lift it) until you switch it off. Your settings come back exactly as they were. Or keep the blur out of recordings, so viewers see the whole screen while you keep your focus.
+- **Guest Lock.** Lend your computer, not your inbox. Lock it to the windows you choose, for a film or a game. Everything else stays under the blur and can't be clicked, until you unlock with Touch ID or your password (Windows Hello on Windows). Strict mode also blocks the shortcuts that switch apps. It's a privacy lock for guests you trust, not a security boundary.
+- **Hide Everything.** Someone walks up behind you? One shortcut (⌃⌥⌘H on a Mac, Ctrl+Alt+Shift+H on Windows) blurs the whole screen, the window you're using included, and the same keys bring it back. The experimental onlooker guard can do it for you: with your permission, it watches the built-in camera and hides everything while a second face is in view. It's off by default and asks for the camera only when you turn it on; frames are looked at in memory, and never stored or sent.
+- **Focus sessions.** Turn the blur on for 15, 25 or 50 minutes, or as long as you like. When the time is up it fades back to how you had it, with a soft chime and a small card to say so. A ring around Focal's icon empties as the time goes. No stats, no history, no streaks.
+
 ## Made to be left on
 
 Every feature is free, on Mac and Windows. There's nothing to upgrade to.
@@ -44,8 +53,9 @@ Every feature is free, on Mac and Windows. There's nothing to upgrade to.
 - **Scriptable.** A `focal` command and `focal://` links, for Raycast, Shortcuts, AutoHotkey, PowerShell and your shell. For example `focal blur 80`, `focal texture frost` or `open focal://toggle`.
 - **Two windows, sharp.** Pin one window, or group apps you use together. The rest still softens.
 - **Updates itself.** A dot on its icon, the notes, one click. Nothing installs on its own.
+- **And the details.** Hide part of a window (a sidebar or an inbox in any app), saved looks for film night, and a graduated blur that fades in from one edge.
 
-Also: a graduated blur, every display, every window of an app, works with VoiceOver and Narrator, lives in the menu bar (Mac) or the tray (Windows), and your own shortcuts.
+Also: every display, every window of an app, works with VoiceOver and Narrator, lives in the menu bar (Mac) or the tray (Windows), and your own shortcuts.
 
 ## It asks for nothing
 
