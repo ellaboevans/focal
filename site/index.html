@@ -23,396 +23,548 @@
 <meta name="twitter:description" content="A free, open-source app for Mac and Windows that blurs everything on your screen except the window you're using.">
 <meta name="twitter:image" content="https://tryfocal.elabo.me/img/og.jpg?v=2">
 <meta name="twitter:image:alt" content="Focal during a screen share: one window stays sharp, and everything else on the screen is blurred.">
-<meta name="theme-color" content="#0b0a10">
+<meta name="theme-color" content="#07060b">
 <link rel="icon" type="image/png" href="img/favicon-64.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="preload" href="fonts/instrument-serif-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="img/art/hero.webp" as="image" type="image/webp" fetchpriority="high">
 <style>
-/* Geist and Geist Mono, SIL Open Font License 1.1 (fonts/OFL.txt). */
-@font-face {
-  font-family: "Geist";
-  src: url(fonts/geist-latin.woff2) format("woff2");
-  font-weight: 100 900;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Geist Mono";
-  src: url(fonts/geist-mono-latin.woff2) format("woff2");
-  font-weight: 100 900;
-  font-display: swap;
-}
-/* Arial resized to Geist's width and line metrics, so nothing moves when Geist swaps in. */
-@font-face {
-  font-family: "Geist Fallback";
-  src: local("Arial"), local("ArialMT"), local("Liberation Sans");
-  size-adjust: 102.92%;
-  ascent-override: 98.14%;
-  descent-override: 28.18%;
-  line-gap-override: 0%;
-}
+/* ======== Shared base: start ========
+   The same in index.html, changelog.html, windows.html and support.html.
+   Edit it in index.html, then run `python3 scripts/sync-site-base.py` to copy
+   it to the other pages; CI checks that they match. Page styles go after
+   "Shared base: end". */
+
+/* Type: Instrument Serif for headlines, Geist for everything else, Geist Mono
+   for code and small labels. All SIL Open Font License 1.1 (fonts/OFL.txt). */
+@font-face { font-family: "Instrument Serif"; src: url(fonts/instrument-serif-latin.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Instrument Serif"; src: url(fonts/instrument-serif-italic-latin.woff2) format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Geist"; src: url(fonts/geist-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url(fonts/geist-mono-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+/* System fonts resized to the web fonts' metrics, so text barely moves when they arrive. */
+@font-face { font-family: "Geist Fallback"; src: local("Arial"), local("ArialMT"), local("Liberation Sans"); size-adjust: 102.92%; ascent-override: 98.14%; descent-override: 28.18%; line-gap-override: 0%; }
+@font-face { font-family: "Serif Fallback"; src: local("Times New Roman"), local("TimesNewRomanPSMT"), local("Liberation Serif"); size-adjust: 92%; ascent-override: 98%; descent-override: 26%; }
 
 /* ---------- Tokens ----------
-   Every text colour passes WCAG AA on every ground it sits on:
-   ink 17.9:1 on the page, muted 6.4:1 on the darkest chip, dark text 7.4:1
-   on the violet button. */
+   Every text colour passes WCAG AA against what is drawn behind it, art
+   included: measured on every page at 1440 and 390 px wide, against the
+   pixels under each run of text, the lowest is about 5:1 (4.5:1 needed).
+   Text never sits on bright art without a surface, scrim or pool under it.
+   Check again after changing a colour or a backdrop (site/README.md). */
 :root {
-  --page: #0b0a10;
-  --sheet: #15141b;
-  --nest: #1e1d25;
-  --chip: #24232c;
-  --line: #26252e;
-  --line-2: #34333d;
-  --ink: #f4f3f8;
-  --muted: #a7a5b2;
-  --violet: #a98bff;
-  --violet-hover: #b8a0ff;
-  --on-violet: #0b0a10;
-  --accent: #b9a3ff;
-  --hl-violet: #3d2f7a;
-  --hl-teal: #134c5a;
-  --green: #3dd6a0;
-  --live: #c42a31;
-  --wall: #1f1b30;
+  --page: #07060b;
+  --raise: #0f0e15;
+  --card: #13121a;
+  --surface: rgb(15 14 21 / .84);
+  --surface-hi: rgb(24 22 33 / .86);
+  --ink: #f5f3fa;
+  --muted: #b3afc1;
+  --dim: #9692a6;
+  --line: rgb(255 255 255 / .09);
+  --line-2: rgb(255 255 255 / .15);
+  --glass: rgb(255 255 255 / .05);
+  --glass-2: rgb(255 255 255 / .08);
+  --accent: #c4b2ff;
+  --pearl: #f5f3fa;
+  --on-pearl: #0b0a10;
+  --live: #ff5a5f;
+  --green: #4fe0aa;
+  --iris: linear-gradient(100deg, #6ad8ec 0%, #5fe3b2 26%, #ffd474 50%, #ff8a5c 72%, #b9a3ff 100%);
+  --serif: "Instrument Serif", "Serif Fallback", ui-serif, Georgia, serif;
   --sans: "Geist", "Geist Fallback", system-ui, sans-serif;
   --code: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  --wrap: 72rem;
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+  --wrap: 76rem;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --spring: cubic-bezier(.34, 1.4, .5, 1);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 *, *::before, *::after { box-sizing: border-box; }
 html { color-scheme: dark; -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: 96px; background: var(--page); }
-body { margin: 0; background: var(--page); color: var(--ink); font: 400 17px/1.55 var(--sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: hidden; }
+/* The body has no background of its own, so art fixed behind the page shows. */
+body { margin: 0; color: var(--ink); font: 400 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: clip; }
 img, svg { display: block; }
 a { color: var(--accent); text-underline-offset: 3px; transition: color .2s ease; }
-a:hover { color: #d4c6ff; }
-::selection { background: var(--hl-violet); color: var(--ink); }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
-h1, h2, h3, p { margin: 0; }
-h1, h2 { font-weight: 600; text-wrap: balance; }
+a:hover { color: #ddd2ff; }
+::selection { background: #3d2f7a; color: var(--ink); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
+h1, h2, h3, h4, p { margin: 0; }
+h1, h2 { font-family: var(--serif); font-weight: 400; letter-spacing: -.015em; text-wrap: balance; }
+h3 { font-weight: 600; letter-spacing: -.01em; }
 p { text-wrap: pretty; }
-code { font-family: var(--code); font-size: 0.92em; }
+code { font-family: var(--code); font-size: .9em; }
+/* The accent word: italic, in the iris colours. */
+em.iris { font-style: italic; background: var(--iris); -webkit-background-clip: text; background-clip: text; color: transparent; padding-right: .06em; }
 .wrap { width: min(var(--wrap), 100% - 48px); margin-inline: auto; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.muted { color: var(--muted); }
 [hidden] { display: none !important; }
+.muted { color: var(--muted); }
+.eyebrow { font: 500 12px/1.2 var(--code); letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
+.lede { max-width: 38rem; font-size: clamp(17px, 1.6vw, 19.5px); color: var(--muted); }
+.h1 { font-size: clamp(3rem, 6.6vw, 5.6rem); line-height: .98; letter-spacing: -.022em; }
+.h1 .soft, .h2 .soft { color: var(--muted); }
+.h2 { font-size: clamp(2.4rem, 4.8vw, 4rem); line-height: 1.02; }
 
 .skip { position: fixed; left: 16px; top: -60px; z-index: 100; padding: 10px 16px; border-radius: 999px; background: var(--ink); color: var(--page); font-weight: 600; text-decoration: none; transition: top .2s var(--ease); }
 .skip:focus { top: 16px; color: var(--page); }
 
-/* ---------- Motion: reveal on load and on scroll ----------
-   Content is only hidden once the script has run (html.js), so the page
-   reads fully without JavaScript. */
-@keyframes rise { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
-@keyframes sweep { from { background-size: 0% 84%; } to { background-size: 100% 84%; } }
+/* ---------- Motion ----------
+   Content is hidden for its entrance only once the script has run (html.js),
+   so the page reads fully without JavaScript. */
+@keyframes rise { from { opacity: 0; transform: translateY(24px); filter: blur(10px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes drift { from { transform: scale(1.04) translate3d(0, 0, 0); } to { transform: scale(1.12) translate3d(-2%, -1.2%, 0); } }
 @keyframes pop { from { opacity: 0; transform: translateY(-8px) scale(.96); } to { opacity: 1; transform: none; } }
-@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgb(185 163 255 / .55); } 70% { box-shadow: 0 0 0 10px rgb(185 163 255 / 0); } 100% { box-shadow: 0 0 0 0 rgb(185 163 255 / 0); } }
-@keyframes shake { 0%, 100% { transform: none; } 20% { transform: translateX(-4px) rotate(-2deg); } 40% { transform: translateX(4px) rotate(2deg); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
-@keyframes press { 0%, 100% { transform: none; box-shadow: 0 3px 0 var(--line-2); } 40% { transform: translateY(3px); box-shadow: 0 0 0 var(--line-2); } }
-@keyframes progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
-
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgb(255 90 95 / .6); } 70% { box-shadow: 0 0 0 8px rgb(255 90 95 / 0); } 100% { box-shadow: 0 0 0 0 rgb(255 90 95 / 0); } }
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
 .js .load { opacity: 0; }
-.js .ready .load { animation: rise .8s var(--ease) both; animation-delay: calc(var(--d, 0) * 110ms + 60ms); }
-.js .reveal { opacity: 0; transform: translateY(22px); transition: opacity .8s var(--ease), transform .8s var(--ease); transition-delay: calc(var(--i, 0) * 70ms); }
-.js .reveal.in { opacity: 1; transform: none; }
+.js .ready .load { animation: rise 1s var(--ease) both; animation-delay: calc(var(--d, 0) * 110ms + 80ms); }
+.js .reveal { opacity: 0; transform: translateY(26px); filter: blur(8px); transition: opacity .9s var(--ease), transform .9s var(--ease), filter .9s var(--ease); transition-delay: calc(var(--i, 0) * 80ms); }
+.js .reveal.in { opacity: 1; transform: none; filter: none; }
 
-/* ---------- Navigation ---------- */
-.nav { position: sticky; top: 12px; z-index: 50; padding: 0 16px; margin-top: 12px; }
-.nav-bar { max-width: var(--wrap); margin: 0 auto; height: 64px; padding: 0 10px 0 12px; display: flex; align-items: center; gap: 24px; background: rgb(21 20 27 / .88); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 1px 2px rgb(0 0 0 / .4), 0 12px 36px -22px rgb(0 0 0 / .8); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); transition: box-shadow .3s ease, border-color .3s ease, background-color .3s ease; }
-.nav.scrolled .nav-bar { background: rgb(21 20 27 / .94); border-color: var(--line-2); box-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 18px 44px -18px rgb(0 0 0 / .9); }
-.brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 18px; letter-spacing: -0.02em; border-radius: 999px; }
+/* ---------- Art: Focal's abstract light behind a section ----------
+   <div class="art-bg" aria-hidden="true" style="--pos: …; --a: …; --mask: …">
+   <img src="img/art/…" alt="" loading="lazy" decoding="async"></div> inside
+   an element with class "scene". --a is how strongly it shows, --mask fades
+   its edges. .ambient is the same art, fixed behind a whole page. */
+.scene { position: relative; isolation: isolate; }
+.art-bg, .ambient { position: absolute; inset: var(--inset, 0); z-index: -1; pointer-events: none; overflow: hidden; -webkit-mask-image: var(--mask, none); mask-image: var(--mask, none); }
+.ambient { position: fixed; inset: 0; z-index: -2; }
+.art-bg img, .ambient img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: var(--pos, 50% 50%); opacity: var(--a, .6); }
+.art-bg::after, .ambient::after, .grain { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--grain); opacity: .07; mix-blend-mode: overlay; }
+/* The art at the top of a page, behind its heading: it drifts slowly, and
+   a dark pool (--scrim) keeps the heading and its text clear of the light. */
+.page-art { position: absolute; inset: 0 0 auto; height: var(--h, clamp(640px, 92vh, 980px)); z-index: -1; overflow: hidden; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, #000 40%, transparent); mask-image: linear-gradient(to bottom, #000 40%, transparent); }
+.page-art img { width: 100%; height: 100%; object-fit: cover; object-position: var(--pos, 50% 50%); opacity: var(--a, .85); transform-origin: 50% 60%; animation: drift 40s ease-in-out infinite alternate; }
+.page-art::after { content: ""; position: absolute; inset: 0; background: var(--scrim, radial-gradient(ellipse 74% 64% at 50% 38%, rgb(7 6 11 / .86), rgb(7 6 11 / .5) 62%, transparent 90%)); }
+/* On a phone the art fills the width behind the text, so it darkens from the top instead. */
+@media (max-width: 700px) { .page-art { --scrim: linear-gradient(to bottom, rgb(7 6 11 / .74), rgb(7 6 11 / .8) 50%, rgb(7 6 11 / .45) 90%) !important; } }
+/* A dark pool behind a heading block that sits on art. */
+.pool { position: relative; }
+/* It reaches past the heading, but never past the edge of the window (a centred block). */
+.pool::before { content: ""; position: absolute; inset: -34% max(-14%, calc(50% - 50vw)); z-index: -1; pointer-events: none; background: radial-gradient(closest-side, rgb(7 6 11 / .8), rgb(7 6 11 / .45) 62%, transparent); }
+/* Surfaces over art. The art is already soft, so big surfaces are tinted
+   rather than blurred, which keeps scrolling smooth; .glass blurs, for small
+   things. */
+.surface { background: linear-gradient(180deg, rgb(255 255 255 / .05), rgb(255 255 255 / .015)), var(--surface); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgb(255 255 255 / .05); }
+.glass { background: rgb(22 20 32 / .58); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14), inset 0 1px 0 rgb(255 255 255 / .16), 0 30px 60px -24px rgb(0 0 0 / .8); backdrop-filter: blur(26px) saturate(1.6); -webkit-backdrop-filter: blur(26px) saturate(1.6); }
+
+/* ---------- Navigation: a floating glass pill ---------- */
+.nav { position: fixed; inset: 14px 0 auto; z-index: 50; padding: 0 16px; }
+.nav-bar { max-width: 62rem; margin: 0 auto; height: 58px; padding: 0 8px 0 10px; display: flex; align-items: center; gap: 20px; background: rgb(14 13 20 / .62); border: 1px solid var(--line); border-radius: 999px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .06), 0 20px 50px -24px rgb(0 0 0 / .9); backdrop-filter: blur(22px) saturate(1.6); -webkit-backdrop-filter: blur(22px) saturate(1.6); transition: background-color .3s ease, border-color .3s ease; }
+.nav.scrolled .nav-bar { background: rgb(14 13 20 / .82); border-color: var(--line-2); }
+.brand { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 17px; letter-spacing: -.02em; border-radius: 999px; }
 .brand:hover { color: var(--ink); }
-.brand img { width: 36px; height: 36px; transition: transform .5s var(--spring); }
-.brand:hover img { transform: rotate(-12deg) scale(1.06); }
+.brand img { width: 34px; height: 34px; transition: transform .6s var(--spring); }
+.brand:hover img { transform: rotate(-14deg) scale(1.06); }
 .nav-links { margin-left: auto; display: flex; gap: 2px; }
-.nav-links a { position: relative; display: flex; align-items: center; min-height: 44px; padding: 0 13px; border-radius: 999px; color: var(--muted); font-size: 15px; text-decoration: none; transition: color .2s ease, background-color .2s ease; }
-.nav-links a:hover { color: var(--ink); background: var(--chip); }
-.nav-links a[aria-current="true"] { color: var(--ink); }
-.nav-links a[aria-current="true"]::after { content: ""; position: absolute; left: 50%; bottom: 7px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); }
+.nav-links a { position: relative; display: flex; align-items: center; min-height: 44px; padding: 0 13px; border-radius: 999px; color: var(--muted); font-size: 14.5px; text-decoration: none; transition: color .2s ease, background-color .2s ease; }
+.nav-links a:hover { color: var(--ink); background: var(--glass-2); }
+.nav-links a[aria-current] { color: var(--ink); background: var(--glass-2); }
 .nav-cta { flex: none; }
-.menu-btn { display: none; margin-left: auto; width: 44px; height: 44px; border: 0; border-radius: 999px; background: var(--chip); color: var(--ink); cursor: pointer; align-items: center; justify-content: center; }
+.menu-btn { display: none; margin-left: auto; width: 44px; height: 44px; border: 0; border-radius: 999px; background: var(--glass-2); color: var(--ink); cursor: pointer; align-items: center; justify-content: center; }
 .menu-btn svg { width: 20px; height: 20px; }
 .menu-btn .x { display: none; }
 .menu-btn[aria-expanded="true"] .x { display: block; }
 .menu-btn[aria-expanded="true"] .bars { display: none; }
-.menu { max-width: var(--wrap); margin: 8px auto 0; padding: 8px; border-radius: 24px; background: var(--sheet); border: 1px solid var(--line-2); box-shadow: 0 24px 60px -24px rgb(0 0 0 / .9); display: grid; gap: 2px; transform-origin: top center; animation: pop .25s var(--ease) both; }
+.menu { max-width: 62rem; margin: 8px auto 0; padding: 8px; border-radius: 24px; background: rgb(17 16 24 / .96); border: 1px solid var(--line-2); box-shadow: 0 24px 60px -24px rgb(0 0 0 / .9); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); display: grid; gap: 2px; transform-origin: top center; animation: pop .25s var(--ease) both; }
 .menu a { display: flex; align-items: center; min-height: 48px; padding: 0 16px; border-radius: 16px; color: var(--ink); text-decoration: none; font-size: 17px; }
-.menu a:hover { background: var(--chip); }
+.menu a:hover, .menu a[aria-current] { background: var(--glass-2); }
+@media (max-width: 860px) { .nav-bar .nav-links, .nav-bar .nav-cta { display: none; } .menu-btn { display: flex; } }
 
 /* ---------- Buttons ---------- */
-.btn { position: relative; isolation: isolate; overflow: hidden; display: inline-flex; align-items: center; gap: 10px; height: 52px; padding: 0 24px 0 20px; border-radius: 999px; font: 600 16px/1 var(--sans); letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; cursor: pointer; transition: transform .25s var(--spring), box-shadow .25s ease, background-color .2s ease, border-color .2s ease; }
-.btn svg { flex: none; transition: transform .35s var(--spring); }
-.btn:hover { transform: translateY(-2px); }
-.btn:active { transform: translateY(0) scale(.98); transition-duration: .08s; }
-.btn-primary { background: var(--violet); color: var(--on-violet); box-shadow: 0 0 0 0 rgb(169 139 255 / 0); }
-.btn-primary:hover { color: var(--on-violet); background: var(--violet-hover); box-shadow: 0 12px 30px -12px rgb(169 139 255 / .6); }
-.btn-primary::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(105deg, transparent 30%, rgb(255 255 255 / .35) 50%, transparent 70%); transform: translateX(-120%); transition: transform .7s var(--ease); }
-.btn-primary:hover::after { transform: translateX(120%); }
-.btn-ghost { background: var(--sheet); color: var(--ink); border: 1px solid var(--line-2); }
-.btn-ghost:hover { color: var(--ink); border-color: #4a4855; background: var(--nest); box-shadow: 0 12px 30px -16px rgb(0 0 0 / .9); }
-.btn:hover .apple { transform: translateY(-1px) rotate(-6deg); }
-.btn:hover .windows { transform: scale(1.12); }
-.btn-sm { height: 44px; padding: 0 20px; font-size: 15px; }
-.beta { font-size: 11px; font-weight: 600; letter-spacing: .02em; padding: 4px 8px; border-radius: 999px; background: var(--chip); color: #c9c7d3; }
-.btn-primary .beta { background: rgb(11 10 16 / .14); color: var(--on-violet); }
+.btn { position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 0 24px; border-radius: 999px; font: 600 16px/1 var(--sans); letter-spacing: -.01em; text-decoration: none; white-space: nowrap; cursor: pointer; border: 0; transition: transform .35s var(--spring), background-color .2s ease, box-shadow .3s ease, color .2s ease; }
+.btn:active { transform: scale(.97); }
+.btn svg { flex: none; }
+.btn-primary { background: var(--pearl); color: var(--on-pearl); box-shadow: inset 0 -2px 0 rgb(0 0 0 / .08), 0 1px 0 rgb(255 255 255 / .5) inset, 0 12px 32px -12px rgb(185 163 255 / .55); }
+/* An iris glow that wakes on hover. */
+.btn-primary::before { content: ""; position: absolute; inset: -2px; z-index: -1; border-radius: inherit; background: var(--iris); filter: blur(14px); opacity: 0; transition: opacity .4s ease; }
+.btn-primary:hover { color: var(--on-pearl); transform: translateY(-1px); }
+.btn-primary:hover::before, .btn-primary:focus-visible::before { opacity: .75; }
+.btn-ghost { background: rgb(18 17 26 / .62); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 rgb(255 255 255 / .06); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.btn-ghost:hover { color: var(--ink); background: rgb(40 38 52 / .72); transform: translateY(-1px); }
+.btn-sm { min-height: 44px; padding: 0 18px; font-size: 14.5px; }
+.beta { font: 500 11px/1 var(--code); letter-spacing: .06em; text-transform: uppercase; padding: 4px 7px; border-radius: 6px; background: rgb(255 255 255 / .1); color: #c9c5d6; }
+.btn-primary .beta { background: rgb(11 10 16 / .1); color: #3a3748; }
 .downloads { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 /* The visitor's own system leads: on Windows the Windows button comes first and takes the primary style. */
 [data-os-detected="windows"] .downloads .dl-win { order: -1; }
+@media (max-width: 400px) { .btn { white-space: normal; text-align: center; line-height: 1.25; padding-block: 12px; } }
 
+/* ---------- Footer ---------- */
+footer { position: relative; isolation: isolate; overflow: hidden; padding: 120px 0 40px; font-size: 14px; color: var(--muted); }
+footer > .art-bg { --mask: linear-gradient(to bottom, transparent 0, #000 46px, #000 64px, transparent 118px); }
+footer .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 28px; padding-top: 28px; border-top: 1px solid var(--line); }
+footer .fb { display: flex; align-items: center; gap: 10px; }
+footer .fb img { width: 26px; height: 26px; }
+footer nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 0 20px; }
+/* Each link is at least 32 px tall, so it's easy to hit. */
+footer nav a { display: inline-flex; align-items: center; min-height: 32px; color: var(--muted); text-decoration: none; }
+footer nav a:hover, footer nav a[aria-current] { color: var(--ink); }
+footer nav a[aria-current] { text-decoration: underline; text-decoration-color: var(--accent); }
+.gh-count { margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: var(--glass-2); color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pf-badge { line-height: 0; border-radius: 8px; transition: transform .2s ease; }
+.pf-badge img { height: 40px; width: auto; }
+.pf-badge:hover { transform: translateY(-2px); }
+@media (max-width: 640px) { footer nav { margin-left: 0; } }
+
+/* ---------- People's settings ----------
+   Reduce Motion: everything arrives in place and nothing moves on its own.
+   Reduce Transparency: surfaces turn solid. Increase Contrast: brighter
+   secondary text and edges, quieter art. Forced colours (Windows contrast
+   themes): the art steps aside and controls keep visible edges. */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
+  .js .load, .js .reveal { opacity: 1; transform: none; filter: none; }
+  .page-art img { animation: none; transform: scale(1.04); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .nav-bar, .nav.scrolled .nav-bar, .menu, .glass, .btn-ghost { background: var(--raise); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .surface { background: var(--card); }
+}
+@media (prefers-contrast: more) {
+  :root { --muted: #dcd9e6; --dim: #c6c2d4; --line: rgb(255 255 255 / .28); --line-2: rgb(255 255 255 / .4); --surface: rgb(12 11 17 / .94); }
+  .art-bg img, .ambient img { opacity: calc(var(--a, .6) * .55); }
+}
+@media (forced-colors: active) {
+  .art-bg, .ambient, .page-art, .grain { display: none; }
+  em.iris { background: none; color: CanvasText; -webkit-text-fill-color: CanvasText; }
+  .btn, .nav-bar, .menu, .surface, .glass { border: 1px solid CanvasText; }
+  .btn-primary::before { display: none; }
+}
+/* ======== Shared base: end ======== */
+
+/* ======== Home page ======== */
 /* ---------- Hero ---------- */
-.hero { padding: 88px 0 48px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 26px; }
-.eyebrow { display: inline-flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 999px; background: var(--sheet); border: 1px solid var(--line); font-size: 14px; font-weight: 500; }
-.eyebrow i { width: 8px; height: 8px; border-radius: 2px; background: #8b6cff; }
-.eyebrow i.t { background: #22b8d6; margin-left: 4px; }
-.hero h1 { max-width: 980px; font-size: clamp(44px, 7.2vw, 80px); line-height: 1.04; letter-spacing: -0.045em; }
-.hl { border-radius: 6px; padding: 0 .08em; background-repeat: no-repeat; background-position: 0 58%; background-size: 100% 84%; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.hl-v { background-image: linear-gradient(var(--hl-violet), var(--hl-violet)); }
-.hl-t { background-image: linear-gradient(var(--hl-teal), var(--hl-teal)); }
-.js .ready .hero .hl { animation: sweep .75s cubic-bezier(.6, 0, .2, 1) both; animation-delay: .75s; }
-.js .ready .hero .hl-t { animation-delay: 1.05s; }
-.js .hero .hl { background-size: 0% 84%; }
-.lede { max-width: 600px; font-size: 19px; color: var(--muted); }
-.trust { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 22px; font-size: 14px; color: var(--muted); }
+.hero { position: relative; isolation: isolate; padding: 168px 0 0; overflow: clip; }
+.hero-art { position: absolute; inset: 0 0 auto; height: clamp(980px, 128vh, 1400px); z-index: -1; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%); mask-image: linear-gradient(to bottom, #000 62%, transparent 100%); }
+.hero-art img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; transform-origin: 50% 70%; animation: drift 38s ease-in-out infinite alternate; }
+.hero-art::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 60% 45% at 50% 18%, rgb(7 6 11 / .7), transparent 70%); }
+.hero-copy { position: relative; text-align: center; display: flex; flex-direction: column; align-items: center; }
+.chip { display: inline-flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; border-radius: 999px; background: rgb(255 255 255 / .06); box-shadow: inset 0 0 0 1px var(--line-2); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); color: var(--muted); font-size: 13.5px; text-decoration: none; transition: background-color .2s ease, color .2s ease; }
+.chip:hover { background: rgb(255 255 255 / .1); color: var(--ink); }
+.chip b { font: 600 11px/1 var(--code); letter-spacing: .08em; text-transform: uppercase; padding: 6px 9px; border-radius: 999px; background: var(--pearl); color: var(--on-pearl); }
+.chip svg { transition: transform .3s var(--spring); }
+.chip:hover svg { transform: translateX(3px); }
+.hero h1 { margin-top: 28px; font-size: clamp(3.1rem, 8vw, 7.2rem); line-height: .96; letter-spacing: -.025em; }
+.hero h1 em { font-style: italic; }
+.hero .lede { margin-top: 26px; }
+.hero .downloads { margin-top: 36px; }
+.trust { list-style: none; margin: 26px 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 22px; font-size: 13.5px; color: var(--dim); }
 .trust li { display: flex; align-items: center; gap: 8px; }
-.trust li::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+.trust svg { color: var(--green); }
 
-/* ---------- Demo ---------- */
-.demo { padding: 8px 0 96px; display: flex; flex-direction: column; align-items: center; gap: 20px; }
-.demo-controls { display: flex; align-items: center; gap: 8px; }
-.tabs { position: relative; display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--sheet); border: 1px solid var(--line); }
-.tab { position: relative; z-index: 1; min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: 500 15px/1 var(--sans); white-space: nowrap; cursor: pointer; overflow: hidden; transition: color .3s ease; }
-.tab:hover { color: var(--ink); }
-.tab[aria-selected="true"] { color: var(--on-violet); }
-.tab-pill { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 0; width: 0; border-radius: 999px; background: var(--ink); transition: transform .45s var(--spring), width .45s var(--spring); }
-.tab-progress { position: absolute; left: 14px; right: 14px; bottom: 6px; height: 2px; border-radius: 2px; background: rgb(11 10 16 / .35); transform: scaleX(0); transform-origin: left; opacity: 0; }
-.playing .tab[aria-selected="true"] .tab-progress { opacity: 1; animation: progress var(--dwell, 6s) linear both; }
+/* ---------- The demo: a desktop where Focal works as it does on your screen ---------- */
+.demo { position: relative; margin-top: 76px; padding-bottom: 40px; }
+.demo-controls { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; margin-bottom: 18px; }
+.tabs { position: relative; display: inline-flex; padding: 5px; border-radius: 999px; background: rgb(14 13 20 / .6); box-shadow: inset 0 0 0 1px var(--line-2); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); }
+.tab-pill { position: absolute; top: 5px; left: 0; height: calc(100% - 10px); border-radius: 999px; background: rgb(255 255 255 / .12); box-shadow: inset 0 1px 0 rgb(255 255 255 / .12); transition: transform .5s var(--spring), width .5s var(--spring); }
+.tab { position: relative; z-index: 1; min-height: 40px; padding: 0 18px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: 500 14.5px/1 var(--sans); cursor: pointer; overflow: hidden; transition: color .2s ease; }
+.tab:hover, .tab[aria-selected="true"] { color: var(--ink); }
+.tab-progress { position: absolute; left: 18px; right: 18px; bottom: 5px; height: 2px; border-radius: 2px; background: var(--iris); transform-origin: left; transform: scaleX(0); opacity: 0; }
+.playing .tab[aria-selected="true"] .tab-progress { opacity: .9; animation: progress var(--dwell, 6s) linear both; }
 .paused .tab[aria-selected="true"] .tab-progress { animation-play-state: paused; }
-.pause { width: 44px; height: 44px; border-radius: 999px; border: 1px solid var(--line); background: var(--sheet); color: var(--muted); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: color .2s ease, border-color .2s ease, transform .25s var(--spring); }
-.pause:hover { color: var(--ink); border-color: var(--line-2); transform: scale(1.05); }
+.ctl { display: inline-flex; align-items: center; gap: 10px; min-height: 50px; padding: 0 16px 0 12px; border: 0; border-radius: 999px; background: rgb(14 13 20 / .6); box-shadow: inset 0 0 0 1px var(--line-2); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); color: var(--ink); font: 500 14.5px/1 var(--sans); cursor: pointer; }
+.ctl:hover { background: rgb(30 28 40 / .7); }
+.switch { position: relative; width: 38px; height: 22px; border-radius: 999px; background: rgb(255 255 255 / .16); transition: background-color .3s ease; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgb(0 0 0 / .4); transition: transform .4s var(--spring); }
+[aria-pressed="true"] > .switch { background: var(--iris); }
+[aria-pressed="true"] > .switch::after { transform: translateX(16px); }
+.pause { width: 50px; padding: 0; justify-content: center; }
 .pause svg { width: 16px; height: 16px; }
 .pause .play { display: none; }
 .pause[aria-pressed="true"] .play { display: block; }
 .pause[aria-pressed="true"] .bars { display: none; }
 
-.stage { position: relative; width: 100%; perspective: 1600px; }
-.stage::before { content: ""; position: absolute; inset: 8% 10% -4%; z-index: -1; border-radius: 50%; background: radial-gradient(closest-side, rgb(139 108 255 / .18), transparent); filter: blur(40px); pointer-events: none; }
-.sheet-frame { padding: 10px; border-radius: 32px; background: var(--sheet); border: 1px solid var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / .4), 0 30px 80px -40px rgb(0 0 0 / .9); transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .6s var(--ease); will-change: transform; }
-.screen { position: relative; aspect-ratio: 16 / 9; border-radius: 24px; overflow: hidden; background: var(--wall); container-type: inline-size; }
-.screen::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(120% 80% at 50% 0%, rgb(255 255 255 / .04), transparent 60%); }
-.banner { position: absolute; left: 50%; top: 16px; z-index: 20; translate: -50% 0; display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px; background: var(--live); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; box-shadow: 0 10px 30px -12px rgb(0 0 0 / .8); }
-.banner::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; }
-.banner.guest { background: #3a3548; }
+.device { position: relative; max-width: 1120px; margin: 0 auto; padding: 9px; border-radius: 24px; background: linear-gradient(180deg, #2a2834, #121118 60%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .09), inset 0 1px 0 rgb(255 255 255 / .14), 0 50px 120px -30px rgb(0 0 0 / .95), 0 0 0 1px rgb(0 0 0 / .6); transform: perspective(2400px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .6s var(--ease); }
+/* A glow of the iris under the screen. */
+.device::before { content: ""; position: absolute; inset: 8% 6% -4%; z-index: -1; background: var(--iris); filter: blur(90px); opacity: .28; border-radius: 40%; }
+.screen { position: relative; aspect-ratio: 16 / 10; border-radius: 15px; overflow: hidden; container-type: inline-size; background: #0b0a12 url(img/art/aurora.webp) 50% 50% / cover; font-size: 1.05cqw; user-select: none; -webkit-user-select: none; }
+.mbar { position: absolute; inset: 0 0 auto; z-index: 4; height: 2.4cqw; display: flex; align-items: center; gap: 1.6cqw; padding: 0 1.4cqw; background: rgb(12 11 18 / .42); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); color: rgb(255 255 255 / .92); font-size: 1.05cqw; font-weight: 500; }
+.mbar .apple { width: 1.15cqw; height: 1.15cqw; }
+.mbar .m { opacity: .85; }
+.mbar .m b { font-weight: 700; }
+.mbar .r { margin-left: auto; display: flex; align-items: center; gap: 1.4cqw; }
+.mbar .glyph { width: 1.5cqw; height: 1.5cqw; border-radius: 50%; background: conic-gradient(from 200deg, #22b8d6, #38d9a0, #ffc94a, #f2552c, #8b6cff, #22b8d6); box-shadow: inset 0 0 0 .32cqw #121118; outline: .12cqw solid rgb(255 255 255 / .9); outline-offset: -.04cqw; transition: opacity .3s ease; }
+.screen.off .mbar .glyph { opacity: .45; filter: grayscale(1); }
+/* The blur sits between the window in front and everything else, as Focal's
+   does. It sweeps on and off from the switch's corner, like Focal's reveal. */
+.veil { position: absolute; inset: 0; z-index: 2; pointer-events: none; backdrop-filter: blur(1.7cqw) saturate(1.2); -webkit-backdrop-filter: blur(1.7cqw) saturate(1.2); background: rgb(14 12 24 / .1); clip-path: circle(150% at var(--vx, 88%) var(--vy, 0%)); transition: clip-path 1.1s var(--ease); }
+.veil::after { content: ""; position: absolute; inset: 0; background: var(--grain); opacity: .1; mix-blend-mode: overlay; }
+.screen.off .veil { clip-path: circle(0% at var(--vx, 88%) var(--vy, 0%)); }
+.dwin { position: absolute; z-index: 1; display: flex; flex-direction: column; border-radius: .9cqw; overflow: hidden; background: rgb(26 25 34 / .94); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .09), 0 2cqw 4cqw -1cqw rgb(0 0 0 / .65); color: #ece9f5; cursor: pointer; transition: left .9s var(--ease), top .9s var(--ease), width .9s var(--ease), height .9s var(--ease), box-shadow .4s ease, transform .4s var(--spring); }
+.dwin.front { z-index: 3; cursor: default; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14), 0 3cqw 6cqw -1cqw rgb(0 0 0 / .8); }
+.dwin.lift { transform: scale(1.012); }
+.dwin .tb { flex: none; height: 2.5em; display: flex; align-items: center; gap: .55em; padding: 0 .9em; background: rgb(255 255 255 / .035); border-bottom: 1px solid rgb(255 255 255 / .06); }
+.dwin .tb i { width: .8em; height: .8em; border-radius: 50%; background: #ff5f57; }
+.dwin .tb i:nth-child(2) { background: #febc2e; }
+.dwin .tb i:nth-child(3) { background: #28c840; }
+.dwin .tb span { margin-left: .6em; font-size: .95em; font-weight: 500; color: rgb(255 255 255 / .62); }
+.dwin .body { flex: 1; min-height: 0; padding: 1.1em 1.2em; display: flex; flex-direction: column; gap: .8em; transition: opacity .25s ease; }
+.dwin.swap .body { opacity: 0; }
+.dwin h4 { margin: 0; font-size: 1.7em; font-weight: 650; letter-spacing: -.02em; line-height: 1.1; }
+.dwin p { margin: 0; font-size: 1em; line-height: 1.35; color: rgb(255 255 255 / .72); }
+.k-label { font-size: .8em; text-transform: uppercase; letter-spacing: .12em; color: rgb(255 255 255 / .5); }
+.k-amt { font-size: 2.3em; font-weight: 650; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.k-rows { display: flex; flex-direction: column; gap: .5em; margin-top: auto; }
+.k-rows div { display: flex; justify-content: space-between; gap: 1em; padding: .55em .7em; border-radius: .5em; background: rgb(255 255 255 / .05); font-size: .9em; }
+.k-rows div span:last-child { color: rgb(255 255 255 / .6); font-variant-numeric: tabular-nums; }
+.k-spark { height: 3.2em; border-radius: .5em; background: linear-gradient(180deg, rgb(95 227 178 / .3), transparent), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 30' preserveAspectRatio='none'%3E%3Cpath d='M0 24 L12 20 L24 22 L36 14 L48 16 L60 9 L72 12 L84 5 L100 7' fill='none' stroke='%235fe3b2' stroke-width='1.6' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
+.k-bubbles { display: flex; flex-direction: column; gap: .55em; margin-top: auto; }
+.k-bubbles p { max-width: 82%; padding: .6em .85em; border-radius: 1.1em; background: rgb(255 255 255 / .09); color: #f2f0f8; }
+.k-bubbles p.me { align-self: flex-end; background: #3f7cf6; color: #fff; }
+.k-who { display: flex; align-items: center; gap: .7em; }
+.k-av { width: 2.4em; height: 2.4em; border-radius: 50%; background: linear-gradient(135deg, #ffd474, #ff8a5c); flex: none; }
+.k-slide { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: .7em; padding: 1.6em; border-radius: .7em; background: radial-gradient(120% 90% at 85% 10%, rgb(185 163 255 / .35), transparent 60%), radial-gradient(90% 80% at 10% 100%, rgb(106 216 236 / .25), transparent 60%), #1b1a26; }
+.k-slide h4 { font-size: 3em; font-weight: 650; letter-spacing: -.035em; }
+.k-tag { align-self: flex-start; padding: .35em .7em; border-radius: 999px; background: rgb(255 255 255 / .12); font-size: .8em; letter-spacing: .1em; text-transform: uppercase; }
+.k-bars { display: flex; align-items: flex-end; gap: .6em; height: 4.4em; margin-top: .4em; }
+.k-bars i { flex: 1; height: var(--h); border-radius: .3em .3em 0 0; background: var(--iris); background-size: 600% 100%; background-position: var(--p, 0%) 0; opacity: .9; }
+.k-thumbs { display: flex; gap: .6em; }
+.k-thumbs i { flex: 1; height: 3.6em; border-radius: .4em; background: rgb(255 255 255 / .07); }
+.k-thumbs i:first-child { box-shadow: inset 0 0 0 2px #8b6cff; }
+.k-list { display: flex; flex-direction: column; gap: .15em; }
+.k-list div { display: grid; grid-template-columns: 2em 1fr; gap: .1em .7em; padding: .55em .4em; border-bottom: 1px solid rgb(255 255 255 / .06); }
+.k-list .k-av { width: 2em; height: 2em; grid-row: span 2; }
+.k-list b { font-size: .95em; font-weight: 600; }
+.k-list span { font-size: .88em; color: rgb(255 255 255 / .6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.k-grid { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: .45em; }
+.k-grid i { border-radius: .35em; background: url(img/art/hero-sm.webp) var(--p, 50% 50%) / 420% auto; }
+.k-film { flex: 1; position: relative; border-radius: .5em; overflow: hidden; background: #000 url(img/art/ember-sm.webp) 30% 40% / 180% auto; }
+.k-film::after { content: ""; position: absolute; inset: auto 0 0; height: 40%; background: linear-gradient(transparent, rgb(0 0 0 / .7)); }
+.k-player { display: flex; align-items: center; gap: 1em; font-size: .9em; color: rgb(255 255 255 / .75); font-variant-numeric: tabular-nums; }
+.k-player .bar { flex: 1; height: .35em; border-radius: 1em; background: rgb(255 255 255 / .15); overflow: hidden; }
+.k-player .bar i { display: block; width: 61%; height: 100%; background: #fff; }
+.k-play { width: 1.1em; height: 1.1em; background: #fff; clip-path: polygon(15% 0, 100% 50%, 15% 100%); }
+.banner { position: absolute; left: 50%; top: 4cqw; z-index: 5; display: flex; align-items: center; gap: .8em; padding: .8em 1.3em; border-radius: 999px; background: rgb(18 17 26 / .82); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12), 0 1cqw 3cqw -1cqw rgb(0 0 0 / .7); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); font-size: 1.1em; font-weight: 500; white-space: nowrap; transform: translateX(-50%); }
+.banner::before { content: ""; width: .7em; height: .7em; border-radius: 50%; background: var(--live); animation: pulse 2s infinite; }
+.banner.guest::before { background: var(--accent); animation: none; }
 .banner.show { animation: pop .45s var(--ease) both; }
-.dwin { position: absolute; border-radius: 14px; overflow: hidden; background: #fff; color: #0e0d14; box-shadow: 0 24px 60px -20px rgb(0 0 0 / .7), 0 0 0 1px rgb(255 255 255 / .06); transition: left .75s var(--ease), top .75s var(--ease), width .75s var(--ease), height .75s var(--ease), filter .55s ease, opacity .55s ease; }
-.dwin.soft { filter: blur(8px) saturate(.85); opacity: .92; }
-.dwin.sharp { z-index: 10; }
-.dwin .tb { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; background: #f7f7f9; border-bottom: 1px solid #ededf1; }
-.dwin .tb i { width: 9px; height: 9px; border-radius: 50%; background: #d3d2da; }
-.dwin .tb span { margin-left: 8px; font-size: 12px; font-weight: 600; color: #57555f; }
-.dwin .body { padding: 16px; display: flex; flex-direction: column; gap: 8px; transition: opacity .2s ease; }
-.dwin.swap .body, .dwin.swap .tb span { opacity: 0; }
-.dwin .head { font-size: clamp(14px, 2.6cqw, 40px); font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; }
-.dwin.sharp .head { font-size: clamp(18px, 3.4cqw, 40px); }
-.dwin .sub { font-size: clamp(11px, 1.25cqw, 14px); color: #57555f; }
-.dwin .line { height: 8px; width: 78%; border-radius: 4px; background: #ededf1; }
-.dwin .line + .line { width: 58%; }
-.caption { max-width: 640px; text-align: center; font-size: 17px; color: var(--muted); min-height: 3.1em; transition: opacity .25s ease; }
+.banner.nudge { animation: nudge .5s ease; }
+@keyframes nudge { 0%, 100% { transform: translateX(-50%); } 20% { transform: translateX(calc(-50% - 8px)); } 40% { transform: translateX(calc(-50% + 8px)); } 60% { transform: translateX(calc(-50% - 5px)); } 80% { transform: translateX(calc(-50% + 3px)); } }
+.caption { max-width: 40rem; margin: 26px auto 0; text-align: center; color: var(--muted); font-size: 16px; min-height: 3.2em; transition: opacity .25s ease; }
 .caption.swap { opacity: 0; }
+.hint { display: none; margin-top: 6px; text-align: center; }
+@media (hover: hover) and (pointer: fine) { .hint { display: block; } }
 
-/* ---------- Sheets and cards ---------- */
-.sheet { margin: 0 8px; padding: 104px 0; border-radius: 32px; background: var(--sheet); border: 1px solid var(--line); }
-.sec-head { display: flex; flex-direction: column; gap: 12px; }
-.sec-head.center { align-items: center; text-align: center; }
-.sec-head h2 { font-size: clamp(36px, 5vw, 52px); line-height: 1.05; letter-spacing: -0.04em; }
-.sec-head p { max-width: 560px; font-size: 18px; color: var(--muted); }
-.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); }
-.card { position: relative; padding: 8px; border-radius: 26px; background: var(--nest); display: flex; flex-direction: column; transition: transform .4s var(--spring), box-shadow .4s ease; }
-.card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; padding: 1px; background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%), rgb(185 163 255 / .55), transparent 70%); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; opacity: 0; transition: opacity .3s ease; }
-.card:hover { transform: translateY(-4px); box-shadow: 0 24px 50px -30px rgb(0 0 0 / .9); }
+/* ---------- Statement: words come into focus as you scroll ---------- */
+.statement { padding: clamp(130px, 18vw, 230px) 0; }
+.statement p { max-width: 58rem; margin: 0 auto; text-align: center; font-family: var(--serif); font-size: clamp(2.1rem, 4.6vw, 4.1rem); line-height: 1.08; letter-spacing: -.015em; }
+.js .statement .w { display: inline-block; filter: blur(var(--b, 0px)); opacity: var(--o, 1); transition: filter .25s linear, opacity .25s linear; will-change: filter; }
+.statement em { font-style: italic; }
+.statement .wrap { position: relative; }
+.statement .wrap::before { content: ""; position: absolute; inset: -12% -4%; z-index: -1; background: radial-gradient(closest-side, rgb(7 6 11 / .72), rgb(7 6 11 / .35) 70%, transparent); }
+
+/* ---------- Section heads ---------- */
+.sec-head { display: flex; flex-direction: column; gap: 18px; max-width: 46rem; }
+.sec-head.center { margin-inline: auto; text-align: center; align-items: center; }
+.sec-head h2 { font-size: clamp(2.6rem, 5.4vw, 4.6rem); line-height: 1; }
+.sec-head p { color: var(--muted); font-size: 18px; max-width: 38rem; }
+
+/* ---------- Feature rows ---------- */
+.rows { display: flex; flex-direction: column; gap: clamp(72px, 10vw, 130px); padding-top: 24px; }
+.row { display: grid; grid-template-columns: 1fr 1.15fr; align-items: center; gap: clamp(32px, 6vw, 88px); }
+.row.flip { grid-template-columns: 1.15fr 1fr; }
+.row.flip .row-text { order: 2; }
+.row-text { display: flex; flex-direction: column; gap: 18px; max-width: 30rem; }
+.row-text h3 { font-family: var(--serif); font-weight: 400; font-size: clamp(2.1rem, 3.6vw, 3.1rem); line-height: 1.02; letter-spacing: -.015em; }
+.row-text p { color: var(--muted); }
+.ticks { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 15.5px; color: var(--muted); }
+.ticks li { display: flex; gap: 12px; align-items: flex-start; }
+.ticks li::before { content: ""; flex: none; width: 18px; height: 18px; margin-top: 3px; border-radius: 50%; background: var(--iris); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-1.6 15.4-4.3-4.2 1.5-1.5 2.8 2.7 6-6 1.5 1.5-7.5 7.5Z'/%3E%3C/svg%3E") center / contain; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-1.6 15.4-4.3-4.2 1.5-1.5 2.8 2.7 6-6 1.5 1.5-7.5 7.5Z'/%3E%3C/svg%3E") center / contain; }
+.panel { position: relative; isolation: isolate; aspect-ratio: 5 / 4; border-radius: 30px; overflow: hidden; display: grid; place-items: center; background: #0d0c13 var(--art) var(--pos, 50% 50%) / var(--size, cover); box-shadow: inset 0 0 0 1px var(--line), 0 40px 90px -40px rgb(0 0 0 / .9); }
+.panel::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(80% 70% at 50% 50%, transparent, rgb(7 6 11 / .55)); }
+.glass { background: rgb(22 20 32 / .52); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14), inset 0 1px 0 rgb(255 255 255 / .16), 0 30px 60px -24px rgb(0 0 0 / .8); backdrop-filter: blur(26px) saturate(1.6); -webkit-backdrop-filter: blur(26px) saturate(1.6); }
+/* Presenter Mode: Focal's menu, with what it locks greyed out. */
+.p-menu { width: min(78%, 340px); padding: 8px; border-radius: 18px; display: flex; flex-direction: column; gap: 2px; font-size: 14.5px; }
+.p-menu .it { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; }
+.p-menu .it.on { background: rgb(255 255 255 / .08); font-weight: 600; }
+.p-menu .it.off { color: rgb(255 255 255 / .4); }
+.p-menu .it .k { margin-left: auto; font: 500 12px/1 var(--code); color: rgb(255 255 255 / .4); }
+.p-menu .sep { height: 1px; margin: 4px 10px; background: rgb(255 255 255 / .08); }
+.p-menu .switch { margin-left: auto; }
+.p-menu .switch.on { background: var(--iris); }
+.p-menu .switch.on::after { transform: translateX(16px); }
+.p-share { position: absolute; top: 9%; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 9px 16px; border-radius: 999px; font-size: 13.5px; font-weight: 500; white-space: nowrap; }
+.p-share::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--live); animation: pulse 2s infinite; }
+/* Guest Lock: the unlock prompt. */
+.g-card { width: min(80%, 320px); padding: 28px 24px 18px; border-radius: 22px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.g-card .fp { width: 58px; height: 58px; color: #ff8a8f; margin-bottom: 6px; }
+.g-card b { font-size: 16px; }
+.g-card span { font-size: 13.5px; color: rgb(255 255 255 / .7); line-height: 1.4; }
+.g-card .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; margin-top: 10px; }
+.g-card .acts i { padding: 9px 0; border-radius: 10px; background: rgb(255 255 255 / .1); font-style: normal; font-size: 13.5px; }
+.g-card .acts i + i { background: #3f7cf6; }
+/* Hide Everything: the keys and the onlooker note. */
+.h-stack { display: flex; flex-direction: column; align-items: center; gap: 26px; }
+.keys { display: flex; gap: 10px; }
+kbd { display: grid; place-items: center; min-width: 58px; height: 58px; padding: 0 12px; border-radius: 14px; font: 500 22px/1 var(--sans); color: var(--ink); background: linear-gradient(180deg, rgb(255 255 255 / .16), rgb(255 255 255 / .06)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16), inset 0 -3px 0 rgb(0 0 0 / .35), 0 10px 24px -10px rgb(0 0 0 / .8); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.keys.win kbd { font-size: 17px; }
+.in .keys kbd { animation: press 3.6s var(--ease) infinite; animation-delay: calc(var(--k, 0) * 90ms + .6s); }
+@keyframes press { 0%, 18%, 100% { transform: none; } 8% { transform: translateY(3px); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16), inset 0 -1px 0 rgb(0 0 0 / .35), 0 4px 10px -6px rgb(0 0 0 / .8); } }
+.note { display: flex; align-items: center; gap: 12px; padding: 12px 18px 12px 14px; border-radius: 999px; font-size: 14.5px; font-weight: 500; }
+.note svg { color: #ffd474; }
+.note small { font: 500 11px/1 var(--code); letter-spacing: .08em; text-transform: uppercase; color: rgb(255 255 255 / .55); margin-left: 6px; }
+/* Focus sessions: the ring around the menu-bar icon. */
+.f-stack { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.ring { position: relative; width: 168px; height: 168px; display: grid; place-items: center; border-radius: 50%; }
+.ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring .track { stroke: rgb(255 255 255 / .1); }
+.ring .left { stroke: url(#ring-iris); stroke-dasharray: 452; stroke-dashoffset: 452; transition: stroke-dashoffset 2.4s var(--ease); }
+.in .ring .left { stroke-dashoffset: 126; }
+.ring div { text-align: center; }
+.ring b { display: block; font-family: var(--serif); font-weight: 400; font-size: 52px; line-height: 1; }
+.ring span { font-size: 13px; color: rgb(255 255 255 / .7); }
+.f-chips { display: flex; gap: 8px; }
+.f-chips i { font-style: normal; padding: 9px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 500; }
+.f-chips i.on { background: var(--pearl); color: var(--on-pearl); box-shadow: none; }
+
+/* ---------- Bento ---------- */
+.features { padding-block: clamp(120px, 14vw, 180px) 40px; }
+.bento { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 56px; }
+.card { position: relative; display: flex; flex-direction: column; overflow: hidden; border-radius: 26px; background: linear-gradient(180deg, rgb(255 255 255 / .05), rgb(255 255 255 / .015)), var(--surface); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgb(255 255 255 / .05); transition: transform .5s var(--spring), box-shadow .3s ease; }
+.card:hover { transform: translateY(-4px); box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 rgb(255 255 255 / .08), 0 30px 60px -30px rgb(0 0 0 / .9); }
+/* A light that follows the pointer. */
+.card::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 0%), rgb(185 163 255 / .12), transparent 45%); opacity: 0; transition: opacity .3s ease; }
 .card:hover::before { opacity: 1; }
-.card .art { position: relative; height: 180px; border-radius: 20px; background: var(--sheet); display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; padding: 20px; overflow: hidden; }
-.card .art::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 0%), rgb(185 163 255 / .07), transparent 70%); opacity: 0; transition: opacity .3s ease; }
-.card:hover .art::after { opacity: 1; }
-.card .txt { padding: 20px 18px 16px; display: flex; flex-direction: column; gap: 6px; }
-.card h3 { font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
-.card .txt p { font-size: 16px; color: var(--muted); }
-.pill { display: inline-flex; align-items: center; padding: 9px 14px; border-radius: 999px; background: var(--chip); font-size: 14px; font-weight: 500; color: var(--ink); transition: transform .3s var(--spring), background-color .2s ease; }
-
-/* Gestures */
-.g-shake:hover, .card:hover .g-shake { animation: shake .6s ease 1; }
-.g-corner { position: relative; }
-.g-corner::after { content: ""; position: absolute; right: -3px; top: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); opacity: 0; transform: scale(.4); transition: opacity .3s ease, transform .4s var(--spring); }
-.card:hover .g-corner::after { opacity: 1; transform: none; }
-.card:hover .g-drag { transform: translateX(6px); }
-
-/* Look: a working segmented choice */
-.seg { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.seg button { position: relative; z-index: 1; min-height: 40px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--chip); color: var(--ink); font: 500 14px/1 var(--sans); cursor: pointer; transition: background-color .25s ease, color .25s ease, transform .3s var(--spring); }
-.seg button:hover { transform: translateY(-2px); }
-.seg button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
-.seg-note { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; font-size: 13px; color: var(--muted); }
-
-/* Phone */
-.toggle-pill { min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; font: 600 14px/1 var(--sans); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; transition: background-color .3s ease, color .3s ease, transform .3s var(--spring); }
-.toggle-pill[aria-pressed="true"] { background: var(--violet); color: var(--on-violet); }
-.toggle-pill[aria-pressed="false"] { background: var(--chip); color: var(--ink); }
-.toggle-pill:hover { transform: translateY(-2px); }
-.toggle-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; transition: transform .3s var(--spring); }
-.toggle-pill[aria-pressed="false"] .dot { transform: scale(.5); }
-
-/* Scriptable */
-.cmds { display: flex; flex-direction: column; gap: 4px; width: 100%; align-items: stretch; }
-.cmd { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: 400 14px/1 var(--code); text-align: left; cursor: pointer; transition: background-color .2s ease; }
-.cmd:hover { background: var(--nest); }
-.cmd .p { color: var(--accent); margin-right: 8px; }
-.cmd .copy { font: 500 12px/1 var(--sans); color: var(--muted); opacity: 0; transition: opacity .2s ease; }
-.cmd:hover .copy, .cmd:focus-visible .copy, .cmd.copied .copy { opacity: 1; }
-.cmd.copied .copy { color: var(--green); }
-
-/* Two windows */
-.mini { width: 92px; height: 62px; border-radius: 10px; border: 2px solid var(--ink); background: var(--sheet); transition: transform .4s var(--spring); }
-.mini.off { border: 0; background: var(--line-2); transition: filter .4s ease, opacity .4s ease; }
-.card:hover .mini.on { transform: translateY(-4px); }
-.card:hover .mini.on + .mini.on { transition-delay: .05s; }
-.card:hover .mini.off { filter: blur(3px); opacity: .7; }
-
-/* Updates */
-.upd { position: relative; width: 76px; height: 76px; transition: transform .5s var(--spring); }
-.upd img { width: 76px; height: 76px; }
-.upd .dot { position: absolute; right: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); border: 3px solid var(--sheet); animation: pulse 2.4s ease-out infinite; }
-.card:hover .upd { transform: scale(1.06) rotate(-4deg); }
-
-/* Chips */
-.chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-.chips li { display: flex; align-items: center; gap: 8px; padding: 8px 14px 8px 10px; border-radius: 999px; background: var(--nest); font-size: 15px; font-weight: 500; transition: transform .3s var(--spring), background-color .2s ease; }
-.chips li:hover { transform: translateY(-2px); background: var(--chip); }
-.chips svg { width: 18px; height: 18px; flex: none; }
+.card .art { position: relative; height: 200px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; align-content: center; gap: 10px; padding: 24px; }
+.card .txt { padding: 0 26px 26px; display: flex; flex-direction: column; gap: 6px; }
+.card h3 { font-size: 18px; }
+.card .txt p { color: var(--muted); font-size: 15.5px; line-height: 1.5; }
+.card.wide { grid-column: span 2; }
+.pill { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 999px; background: rgb(255 255 255 / .06); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--ink); font-size: 14px; white-space: nowrap; }
+.card:hover .g-shake { animation: shake .6s ease; }
+.card:hover .g-corner { transform: translate(6px, -6px); }
+.g-corner { transition: transform .4s var(--spring); }
+/* Your look: a working swatch. */
+.look { display: grid; grid-template-columns: 1fr; gap: 14px; width: 100%; max-width: 420px; }
+.swatch { position: relative; height: 96px; border-radius: 16px; overflow: hidden; background: url(img/art/hero-sm.webp) 50% 78% / cover; box-shadow: inset 0 0 0 1px var(--line-2); }
+.swatch .fx { position: absolute; inset: 0; backdrop-filter: blur(10px) saturate(1.2); -webkit-backdrop-filter: blur(10px) saturate(1.2); background: rgb(20 18 30 / .1); transition: background-color .4s ease, backdrop-filter .4s ease; }
+.swatch .fx::after { content: ""; position: absolute; inset: 0; background: var(--grain); opacity: 0; mix-blend-mode: overlay; transition: opacity .4s ease; }
+.swatch[data-t="grain"] .fx::after { opacity: .55; }
+.swatch[data-t="frost"] .fx { backdrop-filter: blur(16px) brightness(1.25) saturate(.9); -webkit-backdrop-filter: blur(16px) brightness(1.25) saturate(.9); background: rgb(255 255 255 / .12); }
+.swatch[data-t="frost"] .fx::after { opacity: .3; }
+.swatch[data-t="mist"] .fx { backdrop-filter: blur(22px) brightness(1.1); -webkit-backdrop-filter: blur(22px) brightness(1.1); background: radial-gradient(circle at 20% 30%, rgb(255 255 255 / .2) 0 2px, transparent 3px) 0 0 / 22px 22px, radial-gradient(circle at 60% 70%, rgb(255 255 255 / .16) 0 1.5px, transparent 2.5px) 0 0 / 31px 29px, rgb(210 220 235 / .14); }
+.swatch[data-t="mono"] .fx { backdrop-filter: blur(10px) grayscale(1); -webkit-backdrop-filter: blur(10px) grayscale(1); }
+.seg { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; padding: 4px; border-radius: 999px; background: rgb(255 255 255 / .05); box-shadow: inset 0 0 0 1px var(--line); }
+.seg button { flex: 1; min-height: 34px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: 500 13.5px/1 var(--sans); cursor: pointer; transition: background-color .2s ease, color .2s ease; }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"] { background: rgb(255 255 255 / .12); color: var(--ink); }
+.toggle-pill { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 16px 0 10px; border: 0; border-radius: 999px; background: rgb(255 255 255 / .08); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--ink); font: 500 14px/1 var(--sans); cursor: pointer; }
+.cmds { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 340px; }
+.cmd { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; padding: 0 8px 0 14px; border: 0; border-radius: 12px; background: rgb(0 0 0 / .35); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: 400 13.5px/1 var(--code); text-align: left; cursor: pointer; transition: box-shadow .2s ease; }
+.cmd:hover { box-shadow: inset 0 0 0 1px var(--line-2); }
+.cmd .p { color: var(--dim); margin-right: 10px; }
+.cmd .copy { padding: 6px 9px; border-radius: 8px; background: rgb(255 255 255 / .06); color: var(--muted); font: 500 11.5px/1 var(--sans); }
+.cmd.copied .copy { background: rgb(79 224 170 / .16); color: var(--green); }
+.mini { width: 74px; height: 56px; border-radius: 10px; background: rgb(255 255 255 / .08); box-shadow: inset 0 0 0 1px var(--line-2); }
+.mini.off { filter: blur(4px); opacity: .5; }
+.mini.on { background: linear-gradient(180deg, rgb(255 255 255 / .14), rgb(255 255 255 / .06)); }
+.upd { position: relative; }
+.upd img { width: 82px; height: 82px; animation: float 5s ease-in-out infinite; }
+.upd .dot { position: absolute; top: 6px; right: 4px; width: 16px; height: 16px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 3px var(--card); }
+.chips { list-style: none; margin: 28px 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.chips li { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 0 16px 0 12px; border-radius: 999px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: 14.5px; }
+.chips svg { width: 16px; height: 16px; color: var(--accent); }
 
 /* ---------- Privacy ---------- */
-.privacy { padding: 104px 0; display: flex; flex-direction: column; gap: 40px; }
-.stats { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
-.stat { padding: 26px; border-radius: 24px; background: var(--sheet); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; transition: transform .4s var(--spring), border-color .3s ease; }
-.stat:hover { transform: translateY(-3px); border-color: var(--line-2); }
-.stat b { font-size: 52px; line-height: 1; letter-spacing: -0.04em; font-weight: 600; color: var(--accent); }
-.stat span { font-size: 16px; color: var(--muted); }
-.notes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); }
-.note { padding: 28px; border-radius: 24px; background: var(--sheet); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; transition: border-color .3s ease; }
-.note:hover { border-color: var(--line-2); }
-.note h3 { font-size: 19px; font-weight: 600; }
-.note p { font-size: 16px; color: var(--muted); }
+.privacy { padding-top: clamp(120px, 14vw, 180px); }
+.priv { position: relative; isolation: isolate; overflow: hidden; border-radius: 36px; padding: clamp(36px, 6vw, 80px); background: #0c0b12; box-shadow: inset 0 0 0 1px var(--line); }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 56px; }
+.stat { padding: 24px; border-radius: 22px; background: rgb(14 13 20 / .74); box-shadow: inset 0 0 0 1px var(--line-2); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); display: flex; flex-direction: column; gap: 6px; }
+.stat b { font-family: var(--serif); font-weight: 400; font-size: clamp(2.6rem, 4.4vw, 3.8rem); line-height: 1; letter-spacing: -.02em; }
+.stat span { color: var(--muted); font-size: 14.5px; }
+.notes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+.notes > div { padding: 24px; border-radius: 22px; background: rgb(14 13 20 / .74); box-shadow: inset 0 0 0 1px var(--line); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+.notes h3 { font-size: 17px; margin-bottom: 6px; }
+.notes p { color: var(--muted); font-size: 15.5px; }
 
 /* ---------- Steps ---------- */
-.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
-.steps .art { height: 150px; }
-.steps .num { font-size: 14px; color: var(--muted); }
-.step1 img { width: 72px; height: 72px; }
-.card:hover .step1 img { animation: float 1.6s ease-in-out infinite; }
-.step2 { font-size: 15px; font-weight: 500; gap: 14px !important; }
-.step2 .from { padding: 9px 14px; border-radius: 12px; background: var(--chip); transition: transform .6s var(--ease); }
-.step2 .to { padding: 9px 14px; border-radius: 12px; background: var(--chip); transition: box-shadow .3s ease .3s; }
-.card:hover .step2 .from { transform: translateX(10px); }
-.card:hover .step2 .to { box-shadow: 0 0 0 2px var(--accent); }
-.keys { gap: 6px !important; font: 400 18px/1 var(--code); }
-.keys kbd { min-width: 44px; padding: 10px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--nest); text-align: center; font: inherit; box-shadow: 0 3px 0 var(--line-2); }
-.card:hover .keys kbd, .keys.go kbd { animation: press .5s ease both; }
-.card:hover .keys kbd:nth-child(2), .keys.go kbd:nth-child(2) { animation-delay: .08s; }
-.card:hover .keys kbd:nth-child(3), .keys.go kbd:nth-child(3) { animation-delay: .16s; }
-.card:hover .keys kbd:nth-child(4), .keys.go kbd:nth-child(4) { animation-delay: .24s; }
-.keys.win { font-size: 15px; }
-.keys.win kbd { min-width: 0; padding: 10px 12px; }
+.steps-sec { padding-block: clamp(120px, 14vw, 180px) 40px; }
+.steps { list-style: none; margin: 56px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.steps .art { height: 170px; }
+.num { font: 500 12px/1 var(--code); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); margin-bottom: 6px; }
+.step2 { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+.step2 .from, .step2 .to { padding: 10px 14px; border-radius: 12px; background: rgb(255 255 255 / .06); box-shadow: inset 0 0 0 1px var(--line-2); }
+.step2 .arrow { color: var(--accent); transition: transform .4s var(--spring); }
+.card:hover .step2 .arrow { transform: translateX(4px); }
+.steps .keys kbd { min-width: 46px; height: 46px; font-size: 18px; border-radius: 12px; }
+.steps .keys.win kbd { font-size: 14px; }
 
 /* ---------- FAQ ---------- */
-.faq { max-width: 720px; margin: 0 auto; padding: 104px 0; display: flex; flex-direction: column; gap: 28px; }
-.faq h2 { text-align: center; }
-.qs { display: flex; flex-direction: column; gap: 8px; }
-.qs details { border-radius: 18px; background: var(--sheet); border: 1px solid var(--line); padding: 0 20px; overflow: hidden; transition: border-color .3s ease, background-color .3s ease; }
-.qs details:hover { border-color: var(--line-2); }
-.qs details[open] { background: var(--nest); }
-.qs summary { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 60px; font-size: 17px; font-weight: 500; cursor: pointer; list-style: none; border-radius: 12px; }
+.faq { padding-block: clamp(120px, 14vw, 180px) 40px; }
+.qs { max-width: 50rem; margin: 48px auto 0; display: flex; flex-direction: column; gap: 10px; }
+.qs details { overflow: hidden; border-radius: 20px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .2s ease; }
+.qs details:hover, .qs details[open] { box-shadow: inset 0 0 0 1px var(--line-2); }
+.qs summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding: 0 22px 0 26px; cursor: pointer; list-style: none; font-weight: 500; font-size: 17px; }
 .qs summary::-webkit-details-marker { display: none; }
-.qs summary:focus-visible { outline-offset: -2px; }
-.plus { position: relative; flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--chip); transition: transform .35s var(--spring), background-color .2s ease; }
-.plus::before, .plus::after { content: ""; position: absolute; left: 50%; top: 50%; width: 10px; height: 1.5px; margin: -0.75px 0 0 -5px; border-radius: 1px; background: var(--ink); }
+.plus { position: relative; flex: none; width: 28px; height: 28px; border-radius: 50%; background: rgb(255 255 255 / .06); }
+.plus::before, .plus::after { content: ""; position: absolute; left: 50%; top: 50%; width: 11px; height: 1.6px; margin: -.8px 0 0 -5.5px; border-radius: 2px; background: var(--ink); transition: transform .35s var(--ease); }
 .plus::after { transform: rotate(90deg); }
-summary:hover .plus { background: var(--line-2); }
-details[open] .plus { transform: rotate(45deg); }
-.qs .a { padding: 0 0 18px; color: var(--muted); }
+details[open] .plus::after { transform: rotate(0deg); }
+.qs .a { padding: 0 26px 22px; color: var(--muted); }
 
-/* ---------- Ask an AI ----------
-   Point at one assistant and the others soften, the way Focal blurs everything
-   but the window you're using. Brand tiles are decorative; each name is the label. */
-.ask { padding: 0 0 104px; }
-.ask-panel { max-width: 880px; margin: 0 auto; padding: 64px 32px 40px; border-radius: 32px; background: var(--sheet); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 36px; }
-.ask-panel .sec-head h2 { font-size: clamp(32px, 4.4vw, 44px); }
-.ask-panel .sec-head p { font-size: 17px; }
-.ask-panel .sec-head a { color: var(--ink); }
-.ai-list { list-style: none; margin: 0; padding: 28px 24px; width: 100%; border-radius: 26px; background: radial-gradient(420px 180px at 50% 0%, rgb(169 139 255 / .10), transparent 70%), var(--nest); display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 20px; }
-.ai { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px 6px; min-width: 92px; border-radius: 18px; color: var(--ink); text-decoration: none; transition: filter .3s ease, opacity .3s ease; }
-.ai-tile { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 18px; background: var(--tile); color: var(--glyph, currentColor); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .09), 0 1px 2px rgb(0 0 0 / .5); transition: transform .35s var(--spring), box-shadow .35s ease; }
-.ai-name { display: inline-flex; align-items: center; gap: 5px; font-size: 15px; font-weight: 500; }
-.ai-arrow { color: var(--muted); transition: transform .3s var(--spring), color .2s ease; }
-.ai:hover, .ai:focus-visible { color: var(--ink); }
-.ai:hover .ai-tile, .ai:focus-visible .ai-tile { transform: translateY(-4px); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14), 0 16px 30px -14px rgb(0 0 0 / .9); }
-.ai:hover .ai-arrow, .ai:focus-visible .ai-arrow { color: var(--ink); transform: translate(2px, -2px); }
-@media (hover: hover) { .ai-list:has(.ai:hover) .ai:not(:hover) { filter: blur(1.5px); opacity: .5; } }
-.ai-list:has(.ai:focus-visible) .ai:not(:focus-visible) { filter: blur(1.5px); opacity: .5; }
-.ai-agents { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 6px 16px; font-size: 14px; color: var(--muted); }
-.ai-agents a { color: var(--ink); text-decoration-color: var(--line-2); }
-.ai-agents a:hover { text-decoration-color: var(--ink); }
-.ai-status { min-height: 1.4em; margin-top: -24px; font-size: 14px; color: var(--muted); text-align: center; }
-.ai-status:empty { display: none; }
-@media (max-width: 600px) {
-  .ask { padding-bottom: 72px; }
-  .ask-panel { padding: 48px 16px 28px; border-radius: 26px; gap: 28px; }
-  .ai-list { padding: 20px 8px; gap: 8px 4px; }
-  .ai { min-width: 84px; }
-}
-@media (prefers-reduced-motion: reduce) { .ai:hover .ai-tile, .ai:focus-visible .ai-tile, .ai:hover .ai-arrow, .ai:focus-visible .ai-arrow { transform: none; } }
+/* ---------- Ask an AI ---------- */
+.ask { padding-top: clamp(110px, 12vw, 160px); }
+.ask-panel { position: relative; isolation: isolate; overflow: hidden; padding: clamp(32px, 5vw, 56px); border-radius: 32px; background: #0c0b12; box-shadow: inset 0 0 0 1px var(--line); }
+.ask-panel .sec-head h2 { font-size: clamp(2.1rem, 3.8vw, 3.2rem); }
+.ai-list { list-style: none; margin: 36px 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.ai { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 18px 0 8px; border-radius: 999px; background: rgb(18 17 26 / .72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); text-decoration: none; font-weight: 500; transition: background-color .2s ease, transform .4s var(--spring), box-shadow .2s ease; }
+.ai:hover { color: var(--ink); background: rgb(255 255 255 / .09); box-shadow: inset 0 0 0 1px var(--line-2); transform: translateY(-2px); }
+.ai-tile { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--tile); }
+.ai-tile svg { width: 24px; height: 24px; }
+.ai-name { display: flex; align-items: center; gap: 6px; }
+.ai-arrow { color: var(--dim); }
+.ai-agents { width: fit-content; max-width: 100%; margin: 26px auto 0; padding: 10px 20px; border-radius: 22px; background: rgb(7 6 11 / .78); box-shadow: inset 0 0 0 1px var(--line); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); text-align: center; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; }
+.ai-agents span { color: var(--muted); }
+.ai-status { width: fit-content; max-width: 100%; margin: 12px auto 0; min-height: 1.4em; text-align: center; font-size: 14px; color: var(--green); }
+.ai-status:not(:empty) { padding: 8px 16px; border-radius: 999px; background: rgb(7 6 11 / .82); }
 
 /* ---------- Closing ---------- */
-.cta { margin: 0 8px 8px; padding: 96px 0; border-radius: 32px; background: var(--sheet); border: 1px solid var(--line); }
-.cta .wrap { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 22px; }
-.cta img.icon { width: 84px; height: 84px; transition: transform .6s var(--spring); }
-.cta img.icon:hover { transform: rotate(-10deg) scale(1.08); }
-.cta h2 { font-size: clamp(40px, 6vw, 56px); line-height: 1.02; letter-spacing: -0.045em; }
-.fine { font-size: 14px; color: var(--muted); }
+.cta { position: relative; isolation: isolate; overflow: hidden; margin-top: clamp(80px, 10vw, 140px); padding: clamp(120px, 16vw, 200px) 0 clamp(110px, 14vw, 170px); text-align: center; }
+.cta-art { position: absolute; inset: 0; z-index: -1; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 75%, transparent); mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 75%, transparent); }
+.cta-art img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 60%; animation: drift 44s ease-in-out infinite alternate; }
+.cta-art::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 66% 70% at 50% 54%, rgb(7 6 11 / .9), rgb(7 6 11 / .62) 72%, rgb(7 6 11 / .35)); }
+.cta .wrap { display: flex; flex-direction: column; align-items: center; }
+@media (max-width: 640px) { .cta-art::after { background: linear-gradient(to bottom, rgb(7 6 11 / .55), rgb(7 6 11 / .86) 28%, rgb(7 6 11 / .86) 82%, rgb(7 6 11 / .55)); } }
+.cta .icon { width: 104px; height: 104px; filter: drop-shadow(0 20px 40px rgb(0 0 0 / .7)); }
+.cta h2 { margin-top: 30px; font-size: clamp(3rem, 7.4vw, 6.4rem); line-height: .96; }
+.cta h2 em { font-style: italic; }
+.cta .downloads { margin-top: 40px; }
+.fine { margin-top: 26px; font-size: 14px; color: var(--muted); }
 
-footer .wrap { padding: 28px 0 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; font-size: 14px; color: var(--muted); }
-footer nav { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-left: auto; }
-footer a { color: var(--muted); display: inline-block; line-height: 32px; text-underline-offset: 3px; }
-/* The star count sits in the link as its own box, so the underline runs under "GitHub" only. */
-footer .gh-count { display: inline-block; margin-left: 6px; line-height: 1.4; vertical-align: middle; }
-footer a:hover { color: var(--ink); }
-footer .pf-badge { line-height: 0; border-radius: 8px; transition: transform .2s ease; }
-footer .pf-badge img { display: block; }
-footer .pf-badge:hover { transform: translateY(-2px); }
-@media (prefers-reduced-motion: reduce) { footer .pf-badge, footer .pf-badge:hover { transition: none; transform: none; } }
-.gh-count { font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 999px; background: var(--chip); color: var(--ink); font-size: 12px; }
 
-/* ---------- Small screens ---------- */
-@media (max-width: 860px) {
-  .nav-links, .nav-cta { display: none; }
-  .menu-btn { display: flex; }
+/* ---------- Smaller screens ---------- */
+@media (max-width: 960px) {
+  .row, .row.flip { grid-template-columns: 1fr; }
+  .row.flip .row-text { order: 0; }
+  .bento { grid-template-columns: 1fr 1fr; }
+  .card.wide { grid-column: span 2; }
+  .stats { grid-template-columns: 1fr 1fr; }
 }
-@media (max-width: 600px) {
-  .hero { padding-top: 56px; }
-  .sheet, .privacy, .faq, .cta { padding-block: 72px; }
-  .btn { width: 100%; justify-content: center; }
-  .downloads { width: 100%; }
-  .tab { padding: 0 13px; font-size: 14px; }
-  .dwin .line { display: none; }
-  .dwin .body { padding: 10px; }
-  .dwin .tb { height: 22px; }
+@media (max-width: 640px) {
+  body { font-size: 16px; }
+  .hero { padding-top: 132px; }
+  .bento, .steps, .notes { grid-template-columns: 1fr; }
+  .card.wide { grid-column: auto; }
+  .device { padding: 5px; border-radius: 14px; }
+  .screen { border-radius: 10px; }
+  .tab { padding: 0 12px; font-size: 13.5px; }
+  .demo-controls .ctl .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ctl { padding: 0 12px; }
+  .downloads { flex-direction: column; align-items: stretch; width: 100%; max-width: 340px; }
 }
-
-/* ---------- Reduced motion: everything arrives in place, nothing moves on its own ---------- */
 @media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
-  .js .load, .js .reveal { opacity: 1; transform: none; }
-  .js .hero .hl { background-size: 100% 84%; }
-  .sheet-frame { transform: none !important; }
+  .hero-art img, .cta-art img { animation: none; transform: scale(1.04); }
+  .js .statement .w { filter: none; opacity: 1; }
+}
+@media (forced-colors: active) {
+  .panel, .screen, .k-film, .k-grid i, .swatch, .k-slide { background-image: none; }
+  .ticks li::before { forced-color-adjust: none; background: CanvasText; }
+  .tab[aria-selected="true"], .seg button[aria-pressed="true"] { outline: 2px solid Highlight; }
+  .switch { outline: 1px solid CanvasText; }
+  [aria-pressed="true"] > .switch { forced-color-adjust: none; background: Highlight; }
 }
 </style>
 <script>
@@ -436,7 +588,7 @@ footer .pf-badge:hover { transform: translateY(-2px); }
 
 <header class="nav" id="nav">
   <div class="nav-bar">
-    <a class="brand" href="./" aria-label="Focal, home"><img src="img/icon-256.png" alt="" width="36" height="36">Focal</a>
+    <a class="brand" href="./" aria-label="Focal, home"><img src="img/icon-256.png" alt="" width="34" height="34">Focal</a>
     <nav class="nav-links" aria-label="Sections">
       <a href="#demo">Product</a>
       <a href="#features">Features</a>
@@ -461,154 +613,270 @@ footer .pf-badge:hover { transform: translateY(-2px); }
 </header>
 
 <main id="main">
-  <section class="hero wrap" aria-labelledby="hero-title">
-    <p class="eyebrow load" style="--d:0"><i aria-hidden="true"></i>Free for Mac and Windows<i class="t" aria-hidden="true"></i>Open source</p>
-    <h1 id="hero-title" class="load" style="--d:1">Show <span class="hl hl-v">one window</span>. Keep the rest <span class="hl hl-t">yours</span>.</h1>
-    <p class="lede load" style="--d:2">Focal blurs everything on your screen except the window you're using. Share your screen, work in public or lend your laptop, and only what you choose is seen.</p>
-    <div class="downloads load" style="--d:3">
-      <a class="btn btn-primary dl-mac" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg" data-download="mac">
-        <svg class="apple" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="margin-top:-2px"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>Download for Mac
-      </a>
-      <a class="btn btn-ghost dl-win" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe" data-download="windows" aria-label="Download for Windows, beta">
-        <svg class="windows" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M0 0h11.377v11.372H0zm12.623 0H24v11.372H12.623zM0 12.623h11.377V24H0zm12.623 0H24V24H12.623z"/></svg>Download for Windows<span class="beta">Beta</span>
-      </a>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-art" aria-hidden="true"><img src="img/art/hero.webp" srcset="img/art/hero-sm.webp 1200w, img/art/hero.webp 2400w" sizes="100vw" alt="" width="2400" height="1500" fetchpriority="high" decoding="async"><div class="grain"></div></div>
+    <div class="wrap hero-copy">
+      <a class="chip load" style="--d:0" href="/changelog"><b>New</b>Onlooker guard, in <span data-version>1.10.0</span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      <h1 id="hero-title" class="load" style="--d:1">Show one window.<br> Keep the rest <em class="iris">yours</em>.</h1>
+      <p class="lede load" style="--d:2">Focal blurs everything on your screen except the window you're using. Share your screen, work in public or lend your laptop, and only what you choose is seen.</p>
+      <div class="downloads load" style="--d:3">
+        <a class="btn btn-primary dl-mac" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg" data-download="mac">
+          <svg class="apple" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="margin-top:-2px"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>Download for Mac
+        </a>
+        <a class="btn btn-ghost dl-win" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe" data-download="windows">
+          <svg class="windows" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M0 0h11.377v11.372H0zm12.623 0H24v11.372H12.623zM0 12.623h11.377V24H0zm12.623 0H24V24H12.623z"/></svg>Download for Windows <span class="beta">Beta</span>
+        </a>
+      </div>
+      <ul class="trust load" style="--d:4">
+        <li><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-1.6 15.4-4.3-4.2 1.5-1.5 2.8 2.7 6-6 1.5 1.5-7.5 7.5Z"/></svg>Notarized by Apple</li>
+        <li><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-1.6 15.4-4.3-4.2 1.5-1.5 2.8 2.7 6-6 1.5 1.5-7.5 7.5Z"/></svg>No permissions needed</li>
+        <li><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-1.6 15.4-4.3-4.2 1.5-1.5 2.8 2.7 6-6 1.5 1.5-7.5 7.5Z"/></svg>Collects nothing</li>
+        <li><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-1.6 15.4-4.3-4.2 1.5-1.5 2.8 2.7 6-6 1.5 1.5-7.5 7.5Z"/></svg>Free and open source</li>
+      </ul>
     </div>
-    <ul class="trust load" style="--d:4">
-      <li>Notarized by Apple</li>
-      <li>No permissions needed</li>
-      <li>Collects nothing</li>
+
+    <div class="demo wrap" id="demo" aria-labelledby="demo-title">
+      <h2 id="demo-title" class="sr-only">See it in three moments</h2>
+      <div class="demo-controls load" style="--d:5">
+        <div class="tabs" role="tablist" aria-label="Choose a moment">
+          <span class="tab-pill" aria-hidden="true"></span>
+          <button class="tab" role="tab" id="tab-call" aria-selected="true" aria-controls="demo-panel" data-scene="call">On a call<span class="tab-progress" aria-hidden="true"></span></button>
+          <button class="tab" role="tab" id="tab-cafe" aria-selected="false" aria-controls="demo-panel" data-scene="cafe" tabindex="-1">In a café<span class="tab-progress" aria-hidden="true"></span></button>
+          <button class="tab" role="tab" id="tab-guest" aria-selected="false" aria-controls="demo-panel" data-scene="guest" tabindex="-1">With a guest<span class="tab-progress" aria-hidden="true"></span></button>
+        </div>
+        <button class="ctl focal-switch" type="button" aria-pressed="true"><span class="switch" aria-hidden="true"></span><span class="lbl">Focal</span><span class="sr-only"> blur in the demo</span></button>
+        <button class="ctl pause" type="button" aria-pressed="false" aria-label="Pause the demo" hidden>
+          <svg class="bars" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+          <svg class="play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5Z"/></svg>
+        </button>
+      </div>
+      <div class="stage load" style="--d:6">
+        <div class="device" id="demo-panel" role="tabpanel" aria-labelledby="tab-call">
+          <div class="screen" aria-hidden="true">
+            <div class="mbar">
+              <svg class="apple" viewBox="0 0 24 24" fill="currentColor"><path d="M16.37 12.62c-.02-2.43 1.99-3.6 2.08-3.66-1.13-1.66-2.9-1.89-3.53-1.91-1.5-.15-2.93.88-3.7.88-.76 0-1.93-.86-3.18-.84-1.63.02-3.14.95-3.98 2.41-1.7 2.95-.43 7.3 1.22 9.69.81 1.17 1.77 2.48 3.03 2.43 1.22-.05 1.68-.78 3.15-.78 1.47 0 1.88.78 3.17.76 1.31-.02 2.14-1.19 2.94-2.36.93-1.35 1.31-2.66 1.33-2.73-.03-.01-2.55-.98-2.53-3.89ZM13.95 5.5c.67-.81 1.12-1.94 1-3.06-.96.04-2.13.64-2.82 1.45-.62.72-1.16 1.87-1.02 2.97 1.07.08 2.17-.55 2.84-1.36Z"/></svg>
+              <span class="m"><b class="app-name">Keynote</b></span><span class="m">File</span><span class="m">Edit</span><span class="m">View</span><span class="m">Window</span>
+              <span class="r"><span class="glyph"></span><span class="m">Tue 9:41</span></span>
+            </div>
+            <div class="banner show">You're sharing your screen</div>
+            <div class="veil"></div>
+            <div class="dwin" data-i="0"><div class="tb"><i></i><i></i><i></i><span></span></div><div class="body"></div></div>
+            <div class="dwin" data-i="1"><div class="tb"><i></i><i></i><i></i><span></span></div><div class="body"></div></div>
+            <div class="dwin front" data-i="2"><div class="tb"><i></i><i></i><i></i><span></span></div><div class="body"></div></div>
+          </div>
+        </div>
+      </div>
+      <p class="caption" aria-live="polite">Your whole screen is shared, but only the deck is readable. The landlord's message stays a blur.</p>
+      <p class="hint eyebrow" aria-hidden="true">Click any window to bring it into focus</p>
+    </div>
+  </section>
+
+  <section class="statement scene" aria-label="What Focal is for">
+    <div class="art-bg" aria-hidden="true" style="--pos:50% 55%;--a:.7;--mask:radial-gradient(ellipse 70% 60% at 50% 50%, #000 25%, transparent 72%)"><img src="img/art/dusk.webp" srcset="img/art/dusk-sm.webp 1200w, img/art/dusk.webp 2400w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
+    <div class="wrap"><p data-focus-text>Your screen is full of things that are nobody else's business. Focal keeps the window you're using sharp, and lets everything else fall <em>softly out of focus.</em></p></div>
+  </section>
+
+  <section class="wrap scene" aria-labelledby="moments-title">
+    <div class="art-bg" aria-hidden="true" style="--inset:-140px calc(50% - 50vw);--a:.5;--pos:50% 40%;--mask:radial-gradient(ellipse 38% 30% at 100% 22%, #000, transparent), radial-gradient(ellipse 38% 30% at 0% 78%, #000, transparent)"><img src="img/art/tide.webp" srcset="img/art/tide-sm.webp 1200w, img/art/tide.webp 2400w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
+    <div class="sec-head center pool reveal">
+      <span class="eyebrow">When it matters</span>
+      <h2 id="moments-title">Private by default, <em class="iris">in every moment</em></h2>
+    </div>
+    <div class="rows">
+      <article class="row">
+        <div class="row-text reveal">
+          <span class="eyebrow">Presenter Mode</span>
+          <h3>Share your whole screen without a second thought</h3>
+          <p>One switch makes your screen safe to share. A strong blur covers everything but the window you're using, and nothing uncovers it until you switch it off. Your settings come back exactly as they were.</p>
+          <ul class="ticks">
+            <li>Peeking, shaking and ignored apps can't lift it</li>
+            <li>Or keep the blur out of recordings, so viewers see the whole screen while you keep your focus</li>
+          </ul>
+        </div>
+        <div class="panel reveal" style="--i:1;--art:url(img/art/aurora.webp);--pos:30% 40%" aria-hidden="true">
+          <div class="p-share glass">Sharing your screen</div>
+          <div class="p-menu glass">
+            <div class="it on">Presenter Mode<span class="switch on"></span></div>
+            <div class="sep"></div>
+            <div class="it off">Turn Blur Off<span class="k" data-os="mac">⌃⌥⌘F</span><span class="k" data-os="windows" hidden>Ctrl+Alt+Shift+F</span></div>
+            <div class="it off">Peek Behind the Blur</div>
+            <div class="it off">Ignore This App</div>
+          </div>
+        </div>
+      </article>
+      <article class="row flip">
+        <div class="row-text reveal">
+          <span class="eyebrow">Guest Lock</span>
+          <h3>Lend your computer, not your inbox</h3>
+          <p>Lock it to the windows you choose, for a film or a game. Everything else stays under the blur and can't be clicked, until you unlock with <span data-os="mac">Touch ID or your password</span><span data-os="windows" hidden>Windows Hello</span>.</p>
+          <ul class="ticks">
+            <li>Strict mode also blocks the shortcuts that switch apps</li>
+            <li>A privacy lock for guests you trust, not a security boundary</li>
+          </ul>
+        </div>
+        <div class="panel reveal" style="--i:1;--art:url(img/art/ember.webp);--pos:60% 40%" aria-hidden="true">
+          <div class="g-card glass">
+            <svg class="fp" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M14 9.5A17 17 0 0 1 41 22"/><path d="M8.5 16A17 17 0 0 0 7 23v4"/><path d="M13 39a24 24 0 0 0 2-10v-5a9 9 0 0 1 18 0v2"/><path d="M24 24v5a30 30 0 0 1-4 14"/><path d="M33 31a33 33 0 0 1-3 12"/><path d="M41 28v1a40 40 0 0 1-1.4 9"/><path d="M19 15a11 11 0 0 1 16 4"/></svg>
+            <b>Focal wants to unlock</b>
+            <span data-os="mac">Touch ID or enter your password to allow this.</span><span data-os="windows" hidden>Make sure it's you. Use Windows Hello to allow this.</span>
+            <div class="acts"><i>Cancel</i><i data-os="mac">Use Password…</i><i data-os="windows" hidden>OK</i></div>
+          </div>
+        </div>
+      </article>
+      <article class="row">
+        <div class="row-text reveal">
+          <span class="eyebrow">Hide Everything</span>
+          <h3>Someone walks up behind you? One shortcut.</h3>
+          <p>Blur the whole screen at once, the window you're using included, and bring it back with the same keys. The experimental onlooker guard can do it for you: with your permission, it watches the built-in camera and hides everything while a second face is in view.</p>
+          <ul class="ticks">
+            <li>Off by default, and asks for the camera only when you turn it on</li>
+            <li>Frames are looked at in memory, and never stored or sent</li>
+          </ul>
+        </div>
+        <div class="panel reveal" style="--i:1;--art:url(img/art/hero.webp);--pos:50% 85%;--size:auto 170%" aria-hidden="true">
+          <div class="h-stack">
+            <span class="keys" data-os="mac" style="display:flex"><kbd style="--k:0">⌃</kbd><kbd style="--k:1">⌥</kbd><kbd style="--k:2">⌘</kbd><kbd style="--k:3">H</kbd></span>
+            <span class="keys win" data-os="windows" hidden style="display:flex"><kbd style="--k:0">Ctrl</kbd><kbd style="--k:1">Alt</kbd><kbd style="--k:2">Shift</kbd><kbd style="--k:3">H</kbd></span>
+            <span class="note glass"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>Someone else is looking<small>Onlooker guard</small></span>
+          </div>
+        </div>
+      </article>
+      <article class="row flip">
+        <div class="row-text reveal">
+          <span class="eyebrow">Focus sessions</span>
+          <h3>Twenty-five minutes, then back to how it was</h3>
+          <p>Turn the blur on for 15, 25 or 50 minutes, or as long as you like. When the time is up it fades back to how you had it, with a soft chime and a small card to say so.</p>
+          <ul class="ticks">
+            <li>A ring around Focal's icon empties as the time goes</li>
+            <li>No stats, no history, no streaks</li>
+          </ul>
+        </div>
+        <div class="panel reveal" style="--i:1;--art:url(img/art/aurora.webp);--pos:80% 30%;--size:auto 150%" aria-hidden="true">
+          <div class="f-stack">
+            <div class="ring glass">
+              <svg viewBox="0 0 168 168"><defs><linearGradient id="ring-iris" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#6ad8ec"/><stop offset=".35" stop-color="#5fe3b2"/><stop offset=".6" stop-color="#ffd474"/><stop offset=".8" stop-color="#ff8a5c"/><stop offset="1" stop-color="#b9a3ff"/></linearGradient></defs><circle class="track" cx="84" cy="84" r="72" fill="none" stroke-width="7"/><circle class="left" cx="84" cy="84" r="72" fill="none" stroke-width="7" stroke-linecap="round"/></svg>
+              <div><b>18</b><span>min left</span></div>
+            </div>
+            <div class="f-chips"><i class="glass">15 min</i><i class="on">25 min</i><i class="glass">50 min</i></div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="features wrap scene" id="features" aria-labelledby="features-title">
+    <div class="art-bg" aria-hidden="true" style="--inset:-140px calc(50% - 50vw);--a:.62;--pos:50% 45%;--mask:linear-gradient(to bottom, transparent, #000 22%, #000 78%, transparent)"><img src="img/art/aurora.webp" srcset="img/art/aurora-sm.webp 1200w, img/art/aurora.webp 2400w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
+    <div class="sec-head center pool reveal">
+      <span class="eyebrow">Everything included</span>
+      <h2 id="features-title">Made to be left on</h2>
+      <p>Every feature, free, on Mac and Windows. Nothing to upgrade to.</p>
+    </div>
+    <div class="bento">
+      <article class="card wide reveal" style="--i:0" data-spot>
+        <div class="art">
+          <div class="look">
+            <div class="swatch" data-t="none" aria-hidden="true"><div class="fx"></div></div>
+            <div class="seg" role="group" aria-label="Texture, try it">
+              <button type="button" aria-pressed="true" data-t="none">None</button><button type="button" aria-pressed="false" data-t="grain">Grain</button><button type="button" aria-pressed="false" data-t="frost">Frost</button><button type="button" aria-pressed="false" data-t="mist">Mist</button><button type="button" aria-pressed="false" data-t="mono">Mono</button>
+            </div>
+          </div>
+        </div>
+        <div class="txt"><h3>Your look</h3><p>Blur, tint, monochrome and texture, with its own look for dark mode.</p></div>
+      </article>
+      <article class="card reveal" id="gestures" style="--i:1" data-spot>
+        <div class="art" aria-hidden="true"><span class="pill g-shake">Shake to toggle</span><span class="pill g-corner">Corner peek</span><span class="pill g-drag">Steps aside for a drag</span></div>
+        <div class="txt"><h3>Gestures</h3><p>Answers to the pointer as much as the keyboard. No clicking around.</p></div>
+      </article>
+      <article class="card reveal" style="--i:0" data-spot>
+        <div class="art">
+          <button class="toggle-pill" type="button" aria-pressed="true"><span class="switch" aria-hidden="true"></span><span class="t">Blur on</span></button>
+          <span class="pill" aria-hidden="true">Look</span>
+          <span class="pill" aria-hidden="true">Lock Now</span>
+        </div>
+        <div class="txt"><h3>From your phone</h3><p>Scan a QR code once. No app, just your own Wi-Fi, encrypted.</p></div>
+      </article>
+      <article class="card reveal" id="automation" style="--i:1" data-spot>
+        <div class="art">
+          <div class="cmds">
+            <button class="cmd" type="button" data-copy="focal blur 80"><span><span class="p" aria-hidden="true">$</span>focal blur 80</span> <span class="copy">Copy</span></button>
+            <button class="cmd" type="button" data-copy="focal texture frost"><span><span class="p" aria-hidden="true">$</span>focal texture frost</span> <span class="copy">Copy</span></button>
+            <button class="cmd" type="button" data-copy="open focal://toggle" data-copy-win="start focal://toggle"><span><span class="p" aria-hidden="true">$</span><span data-cmd-link>open focal://toggle</span></span> <span class="copy">Copy</span></button>
+          </div>
+        </div>
+        <div class="txt"><h3>Scriptable</h3><p>A <code>focal</code> command and links for <span data-os="mac">Raycast, Shortcuts</span><span data-os="windows" hidden>AutoHotkey, PowerShell</span> and your shell.</p></div>
+      </article>
+      <article class="card reveal" style="--i:2" data-spot>
+        <div class="art" aria-hidden="true" style="gap:14px"><span class="mini on"></span><span class="mini on"></span><span class="mini off"></span></div>
+        <div class="txt"><h3>Two windows, sharp</h3><p>Pin one, or group apps you use together. The rest still softens.</p></div>
+      </article>
+      <article class="card wide reveal" style="--i:0" data-spot>
+        <div class="art" aria-hidden="true"><span class="upd"><img src="img/icon-256.png" alt="" width="82" height="82"><span class="dot"></span></span></div>
+        <div class="txt"><h3>Updates itself</h3><p>A dot on its icon, the notes, one click. Nothing installs on its own.</p></div>
+      </article>
+      <article class="card reveal" style="--i:1" data-spot>
+        <div class="art" aria-hidden="true"><span class="pill">Hide part of a window</span><span class="pill">Saved looks</span><span class="pill">Graduated blur</span></div>
+        <div class="txt"><h3>And the details</h3><p>Blur a sidebar or an inbox in any app, save a look for film night, or fade the blur in from one edge.</p></div>
+      </article>
+    </div>
+    <ul class="chips reveal">
+      <li><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-1.6 15.4-4.3-4.2 1.5-1.5 2.8 2.7 6-6 1.5 1.5-7.5 7.5Z"/></svg>Every display</li>
+      <li><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-1.6 15.4-4.3-4.2 1.5-1.5 2.8 2.7 6-6 1.5 1.5-7.5 7.5Z"/></svg>Every window of an app</li>
+      <li><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-1.6 15.4-4.3-4.2 1.5-1.5 2.8 2.7 6-6 1.5 1.5-7.5 7.5Z"/></svg>Works with VoiceOver and Narrator</li>
+      <li><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-1.6 15.4-4.3-4.2 1.5-1.5 2.8 2.7 6-6 1.5 1.5-7.5 7.5Z"/></svg><span data-os="mac">Lives in the menu bar</span><span data-os="windows" hidden>Lives in the tray</span></li>
+      <li><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-1.6 15.4-4.3-4.2 1.5-1.5 2.8 2.7 6-6 1.5 1.5-7.5 7.5Z"/></svg>Your own shortcuts</li>
     </ul>
   </section>
 
-  <section class="demo wrap" id="demo" aria-labelledby="demo-title">
-    <h2 id="demo-title" class="sr-only">See it in three moments</h2>
-    <div class="demo-controls load" style="--d:5">
-      <div class="tabs" role="tablist" aria-label="Choose a moment">
-        <span class="tab-pill" aria-hidden="true"></span>
-        <button class="tab" role="tab" id="tab-call" aria-selected="true" aria-controls="demo-panel" data-scene="call">On a call<span class="tab-progress" aria-hidden="true"></span></button>
-        <button class="tab" role="tab" id="tab-cafe" aria-selected="false" aria-controls="demo-panel" data-scene="cafe" tabindex="-1">In a café<span class="tab-progress" aria-hidden="true"></span></button>
-        <button class="tab" role="tab" id="tab-guest" aria-selected="false" aria-controls="demo-panel" data-scene="guest" tabindex="-1">With a guest<span class="tab-progress" aria-hidden="true"></span></button>
-      </div>
-      <button class="pause" type="button" aria-pressed="false" aria-label="Pause the demo" hidden>
-        <svg class="bars" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
-        <svg class="play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5Z"/></svg>
-      </button>
-    </div>
-    <div class="stage load" style="--d:5">
-      <div class="sheet-frame" id="demo-panel" role="tabpanel" aria-labelledby="tab-call">
-        <div class="screen" aria-hidden="true">
-          <div class="banner show">You're sharing your screen</div>
-          <div class="dwin soft" style="left:3%;top:16%;width:25%;height:44%"><div class="tb"><i></i><i></i><i></i><span>Bank</span></div><div class="body"><div class="head">Balance</div><div class="sub">Card ending 4411</div><div class="line"></div><div class="line"></div></div></div>
-          <div class="dwin soft" style="left:71%;top:20%;width:26%;height:44%"><div class="tb"><i></i><i></i><i></i><span>Messages</span></div><div class="body"><div class="head">Landlord</div><div class="sub">Kofi, the rent is three weeks late.</div><div class="line"></div><div class="line"></div></div></div>
-          <div class="dwin sharp" style="left:26%;top:14%;width:48%;height:74%"><div class="tb"><i></i><i></i><i></i><span>Roadmap.deck</span></div><div class="body"><div class="head">Q1 roadmap</div><div class="sub">Ship the Windows release, then the phone remote.</div><div class="line"></div><div class="line"></div></div></div>
-        </div>
-      </div>
-    </div>
-    <p class="caption" aria-live="polite">Your whole screen is shared, but only the deck is readable. The landlord's message stays a blur.</p>
-  </section>
-
-  <section class="sheet" id="features" aria-labelledby="features-title">
-    <div class="wrap" style="display:flex;flex-direction:column;gap:48px">
-      <div class="sec-head center reveal">
-        <h2 id="features-title">Made to be left on</h2>
-        <p>Every feature, free, on Mac and Windows. Nothing to upgrade to.</p>
-      </div>
-      <div class="grid">
-        <article class="card reveal" id="gestures" style="--i:0" data-spot>
-          <div class="art" aria-hidden="true"><span class="pill g-shake">Shake to toggle</span><span class="pill g-corner">Corner peek</span><span class="pill g-drag">Steps aside for a drag</span></div>
-          <div class="txt"><h3>Gestures</h3><p>Answers to the pointer as much as the keyboard. No clicking around.</p></div>
-        </article>
-        <article class="card reveal" style="--i:1" data-spot>
-          <div class="art">
-            <div class="seg" role="group" aria-label="Texture, try it">
-              <button type="button" aria-pressed="true">None</button><button type="button" aria-pressed="false">Grain</button><button type="button" aria-pressed="false">Frost</button><button type="button" aria-pressed="false">Mist</button><button type="button" aria-pressed="false">Mono</button>
-            </div>
-          </div>
-          <div class="txt"><h3>Your look</h3><p>Blur, tint, monochrome and texture, with its own look for dark mode.</p></div>
-        </article>
-        <article class="card reveal" style="--i:2" data-spot>
-          <div class="art">
-            <button class="toggle-pill" type="button" aria-pressed="true"><span class="dot" aria-hidden="true"></span><span class="t">Blur on</span></button>
-            <span class="pill" aria-hidden="true">Look</span>
-            <span class="pill" aria-hidden="true">Lock Now</span>
-          </div>
-          <div class="txt"><h3>From your phone</h3><p>Scan a QR code once. No app, just your own Wi-Fi, encrypted.</p></div>
-        </article>
-        <article class="card reveal" id="automation" style="--i:0" data-spot>
-          <div class="art">
-            <div class="cmds">
-              <button class="cmd" type="button" data-copy="focal blur 80"><span><span class="p" aria-hidden="true">$</span>focal blur 80</span><span class="copy" aria-hidden="true">Copy</span></button>
-              <button class="cmd" type="button" data-copy="focal texture frost"><span><span class="p" aria-hidden="true">$</span>focal texture frost</span><span class="copy" aria-hidden="true">Copy</span></button>
-              <button class="cmd" type="button" data-copy="open focal://toggle" data-copy-win="start focal://toggle"><span><span class="p" aria-hidden="true">$</span><span data-cmd-link>open focal://toggle</span></span><span class="copy" aria-hidden="true">Copy</span></button>
-            </div>
-          </div>
-          <div class="txt"><h3>Scriptable</h3><p>A <code>focal</code> command and links for <span data-os="mac">Raycast, Shortcuts</span><span data-os="windows" hidden>AutoHotkey, PowerShell</span> and your shell.</p></div>
-        </article>
-        <article class="card reveal" style="--i:1" data-spot>
-          <div class="art" aria-hidden="true" style="gap:14px"><span class="mini on"></span><span class="mini on"></span><span class="mini off"></span></div>
-          <div class="txt"><h3>Two windows, sharp</h3><p>Pin one, or group apps you use together. The rest still softens.</p></div>
-        </article>
-        <article class="card reveal" style="--i:2" data-spot>
-          <div class="art" aria-hidden="true"><span class="upd"><img src="img/icon-256.png" alt="" width="76" height="76"><span class="dot"></span></span></div>
-          <div class="txt"><h3>Updates itself</h3><p>A dot on its icon, the notes, one click. Nothing installs on its own.</p></div>
-        </article>
-      </div>
-      <ul class="chips reveal">
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#a98bff"/><path d="M7 12.5l3.2 3L17 9" fill="none" stroke="#0b0a10" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Graduated blur</li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#a98bff"/><path d="M7 12.5l3.2 3L17 9" fill="none" stroke="#0b0a10" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Every display</li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#a98bff"/><path d="M7 12.5l3.2 3L17 9" fill="none" stroke="#0b0a10" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Every window of an app</li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#a98bff"/><path d="M7 12.5l3.2 3L17 9" fill="none" stroke="#0b0a10" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Works with VoiceOver and Narrator</li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#a98bff"/><path d="M7 12.5l3.2 3L17 9" fill="none" stroke="#0b0a10" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-os="mac">Lives in the menu bar</span><span data-os="windows" hidden>Lives in the tray</span></li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#a98bff"/><path d="M7 12.5l3.2 3L17 9" fill="none" stroke="#0b0a10" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Your own shortcuts</li>
-      </ul>
-    </div>
-  </section>
-
   <section class="privacy wrap" id="privacy" aria-labelledby="privacy-title">
-    <div class="sec-head reveal">
-      <h2 id="privacy-title">It asks for nothing</h2>
-      <p>Focal is a privacy app, so it behaves like one. It finds the window in front from public window information and never records your screen.</p>
-    </div>
-    <div class="stats">
-      <div class="stat reveal" style="--i:0"><b>0</b><span>Permissions needed to blur</span></div>
-      <div class="stat reveal" style="--i:1"><b>0 bytes</b><span>Sent about you</span></div>
-      <div class="stat reveal" style="--i:2"><b>1</b><span>Text file holds your settings</span></div>
-      <div class="stat reveal" style="--i:3"><b>MIT</b><span>Open source licence</span></div>
-    </div>
-    <div class="notes">
-      <div class="note reveal" style="--i:0"><h3>Notarized by Apple</h3><p>The Mac download is signed with a Developer ID and checked by Apple, so it opens without a warning. Every release lists its SHA-256 checksum.</p></div>
-      <div class="note reveal" style="--i:1"><h3>One update check a day</h3><p>Its only network call fetches one small file to see if there's a new version. Turn it off in Settings › General.</p></div>
-    </div>
-  </section>
-
-  <section class="sheet" aria-labelledby="steps-title">
-    <div class="wrap" style="display:flex;flex-direction:column;gap:44px">
-      <div class="sec-head center reveal">
-        <h2 id="steps-title">Running in a minute</h2>
-        <p>No account and no setup wizard.</p>
+    <div class="priv">
+      <div class="art-bg" aria-hidden="true" style="--a:.6;--pos:70% 50%;--mask:linear-gradient(100deg, transparent 25%, #000 75%)"><img src="img/art/ember.webp" srcset="img/art/ember-sm.webp 1200w, img/art/ember.webp 2400w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
+      <div class="sec-head reveal">
+        <span class="eyebrow">Privacy</span>
+        <h2 id="privacy-title">It asks for <em class="iris">nothing</em></h2>
+        <p>Focal is a privacy app, so it behaves like one. It finds the window in front from public window information and never records your screen.</p>
       </div>
-      <ol class="steps">
-        <li class="card reveal" style="--i:0" data-spot>
-          <div class="art step1" aria-hidden="true"><img src="img/icon-256.png" alt="" width="72" height="72"></div>
-          <div class="txt"><span class="num">Step 1</span><h3>Download it</h3><p>Focal.dmg for Mac, or the Windows installer.</p></div>
-        </li>
-        <li class="card reveal" style="--i:1" data-spot>
-          <div class="art step2" aria-hidden="true"><span class="from">Focal</span><span>→</span><span class="to"><span data-os="mac">Applications</span><span data-os="windows" hidden>Installed</span></span></div>
-          <div class="txt"><span class="num">Step 2</span><h3>Open it</h3><p data-os="mac">Drag it to Applications. It lives in the menu bar, with no Dock icon.</p><p data-os="windows" hidden>Run the installer. It installs for your account, with no administrator rights, and lives in the tray.</p></div>
-        </li>
-        <li class="card reveal" style="--i:2" data-spot>
-          <div class="art" aria-hidden="true">
-            <span class="keys" data-os="mac" style="display:flex"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>F</kbd></span>
-            <span class="keys win" data-os="windows" hidden style="display:flex"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>F</kbd></span>
-          </div>
-          <div class="txt"><span class="num">Step 3</span><h3>Turn it on</h3><p data-os="mac">Press the shortcut, or click the iris in the menu bar. Ctrl+Alt+Shift+F on Windows.</p><p data-os="windows" hidden>Press the shortcut, or click Focal's icon in the tray. ⌃⌥⌘F on a Mac.</p></div>
-        </li>
-      </ol>
+      <div class="stats">
+        <div class="stat reveal" style="--i:0"><b>0</b><span>Permissions needed to blur</span></div>
+        <div class="stat reveal" style="--i:1"><b>0 bytes</b><span>Sent about you</span></div>
+        <div class="stat reveal" style="--i:2"><b>1</b><span>Text file holds your settings</span></div>
+        <div class="stat reveal" style="--i:3"><b>MIT</b><span>Open source licence</span></div>
+      </div>
+      <div class="notes">
+        <div class="reveal" style="--i:0"><h3>Notarized by Apple</h3><p>The Mac download is signed with a Developer ID and checked by Apple, so it opens without a warning. Every release lists its SHA-256 checksum.</p></div>
+        <div class="reveal" style="--i:1"><h3>One update check a day</h3><p>Its only network call fetches one small file to see if there's a new version. Turn it off in Settings › General.</p></div>
+      </div>
     </div>
   </section>
 
-  <section class="faq wrap" id="faq" aria-labelledby="faq-title">
-    <div class="sec-head center reveal"><h2 id="faq-title">Questions</h2></div>
+  <section class="steps-sec wrap scene" aria-labelledby="steps-title">
+    <div class="art-bg" aria-hidden="true" style="--inset:-140px calc(50% - 50vw);--a:.55;--pos:30% 70%;--mask:linear-gradient(to bottom, transparent, #000 22%, #000 78%, transparent)"><img src="img/art/dusk.webp" srcset="img/art/dusk-sm.webp 1200w, img/art/dusk.webp 2400w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
+    <div class="sec-head center pool reveal">
+      <span class="eyebrow">Get started</span>
+      <h2 id="steps-title">Running in a minute</h2>
+      <p>No account and no setup wizard.</p>
+    </div>
+    <ol class="steps">
+      <li class="card reveal" style="--i:0" data-spot>
+        <div class="art" aria-hidden="true"><img src="img/icon-256.png" alt="" width="76" height="76" style="width:76px;height:76px"></div>
+        <div class="txt"><span class="num">Step 1</span><h3>Download it</h3><p>Focal.dmg for Mac, or the Windows installer.</p></div>
+      </li>
+      <li class="card reveal" style="--i:1" data-spot>
+        <div class="art step2" aria-hidden="true"><span class="from">Focal</span><svg class="arrow" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h13M11 5l5 5-5 5"/></svg><span class="to"><span data-os="mac">Applications</span><span data-os="windows" hidden>Installed</span></span></div>
+        <div class="txt"><span class="num">Step 2</span><h3>Open it</h3><p data-os="mac">Drag it to Applications. It lives in the menu bar, with no Dock icon.</p><p data-os="windows" hidden>Run the installer. It installs for your account, with no administrator rights, and lives in the tray.</p></div>
+      </li>
+      <li class="card reveal" style="--i:2" data-spot>
+        <div class="art" aria-hidden="true">
+          <span class="keys" data-os="mac" style="display:flex"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>F</kbd></span>
+          <span class="keys win" data-os="windows" hidden style="display:flex"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>F</kbd></span>
+        </div>
+        <div class="txt"><span class="num">Step 3</span><h3>Turn it on</h3><p data-os="mac">Press the shortcut, or click the iris in the menu bar. Ctrl+Alt+Shift+F on Windows.</p><p data-os="windows" hidden>Press the shortcut, or click Focal's icon in the tray. ⌃⌥⌘F on a Mac.</p></div>
+      </li>
+    </ol>
+  </section>
+
+  <section class="faq wrap scene" id="faq" aria-labelledby="faq-title">
+    <div class="art-bg" aria-hidden="true" style="--inset:-140px calc(50% - 50vw);--a:.6;--pos:60% 50%;--mask:radial-gradient(ellipse 55% 50% at 50% 58%, #000 20%, transparent 75%)"><img src="img/art/tide.webp" srcset="img/art/tide-sm.webp 1200w, img/art/tide.webp 2400w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
+    <div class="sec-head center pool reveal"><span class="eyebrow">FAQ</span><h2 id="faq-title">Questions</h2></div>
     <div class="qs">
       <details class="reveal" style="--i:0"><summary>Is it free?<span class="plus" aria-hidden="true"></span></summary><div class="a"><p>Yes. Focal is free and open source under the MIT licence, with no paid tier.</p></div></details>
       <details class="reveal" style="--i:1"><summary>Which computers does it run on?<span class="plus" aria-hidden="true"></span></summary><div class="a"><p>Any Mac with macOS 14 Sonoma or later, Apple silicon or Intel, and PCs with Windows 11, version 22H2 or later.</p></div></details>
@@ -619,6 +887,7 @@ footer .pf-badge:hover { transform: translateY(-2px); }
 
   <section class="ask wrap" id="ask" aria-labelledby="ask-title">
     <div class="ask-panel">
+      <div class="art-bg" aria-hidden="true" style="--a:.7;--pos:50% 85%;--mask:linear-gradient(to top, transparent 0, #000 30%, transparent 78%)"><img src="img/art/hero.webp" srcset="img/art/hero-sm.webp 1200w, img/art/hero.webp 2400w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
       <div class="sec-head center reveal">
         <h2 id="ask-title">Ask an AI if Focal fits how you work</h2>
         <p>The question is written for you. It carries the key facts about Focal and points the assistant at our <a href="/llms.txt">llms.txt</a>, so the answer starts from what Focal actually does.</p>
@@ -636,15 +905,16 @@ footer .pf-badge:hover { transform: translateY(-2px); }
   </section>
 
   <section class="cta" id="get" aria-labelledby="get-title">
+    <div class="cta-art" aria-hidden="true"><img src="img/art/aurora.webp" srcset="img/art/aurora-sm.webp 1200w, img/art/aurora.webp 2400w" sizes="100vw" alt="" width="2400" height="1500" loading="lazy" decoding="async"><div class="grain"></div></div>
     <div class="wrap">
-      <img class="icon reveal" src="img/icon-256.png" alt="" width="84" height="84">
-      <h2 id="get-title" class="reveal" style="--i:1">Keep the rest <span class="hl hl-t">yours</span>.</h2>
+      <img class="icon reveal" src="img/icon-256.png" alt="" width="104" height="104">
+      <h2 id="get-title" class="reveal" style="--i:1">Keep the rest <em class="iris">yours</em>.</h2>
       <div class="downloads reveal" style="--i:2">
         <a class="btn btn-primary dl-mac" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal.dmg" data-download="mac">
           <svg class="apple" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="margin-top:-2px"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>Download for Mac
         </a>
-        <a class="btn btn-ghost dl-win" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe" data-download="windows" aria-label="Download for Windows, beta">
-          <svg class="windows" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M0 0h11.377v11.372H0zm12.623 0H24v11.372H12.623zM0 12.623h11.377V24H0zm12.623 0H24V24H12.623z"/></svg>Download for Windows<span class="beta">Beta</span>
+        <a class="btn btn-ghost dl-win" href="https://github.com/ellaboevans/focal/releases/latest/download/Focal-Setup.exe" data-download="windows">
+          <svg class="windows" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M0 0h11.377v11.372H0zm12.623 0H24v11.372H12.623zM0 12.623h11.377V24H0zm12.623 0H24V24H12.623z"/></svg>Download for Windows <span class="beta">Beta</span>
         </a>
       </div>
       <p class="fine reveal" style="--i:3">Version <span data-version>1.10.0</span> · macOS 14 or later · Windows 11<span data-dl-count hidden></span> · <a href="/windows">Windows install guide</a> · <a href="/changelog">What's new</a></p>
@@ -653,8 +923,9 @@ footer .pf-badge:hover { transform: translateY(-2px); }
 </main>
 
 <footer>
+  <div class="art-bg" aria-hidden="true" style="--a:.6;--pos:50% 30%"><img src="img/art/ember.webp" srcset="img/art/ember-sm.webp 1200w, img/art/ember.webp 2400w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
   <div class="wrap" id="community">
-    <span>Focal · MIT licence</span>
+    <span class="fb"><img src="img/icon-256.png" alt="" width="26" height="26">Focal · MIT licence</span>
     <a class="pf-badge" href="https://productsfarm.com/product/focal" target="_blank" rel="noopener"><img src="https://productsfarm.com/api/badge/focal" alt="Focal on ProductsFarm (opens in a new tab)" width="220" height="48" loading="lazy" decoding="async"></a>
     <nav aria-label="Footer">
       <a class="gh-star" href="https://github.com/ellaboevans/focal">GitHub<span class="gh-count" hidden></span></a>
@@ -685,7 +956,7 @@ footer .pf-badge:hover { transform: translateY(-2px); }
   // Start the load-in once the first frame is painted.
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add("ready")));
 
-  // ---------- Navigation: shadow once scrolled, current section, phone menu ----------
+  // ---------- Navigation: firmer once scrolled, current section, phone menu ----------
   {
     const nav = document.getElementById("nav");
     const onScroll = () => nav.classList.toggle("scrolled", scrollY > 8);
@@ -729,6 +1000,46 @@ footer .pf-badge:hover { transform: translateY(-2px); }
     }
   }
 
+  // ---------- The statement: each word comes into focus as it scrolls up ----------
+  // The words stay real text in one paragraph, so screen readers read it as
+  // a sentence; only their blur changes. Not with Reduce Motion.
+  {
+    const p = document.querySelector("[data-focus-text]");
+    if (p && !reduce.matches) {
+      const wrapWords = (node) => {
+        [...node.childNodes].forEach((n) => {
+          if (n.nodeType === 3) {
+            const frag = document.createDocumentFragment();
+            n.textContent.split(/(\s+)/).forEach((part) => {
+              if (!part) return;
+              if (/^\s+$/.test(part)) frag.append(part);
+              else frag.append(Object.assign(document.createElement("span"), { className: "w", textContent: part }));
+            });
+            n.replaceWith(frag);
+          } else if (n.nodeType === 1) wrapWords(n);
+        });
+      };
+      wrapWords(p);
+      const words = [...p.querySelectorAll(".w")];
+      let queued = false;
+      const update = () => {
+        queued = false;
+        const r = p.getBoundingClientRect();
+        // 0 when the paragraph's top reaches 85% of the window, 1 by 35%.
+        const t = Math.min(1, Math.max(0, (innerHeight * .85 - r.top) / (innerHeight * .5 + r.height * .4)));
+        const n = words.length;
+        words.forEach((w, i) => {
+          const k = Math.min(1, Math.max(0, t * (n + 6) - i) / 6);
+          w.style.setProperty("--b", `${((1 - k) * 9).toFixed(1)}px`);
+          w.style.setProperty("--o", (0.22 + 0.78 * k).toFixed(2));
+        });
+      };
+      addEventListener("scroll", () => { if (!queued) { queued = true; requestAnimationFrame(update); } }, { passive: true });
+      addEventListener("resize", update);
+      update();
+    }
+  }
+
   // ---------- Ask an AI: also copy the question, for assistants that don't fill it in ----------
   {
     const status = document.querySelector(".ai-status");
@@ -747,7 +1058,7 @@ footer .pf-badge:hover { transform: translateY(-2px); }
     });
   }
 
-  // ---------- Spotlight that follows the pointer on cards ----------
+  // ---------- Light that follows the pointer on cards ----------
   document.querySelectorAll("[data-spot]").forEach((el) => {
     el.addEventListener("pointermove", (e) => {
       const r = el.getBoundingClientRect();
@@ -756,54 +1067,76 @@ footer .pf-badge:hover { transform: translateY(-2px); }
     });
   });
 
-  // ---------- The demo: three moments, tabs, autoplay ----------
+  // ---------- The demo: three moments, a working blur, autoplay ----------
+  // The veil is the blur. It sits above every window but the one in front,
+  // as Focal's overlay does. Clicking a window brings it in front; the switch
+  // sweeps the veil off and on from its corner.
   {
     const unlock = WIN ? "Windows Hello" : "Touch ID";
+    const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    // Each kind of window draws its body from a few lines of text.
+    const KINDS = {
+      deck: (w) => `<div class="k-slide"><span class="k-tag">${esc(w.tag)}</span><h4>${esc(w.h)}</h4><p>${esc(w.s)}</p><div class="k-bars"><i style="--h:38%;--p:0%"></i><i style="--h:56%;--p:25%"></i><i style="--h:48%;--p:50%"></i><i style="--h:74%;--p:75%"></i><i style="--h:92%;--p:100%"></i></div></div><div class="k-thumbs"><i></i><i></i><i></i><i></i></div>`,
+      bank: (w) => `<span class="k-label">${esc(w.h)}</span><span class="k-amt">${esc(w.amt)}</span><span class="k-label">${esc(w.s)}</span><div class="k-spark"></div><div class="k-rows"><div><span>Rent</span><span>−1,200.00</span></div><div><span>Salary</span><span>+4,850.00</span></div></div>`,
+      chat: (w) => `<div class="k-who"><span class="k-av"></span><h4>${esc(w.h)}</h4></div><div class="k-bubbles">${w.lines.map(([me, t]) => `<p${me ? ' class="me"' : ""}>${esc(t)}</p>`).join("")}</div>`,
+      inbox: (w) => `<h4>${esc(w.h)}</h4><div class="k-list">${w.rows.map(([b, s], i) => `<div><span class="k-av" style="filter:hue-rotate(${i * 70}deg)"></span><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("")}</div>`,
+      photos: (w) => `<h4>${esc(w.h)}</h4><p>${esc(w.s)}</p><div class="k-grid">${["10% 20%", "40% 80%", "80% 60%", "20% 90%", "60% 30%", "90% 85%"].map((p) => `<i style="--p:${p}"></i>`).join("")}</div>`,
+      film: (w) => `<div class="k-film"></div><div class="k-player"><span class="k-play"></span><span class="bar"><i></i></span><span>${esc(w.s)}</span></div>`,
+    };
     const SCENES = {
       call: {
-        banner: "You're sharing your screen", guest: false,
+        banner: "You're sharing your screen", guest: false, app: "Keynote",
         caption: "Your whole screen is shared, but only the deck is readable. The landlord's message stays a blur.",
         wins: [
-          { t: "Bank", h: "Balance", s: "Card ending 4411", x: 3, y: 16, w: 25, hh: 44, sharp: false },
-          { t: "Messages", h: "Landlord", s: "Kofi, the rent is three weeks late.", x: 71, y: 20, w: 26, hh: 44, sharp: false },
-          { t: "Roadmap.deck", h: "Q1 roadmap", s: "Ship the Windows release, then the phone remote.", x: 26, y: 14, w: 48, hh: 74, sharp: true },
+          { kind: "bank", t: "Bank", h: "Balance", amt: "12,480.22", s: "Card ending 4411", x: 3, y: 15, w: 24, hh: 48 },
+          { kind: "chat", t: "Messages", h: "Landlord", lines: [[0, "Kofi, the rent is three weeks late."], [1, "I'll sort it today."], [0, "Please do."]], x: 72, y: 19, w: 25, hh: 50 },
+          { kind: "deck", t: "Roadmap.key", tag: "Q1", h: "Q1 roadmap", s: "Ship the Windows release, then the phone remote.", x: 24, y: 11, w: 52, hh: 80 },
         ],
       },
       cafe: {
-        banner: "", guest: false,
+        banner: "", guest: false, app: "Messages",
         caption: "Answer a message and the person behind you sees a soft blur everywhere else. Switch windows and the focus follows.",
         wins: [
-          { t: "Bank", h: "Balance", s: "Card ending 4411", x: 54, y: 12, w: 40, hh: 50, sharp: false },
-          { t: "Inbox", h: "Re: offer letter", s: "Salary and start date, attached.", x: 6, y: 50, w: 34, hh: 42, sharp: false },
-          { t: "Messages", h: "See you at 2?", s: "On my way.", x: 20, y: 12, w: 42, hh: 60, sharp: true },
+          { kind: "bank", t: "Bank", h: "Balance", amt: "12,480.22", s: "Card ending 4411", x: 58, y: 10, w: 36, hh: 52 },
+          { kind: "inbox", t: "Mail", h: "Inbox", rows: [["HR", "Re: offer letter, salary attached"], ["Ama", "Dinner on Friday?"], ["Bank", "Your statement is ready"]], x: 5, y: 47, w: 36, hh: 46 },
+          { kind: "chat", t: "Messages", h: "Esi", lines: [[0, "See you at 2?"], [1, "On my way."], [0, "Grabbing a table by the window."]], x: 24, y: 11, w: 40, hh: 70 },
         ],
       },
       guest: {
-        banner: `Guest Lock is on · unlock with ${unlock}`, guest: true,
+        banner: `Guest Lock is on · unlock with ${unlock}`, guest: true, app: "TV",
         caption: "Guest Lock keeps them in the film. Photos and mail stay blurred and can't be clicked until you unlock.",
         wins: [
-          { t: "Photos", h: "Holiday", s: "238 photos", x: 4, y: 18, w: 28, hh: 48, sharp: false },
-          { t: "Mail", h: "Inbox", s: "12 unread", x: 68, y: 24, w: 28, hh: 46, sharp: false },
-          { t: "Film night", h: "Now playing", s: "01:12:40 / 01:58:00", x: 22, y: 16, w: 56, hh: 72, sharp: true },
+          { kind: "photos", t: "Photos", h: "Holiday", s: "238 photos", x: 3, y: 17, w: 27, hh: 52 },
+          { kind: "inbox", t: "Mail", h: "Inbox", rows: [["Bank", "Your statement is ready"], ["HR", "Re: offer letter"], ["Ama", "Dinner on Friday?"]], x: 70, y: 24, w: 27, hh: 50 },
+          { kind: "film", t: "Film night", s: "01:12:40 / 01:58:00", x: 19, y: 11, w: 62, hh: 80 },
         ],
       },
     };
     const ORDER = ["call", "cafe", "guest"];
-    const DWELL = 6000;
+    const DWELL = 7000;
     const section = document.getElementById("demo");
     const tablist = section.querySelector("[role=tablist]");
     const tabs = [...tablist.querySelectorAll("[role=tab]")];
     const pill = tablist.querySelector(".tab-pill");
     const panel = document.getElementById("demo-panel");
-    const banner = panel.querySelector(".banner");
-    const wins = [...panel.querySelectorAll(".dwin")];
+    const screen = panel.querySelector(".screen");
+    const banner = screen.querySelector(".banner");
+    const appName = screen.querySelector(".app-name");
+    const wins = [...screen.querySelectorAll(".dwin")];
     const caption = section.querySelector(".caption");
     const pauseBtn = section.querySelector(".pause");
+    const focalBtn = section.querySelector(".focal-switch");
     let current = "call", userPaused = false, visible = false, hovering = false;
 
     const movePill = (tab) => {
       pill.style.width = `${tab.offsetWidth}px`;
       pill.style.transform = `translateX(${tab.offsetLeft}px)`;
+    };
+    const bringToFront = (el) => {
+      wins.forEach((w) => w.classList.toggle("front", w === el));
+      el.classList.add("lift");
+      setTimeout(() => el.classList.remove("lift"), 260);
+      appName.textContent = el.querySelector(".tb span").textContent.replace(/\..*$/, "");
     };
     const show = (key, focus) => {
       const s = SCENES[key];
@@ -821,14 +1154,13 @@ footer .pf-badge:hover { transform: translateY(-2px); }
         el.classList.add("swap");
         setTimeout(() => {
           el.querySelector(".tb span").textContent = w.t;
-          el.querySelector(".head").textContent = w.h;
-          el.querySelector(".sub").textContent = w.s;
+          el.querySelector(".body").innerHTML = KINDS[w.kind](w);
           el.classList.remove("swap");
-        }, reduce.matches ? 0 : 220);
+        }, reduce.matches ? 0 : 240);
         Object.assign(el.style, { left: `${w.x}%`, top: `${w.y}%`, width: `${w.w}%`, height: `${w.hh}%` });
-        el.classList.toggle("sharp", w.sharp);
-        el.classList.toggle("soft", !w.sharp);
+        el.classList.toggle("front", i === 2);
       });
+      appName.textContent = s.app;
       banner.hidden = !s.banner;
       banner.classList.toggle("guest", s.guest);
       banner.classList.remove("show");
@@ -839,8 +1171,8 @@ footer .pf-badge:hover { transform: translateY(-2px); }
     const next = () => show(ORDER[(ORDER.indexOf(current) + 1) % ORDER.length]);
 
     // Autoplay: the progress bar on the selected tab times each moment. It
-    // runs only while the demo is on screen, stops on hover or focus, and
-    // never runs with Reduce Motion. Choosing a moment, or Pause, stops it.
+    // runs only while the demo is on screen, stops on hover, and never runs
+    // with Reduce Motion. Choosing a moment, or Pause, stops it.
     const sync = () => {
       const running = !userPaused && !reduce.matches;
       section.classList.toggle("playing", running);
@@ -863,25 +1195,44 @@ footer .pf-badge:hover { transform: translateY(-2px); }
       show(ORDER[(to + ORDER.length) % ORDER.length], true);
     });
     pauseBtn.addEventListener("click", () => { userPaused = !userPaused; sync(); });
+
+    // Clicking a window brings it in front, as on a real desktop.
+    wins.forEach((el) => el.addEventListener("click", () => {
+      if (el.classList.contains("front")) return;
+      userPaused = true; sync();
+      // Under Guest Lock, the rest can't be clicked: it asks to unlock instead.
+      if (current === "guest" && !screen.classList.contains("off")) {
+        banner.classList.remove("nudge"); void banner.offsetWidth; banner.classList.add("nudge");
+        return;
+      }
+      bringToFront(el);
+    }));
+    // The switch: the blur sweeps away from the menu-bar icon, and back.
+    focalBtn.addEventListener("click", () => {
+      const on = focalBtn.getAttribute("aria-pressed") !== "true";
+      focalBtn.setAttribute("aria-pressed", String(on));
+      screen.classList.toggle("off", !on);
+      announce(on ? "Focal is on in the demo: only the window in front is sharp." : "Focal is off in the demo: every window is sharp.");
+    });
+
     const stage = section.querySelector(".stage");
     stage.addEventListener("pointerenter", () => { hovering = true; sync(); });
-    stage.addEventListener("pointerleave", () => { hovering = false; sync(); stage.querySelector(".sheet-frame").style.cssText = ""; });
+    stage.addEventListener("pointerleave", () => { hovering = false; sync(); panel.style.removeProperty("--rx"); panel.style.removeProperty("--ry"); });
     new IntersectionObserver(([e]) => { visible = e.isIntersecting; sync(); }, { threshold: 0.35 }).observe(stage);
     document.addEventListener("visibilitychange", sync);
     reduce.addEventListener("change", sync);
     addEventListener("resize", () => movePill(tabs.find((t) => t.getAttribute("aria-selected") === "true")));
-    document.fonts?.ready.then(() => movePill(tabs[0]));
-    movePill(tabs[0]);
+    document.fonts?.ready.then(() => movePill(tabs.find((t) => t.getAttribute("aria-selected") === "true")));
+    show("call");
     sync();
 
     // A slight tilt toward the pointer, for depth. Not with Reduce Motion or touch.
-    const frame = stage.querySelector(".sheet-frame");
     stage.addEventListener("pointermove", (e) => {
       if (reduce.matches || e.pointerType !== "mouse") return;
       const r = stage.getBoundingClientRect();
       const px = (e.clientX - r.left) / r.width - 0.5, py = (e.clientY - r.top) / r.height - 0.5;
-      frame.style.setProperty("--ry", `${(px * 3).toFixed(2)}deg`);
-      frame.style.setProperty("--rx", `${(-py * 2.4).toFixed(2)}deg`);
+      panel.style.setProperty("--ry", `${(px * 2.4).toFixed(2)}deg`);
+      panel.style.setProperty("--rx", `${(-py * 2).toFixed(2)}deg`);
     });
   }
 
@@ -890,6 +1241,8 @@ footer .pf-badge:hover { transform: translateY(-2px); }
     const b = e.target.closest("button");
     if (!b) return;
     g.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    const sw = g.closest(".look")?.querySelector(".swatch");
+    if (sw) sw.dataset.t = b.dataset.t;
   }));
   document.querySelectorAll(".toggle-pill").forEach((b) => b.addEventListener("click", () => {
     const on = b.getAttribute("aria-pressed") !== "true";
@@ -897,8 +1250,8 @@ footer .pf-badge:hover { transform: translateY(-2px); }
     b.querySelector(".t").textContent = on ? "Blur on" : "Blur off";
   }));
   document.querySelectorAll(".cmd").forEach((b) => {
+    // Named by what it shows: the command, then "Copy".
     const text = WIN && b.dataset.copyWin ? b.dataset.copyWin : b.dataset.copy;
-    b.setAttribute("aria-label", `Copy ${text}`);
     b.addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(text); } catch { return; }
       const label = b.querySelector(".copy");

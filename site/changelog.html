@@ -23,286 +23,327 @@
 <meta name="twitter:description" content="Every Focal release, newest first, and how releases are made.">
 <meta name="twitter:image" content="https://tryfocal.elabo.me/img/og-changelog.jpg?v=2">
 <meta name="twitter:image:alt" content="Focal's changelog: the current release in focus, with earlier releases blurred beside it.">
-<meta name="theme-color" content="#0b0a10">
+<meta name="theme-color" content="#07060b">
 <link rel="icon" type="image/png" href="img/favicon-64.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="preload" href="fonts/instrument-serif-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+/* ======== Shared base: start ========
+   The same in index.html, changelog.html, windows.html and support.html.
+   Edit it in index.html, then run `python3 scripts/sync-site-base.py` to copy
+   it to the other pages; CI checks that they match. Page styles go after
+   "Shared base: end". */
 
-/* Geist and Geist Mono, SIL Open Font License 1.1 (fonts/OFL.txt). */
-@font-face {
-  font-family: "Geist";
-  src: url(fonts/geist-latin.woff2) format("woff2");
-  font-weight: 100 900;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Geist Mono";
-  src: url(fonts/geist-mono-latin.woff2) format("woff2");
-  font-weight: 100 900;
-  font-display: swap;
-}
-/* Arial resized to Geist's width and line metrics, so nothing moves when Geist swaps in. */
-@font-face {
-  font-family: "Geist Fallback";
-  src: local("Arial"), local("ArialMT"), local("Liberation Sans");
-  size-adjust: 102.92%;
-  ascent-override: 98.14%;
-  descent-override: 28.18%;
-  line-gap-override: 0%;
-}
+/* Type: Instrument Serif for headlines, Geist for everything else, Geist Mono
+   for code and small labels. All SIL Open Font License 1.1 (fonts/OFL.txt). */
+@font-face { font-family: "Instrument Serif"; src: url(fonts/instrument-serif-latin.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Instrument Serif"; src: url(fonts/instrument-serif-italic-latin.woff2) format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Geist"; src: url(fonts/geist-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url(fonts/geist-mono-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+/* System fonts resized to the web fonts' metrics, so text barely moves when they arrive. */
+@font-face { font-family: "Geist Fallback"; src: local("Arial"), local("ArialMT"), local("Liberation Sans"); size-adjust: 102.92%; ascent-override: 98.14%; descent-override: 28.18%; line-gap-override: 0%; }
+@font-face { font-family: "Serif Fallback"; src: local("Times New Roman"), local("TimesNewRomanPSMT"), local("Liberation Serif"); size-adjust: 92%; ascent-override: 98%; descent-override: 26%; }
 
 /* ---------- Tokens ----------
-   Every text colour passes WCAG AA on every ground it sits on:
-   ink 17.9:1 on the page, muted 6.4:1 on the darkest chip, dark text 7.4:1
-   on the violet button. */
+   Every text colour passes WCAG AA against what is drawn behind it, art
+   included: measured on every page at 1440 and 390 px wide, against the
+   pixels under each run of text, the lowest is about 5:1 (4.5:1 needed).
+   Text never sits on bright art without a surface, scrim or pool under it.
+   Check again after changing a colour or a backdrop (site/README.md). */
 :root {
-  --page: #0b0a10;
-  --sheet: #15141b;
-  --nest: #1e1d25;
-  --chip: #24232c;
-  --line: #26252e;
-  --line-2: #34333d;
-  --ink: #f4f3f8;
-  --muted: #a7a5b2;
-  --violet: #a98bff;
-  --violet-hover: #b8a0ff;
-  --on-violet: #0b0a10;
-  --accent: #b9a3ff;
-  --hl-violet: #3d2f7a;
-  --hl-teal: #134c5a;
-  --green: #3dd6a0;
-  --live: #c42a31;
-  --wall: #1f1b30;
+  --page: #07060b;
+  --raise: #0f0e15;
+  --card: #13121a;
+  --surface: rgb(15 14 21 / .84);
+  --surface-hi: rgb(24 22 33 / .86);
+  --ink: #f5f3fa;
+  --muted: #b3afc1;
+  --dim: #9692a6;
+  --line: rgb(255 255 255 / .09);
+  --line-2: rgb(255 255 255 / .15);
+  --glass: rgb(255 255 255 / .05);
+  --glass-2: rgb(255 255 255 / .08);
+  --accent: #c4b2ff;
+  --pearl: #f5f3fa;
+  --on-pearl: #0b0a10;
+  --live: #ff5a5f;
+  --green: #4fe0aa;
+  --iris: linear-gradient(100deg, #6ad8ec 0%, #5fe3b2 26%, #ffd474 50%, #ff8a5c 72%, #b9a3ff 100%);
+  --serif: "Instrument Serif", "Serif Fallback", ui-serif, Georgia, serif;
   --sans: "Geist", "Geist Fallback", system-ui, sans-serif;
   --code: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  --wrap: 72rem;
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+  --wrap: 76rem;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --spring: cubic-bezier(.34, 1.4, .5, 1);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 *, *::before, *::after { box-sizing: border-box; }
 html { color-scheme: dark; -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: 96px; background: var(--page); }
-body { margin: 0; background: var(--page); color: var(--ink); font: 400 17px/1.55 var(--sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: hidden; }
+/* The body has no background of its own, so art fixed behind the page shows. */
+body { margin: 0; color: var(--ink); font: 400 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: clip; }
 img, svg { display: block; }
 a { color: var(--accent); text-underline-offset: 3px; transition: color .2s ease; }
-a:hover { color: #d4c6ff; }
-::selection { background: var(--hl-violet); color: var(--ink); }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
-h1, h2, h3, p { margin: 0; }
-h1, h2 { font-weight: 600; text-wrap: balance; }
+a:hover { color: #ddd2ff; }
+::selection { background: #3d2f7a; color: var(--ink); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
+h1, h2, h3, h4, p { margin: 0; }
+h1, h2 { font-family: var(--serif); font-weight: 400; letter-spacing: -.015em; text-wrap: balance; }
+h3 { font-weight: 600; letter-spacing: -.01em; }
 p { text-wrap: pretty; }
-code { font-family: var(--code); font-size: 0.92em; }
+code { font-family: var(--code); font-size: .9em; }
+/* The accent word: italic, in the iris colours. */
+em.iris { font-style: italic; background: var(--iris); -webkit-background-clip: text; background-clip: text; color: transparent; padding-right: .06em; }
 .wrap { width: min(var(--wrap), 100% - 48px); margin-inline: auto; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.muted { color: var(--muted); }
 [hidden] { display: none !important; }
+.muted { color: var(--muted); }
+.eyebrow { font: 500 12px/1.2 var(--code); letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
+.lede { max-width: 38rem; font-size: clamp(17px, 1.6vw, 19.5px); color: var(--muted); }
+.h1 { font-size: clamp(3rem, 6.6vw, 5.6rem); line-height: .98; letter-spacing: -.022em; }
+.h1 .soft, .h2 .soft { color: var(--muted); }
+.h2 { font-size: clamp(2.4rem, 4.8vw, 4rem); line-height: 1.02; }
 
 .skip { position: fixed; left: 16px; top: -60px; z-index: 100; padding: 10px 16px; border-radius: 999px; background: var(--ink); color: var(--page); font-weight: 600; text-decoration: none; transition: top .2s var(--ease); }
 .skip:focus { top: 16px; color: var(--page); }
 
-/* ---------- Motion: reveal on load and on scroll ----------
-   Content is only hidden once the script has run (html.js), so the page
-   reads fully without JavaScript. */
-@keyframes rise { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
-@keyframes sweep { from { background-size: 0% 84%; } to { background-size: 100% 84%; } }
+/* ---------- Motion ----------
+   Content is hidden for its entrance only once the script has run (html.js),
+   so the page reads fully without JavaScript. */
+@keyframes rise { from { opacity: 0; transform: translateY(24px); filter: blur(10px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes drift { from { transform: scale(1.04) translate3d(0, 0, 0); } to { transform: scale(1.12) translate3d(-2%, -1.2%, 0); } }
 @keyframes pop { from { opacity: 0; transform: translateY(-8px) scale(.96); } to { opacity: 1; transform: none; } }
-@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgb(185 163 255 / .55); } 70% { box-shadow: 0 0 0 10px rgb(185 163 255 / 0); } 100% { box-shadow: 0 0 0 0 rgb(185 163 255 / 0); } }
-@keyframes shake { 0%, 100% { transform: none; } 20% { transform: translateX(-4px) rotate(-2deg); } 40% { transform: translateX(4px) rotate(2deg); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
-@keyframes press { 0%, 100% { transform: none; box-shadow: 0 3px 0 var(--line-2); } 40% { transform: translateY(3px); box-shadow: 0 0 0 var(--line-2); } }
-@keyframes progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
-
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgb(255 90 95 / .6); } 70% { box-shadow: 0 0 0 8px rgb(255 90 95 / 0); } 100% { box-shadow: 0 0 0 0 rgb(255 90 95 / 0); } }
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
 .js .load { opacity: 0; }
-.js .ready .load { animation: rise .8s var(--ease) both; animation-delay: calc(var(--d, 0) * 110ms + 60ms); }
-.js .reveal { opacity: 0; transform: translateY(22px); transition: opacity .8s var(--ease), transform .8s var(--ease); transition-delay: calc(var(--i, 0) * 70ms); }
-.js .reveal.in { opacity: 1; transform: none; }
+.js .ready .load { animation: rise 1s var(--ease) both; animation-delay: calc(var(--d, 0) * 110ms + 80ms); }
+.js .reveal { opacity: 0; transform: translateY(26px); filter: blur(8px); transition: opacity .9s var(--ease), transform .9s var(--ease), filter .9s var(--ease); transition-delay: calc(var(--i, 0) * 80ms); }
+.js .reveal.in { opacity: 1; transform: none; filter: none; }
 
-/* ---------- Navigation ---------- */
-.nav { position: sticky; top: 12px; z-index: 50; padding: 0 16px; margin-top: 12px; }
-.nav-bar { max-width: var(--wrap); margin: 0 auto; height: 64px; padding: 0 10px 0 12px; display: flex; align-items: center; gap: 24px; background: rgb(21 20 27 / .88); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 1px 2px rgb(0 0 0 / .4), 0 12px 36px -22px rgb(0 0 0 / .8); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); transition: box-shadow .3s ease, border-color .3s ease, background-color .3s ease; }
-.nav.scrolled .nav-bar { background: rgb(21 20 27 / .94); border-color: var(--line-2); box-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 18px 44px -18px rgb(0 0 0 / .9); }
-.brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 18px; letter-spacing: -0.02em; border-radius: 999px; }
+/* ---------- Art: Focal's abstract light behind a section ----------
+   <div class="art-bg" aria-hidden="true" style="--pos: …; --a: …; --mask: …">
+   <img src="img/art/…" alt="" loading="lazy" decoding="async"></div> inside
+   an element with class "scene". --a is how strongly it shows, --mask fades
+   its edges. .ambient is the same art, fixed behind a whole page. */
+.scene { position: relative; isolation: isolate; }
+.art-bg, .ambient { position: absolute; inset: var(--inset, 0); z-index: -1; pointer-events: none; overflow: hidden; -webkit-mask-image: var(--mask, none); mask-image: var(--mask, none); }
+.ambient { position: fixed; inset: 0; z-index: -2; }
+.art-bg img, .ambient img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: var(--pos, 50% 50%); opacity: var(--a, .6); }
+.art-bg::after, .ambient::after, .grain { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--grain); opacity: .07; mix-blend-mode: overlay; }
+/* The art at the top of a page, behind its heading: it drifts slowly, and
+   a dark pool (--scrim) keeps the heading and its text clear of the light. */
+.page-art { position: absolute; inset: 0 0 auto; height: var(--h, clamp(640px, 92vh, 980px)); z-index: -1; overflow: hidden; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, #000 40%, transparent); mask-image: linear-gradient(to bottom, #000 40%, transparent); }
+.page-art img { width: 100%; height: 100%; object-fit: cover; object-position: var(--pos, 50% 50%); opacity: var(--a, .85); transform-origin: 50% 60%; animation: drift 40s ease-in-out infinite alternate; }
+.page-art::after { content: ""; position: absolute; inset: 0; background: var(--scrim, radial-gradient(ellipse 74% 64% at 50% 38%, rgb(7 6 11 / .86), rgb(7 6 11 / .5) 62%, transparent 90%)); }
+/* On a phone the art fills the width behind the text, so it darkens from the top instead. */
+@media (max-width: 700px) { .page-art { --scrim: linear-gradient(to bottom, rgb(7 6 11 / .74), rgb(7 6 11 / .8) 50%, rgb(7 6 11 / .45) 90%) !important; } }
+/* A dark pool behind a heading block that sits on art. */
+.pool { position: relative; }
+/* It reaches past the heading, but never past the edge of the window (a centred block). */
+.pool::before { content: ""; position: absolute; inset: -34% max(-14%, calc(50% - 50vw)); z-index: -1; pointer-events: none; background: radial-gradient(closest-side, rgb(7 6 11 / .8), rgb(7 6 11 / .45) 62%, transparent); }
+/* Surfaces over art. The art is already soft, so big surfaces are tinted
+   rather than blurred, which keeps scrolling smooth; .glass blurs, for small
+   things. */
+.surface { background: linear-gradient(180deg, rgb(255 255 255 / .05), rgb(255 255 255 / .015)), var(--surface); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgb(255 255 255 / .05); }
+.glass { background: rgb(22 20 32 / .58); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14), inset 0 1px 0 rgb(255 255 255 / .16), 0 30px 60px -24px rgb(0 0 0 / .8); backdrop-filter: blur(26px) saturate(1.6); -webkit-backdrop-filter: blur(26px) saturate(1.6); }
+
+/* ---------- Navigation: a floating glass pill ---------- */
+.nav { position: fixed; inset: 14px 0 auto; z-index: 50; padding: 0 16px; }
+.nav-bar { max-width: 62rem; margin: 0 auto; height: 58px; padding: 0 8px 0 10px; display: flex; align-items: center; gap: 20px; background: rgb(14 13 20 / .62); border: 1px solid var(--line); border-radius: 999px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .06), 0 20px 50px -24px rgb(0 0 0 / .9); backdrop-filter: blur(22px) saturate(1.6); -webkit-backdrop-filter: blur(22px) saturate(1.6); transition: background-color .3s ease, border-color .3s ease; }
+.nav.scrolled .nav-bar { background: rgb(14 13 20 / .82); border-color: var(--line-2); }
+.brand { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 17px; letter-spacing: -.02em; border-radius: 999px; }
 .brand:hover { color: var(--ink); }
-.brand img { width: 36px; height: 36px; transition: transform .5s var(--spring); }
-.brand:hover img { transform: rotate(-12deg) scale(1.06); }
+.brand img { width: 34px; height: 34px; transition: transform .6s var(--spring); }
+.brand:hover img { transform: rotate(-14deg) scale(1.06); }
 .nav-links { margin-left: auto; display: flex; gap: 2px; }
-.nav-links a { position: relative; display: flex; align-items: center; min-height: 44px; padding: 0 13px; border-radius: 999px; color: var(--muted); font-size: 15px; text-decoration: none; transition: color .2s ease, background-color .2s ease; }
-.nav-links a:hover { color: var(--ink); background: var(--chip); }
-.nav-links a[aria-current="true"] { color: var(--ink); }
-.nav-links a[aria-current="true"]::after { content: ""; position: absolute; left: 50%; bottom: 7px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); }
+.nav-links a { position: relative; display: flex; align-items: center; min-height: 44px; padding: 0 13px; border-radius: 999px; color: var(--muted); font-size: 14.5px; text-decoration: none; transition: color .2s ease, background-color .2s ease; }
+.nav-links a:hover { color: var(--ink); background: var(--glass-2); }
+.nav-links a[aria-current] { color: var(--ink); background: var(--glass-2); }
 .nav-cta { flex: none; }
-.menu-btn { display: none; margin-left: auto; width: 44px; height: 44px; border: 0; border-radius: 999px; background: var(--chip); color: var(--ink); cursor: pointer; align-items: center; justify-content: center; }
+.menu-btn { display: none; margin-left: auto; width: 44px; height: 44px; border: 0; border-radius: 999px; background: var(--glass-2); color: var(--ink); cursor: pointer; align-items: center; justify-content: center; }
 .menu-btn svg { width: 20px; height: 20px; }
 .menu-btn .x { display: none; }
 .menu-btn[aria-expanded="true"] .x { display: block; }
 .menu-btn[aria-expanded="true"] .bars { display: none; }
-.menu { max-width: var(--wrap); margin: 8px auto 0; padding: 8px; border-radius: 24px; background: var(--sheet); border: 1px solid var(--line-2); box-shadow: 0 24px 60px -24px rgb(0 0 0 / .9); display: grid; gap: 2px; transform-origin: top center; animation: pop .25s var(--ease) both; }
+.menu { max-width: 62rem; margin: 8px auto 0; padding: 8px; border-radius: 24px; background: rgb(17 16 24 / .96); border: 1px solid var(--line-2); box-shadow: 0 24px 60px -24px rgb(0 0 0 / .9); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); display: grid; gap: 2px; transform-origin: top center; animation: pop .25s var(--ease) both; }
 .menu a { display: flex; align-items: center; min-height: 48px; padding: 0 16px; border-radius: 16px; color: var(--ink); text-decoration: none; font-size: 17px; }
-.menu a:hover { background: var(--chip); }
+.menu a:hover, .menu a[aria-current] { background: var(--glass-2); }
+@media (max-width: 860px) { .nav-bar .nav-links, .nav-bar .nav-cta { display: none; } .menu-btn { display: flex; } }
 
 /* ---------- Buttons ---------- */
-.btn { position: relative; isolation: isolate; overflow: hidden; display: inline-flex; align-items: center; gap: 10px; height: 52px; padding: 0 24px 0 20px; border-radius: 999px; font: 600 16px/1 var(--sans); letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; cursor: pointer; transition: transform .25s var(--spring), box-shadow .25s ease, background-color .2s ease, border-color .2s ease; }
-.btn svg { flex: none; transition: transform .35s var(--spring); }
-.btn:hover { transform: translateY(-2px); }
-.btn:active { transform: translateY(0) scale(.98); transition-duration: .08s; }
-.btn-primary { background: var(--violet); color: var(--on-violet); box-shadow: 0 0 0 0 rgb(169 139 255 / 0); }
-.btn-primary:hover { color: var(--on-violet); background: var(--violet-hover); box-shadow: 0 12px 30px -12px rgb(169 139 255 / .6); }
-.btn-primary::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(105deg, transparent 30%, rgb(255 255 255 / .35) 50%, transparent 70%); transform: translateX(-120%); transition: transform .7s var(--ease); }
-.btn-primary:hover::after { transform: translateX(120%); }
-.btn-ghost { background: var(--sheet); color: var(--ink); border: 1px solid var(--line-2); }
-.btn-ghost:hover { color: var(--ink); border-color: #4a4855; background: var(--nest); box-shadow: 0 12px 30px -16px rgb(0 0 0 / .9); }
-.btn:hover .apple { transform: translateY(-1px) rotate(-6deg); }
-.btn:hover .windows { transform: scale(1.12); }
-.btn-sm { height: 44px; padding: 0 20px; font-size: 15px; }
-.beta { font-size: 11px; font-weight: 600; letter-spacing: .02em; padding: 4px 8px; border-radius: 999px; background: var(--chip); color: #c9c7d3; }
-.btn-primary .beta { background: rgb(11 10 16 / .14); color: var(--on-violet); }
+.btn { position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 0 24px; border-radius: 999px; font: 600 16px/1 var(--sans); letter-spacing: -.01em; text-decoration: none; white-space: nowrap; cursor: pointer; border: 0; transition: transform .35s var(--spring), background-color .2s ease, box-shadow .3s ease, color .2s ease; }
+.btn:active { transform: scale(.97); }
+.btn svg { flex: none; }
+.btn-primary { background: var(--pearl); color: var(--on-pearl); box-shadow: inset 0 -2px 0 rgb(0 0 0 / .08), 0 1px 0 rgb(255 255 255 / .5) inset, 0 12px 32px -12px rgb(185 163 255 / .55); }
+/* An iris glow that wakes on hover. */
+.btn-primary::before { content: ""; position: absolute; inset: -2px; z-index: -1; border-radius: inherit; background: var(--iris); filter: blur(14px); opacity: 0; transition: opacity .4s ease; }
+.btn-primary:hover { color: var(--on-pearl); transform: translateY(-1px); }
+.btn-primary:hover::before, .btn-primary:focus-visible::before { opacity: .75; }
+.btn-ghost { background: rgb(18 17 26 / .62); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 rgb(255 255 255 / .06); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.btn-ghost:hover { color: var(--ink); background: rgb(40 38 52 / .72); transform: translateY(-1px); }
+.btn-sm { min-height: 44px; padding: 0 18px; font-size: 14.5px; }
+.beta { font: 500 11px/1 var(--code); letter-spacing: .06em; text-transform: uppercase; padding: 4px 7px; border-radius: 6px; background: rgb(255 255 255 / .1); color: #c9c5d6; }
+.btn-primary .beta { background: rgb(11 10 16 / .1); color: #3a3748; }
 .downloads { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 /* The visitor's own system leads: on Windows the Windows button comes first and takes the primary style. */
 [data-os-detected="windows"] .downloads .dl-win { order: -1; }
+@media (max-width: 400px) { .btn { white-space: normal; text-align: center; line-height: 1.25; padding-block: 12px; } }
 
-.eyebrow { display: inline-flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 999px; background: var(--sheet); border: 1px solid var(--line); font-size: 14px; font-weight: 500; }
-.eyebrow i { width: 8px; height: 8px; border-radius: 2px; background: #8b6cff; }
-.eyebrow i.t { background: #22b8d6; margin-left: 4px; }
-.hl { border-radius: 6px; padding: 0 .08em; background-repeat: no-repeat; background-position: 0 58%; background-size: 100% 84%; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.hl-v { background-image: linear-gradient(var(--hl-violet), var(--hl-violet)); }
-.hl-t { background-image: linear-gradient(var(--hl-teal), var(--hl-teal)); }
-.js .ready .hero .hl { animation: sweep .75s cubic-bezier(.6, 0, .2, 1) both; animation-delay: .75s; }
-.js .ready .hero .hl-t { animation-delay: 1.05s; }
-.js .hero .hl { background-size: 0% 84%; }
-.lede { max-width: 620px; font-size: 19px; color: var(--muted); }
-footer .wrap { padding: 28px 0 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; font-size: 14px; color: var(--muted); }
-footer nav { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-left: auto; }
-footer a { color: var(--muted); display: inline-block; line-height: 32px; text-underline-offset: 3px; }
-/* The star count sits in the link as its own box, so the underline runs under "GitHub" only. */
-footer .gh-count { display: inline-block; margin-left: 6px; line-height: 1.4; vertical-align: middle; }
-footer a:hover { color: var(--ink); }
-footer .pf-badge { line-height: 0; border-radius: 8px; transition: transform .2s ease; }
-footer .pf-badge img { display: block; }
-footer .pf-badge:hover { transform: translateY(-2px); }
-@media (prefers-reduced-motion: reduce) { footer .pf-badge, footer .pf-badge:hover { transition: none; transform: none; } }
-.gh-count { font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 999px; background: var(--chip); color: var(--ink); font-size: 12px; }
+/* ---------- Footer ---------- */
+footer { position: relative; isolation: isolate; overflow: hidden; padding: 120px 0 40px; font-size: 14px; color: var(--muted); }
+footer > .art-bg { --mask: linear-gradient(to bottom, transparent 0, #000 46px, #000 64px, transparent 118px); }
+footer .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 28px; padding-top: 28px; border-top: 1px solid var(--line); }
+footer .fb { display: flex; align-items: center; gap: 10px; }
+footer .fb img { width: 26px; height: 26px; }
+footer nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 0 20px; }
+/* Each link is at least 32 px tall, so it's easy to hit. */
+footer nav a { display: inline-flex; align-items: center; min-height: 32px; color: var(--muted); text-decoration: none; }
+footer nav a:hover, footer nav a[aria-current] { color: var(--ink); }
+footer nav a[aria-current] { text-decoration: underline; text-decoration-color: var(--accent); }
+.gh-count { margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: var(--glass-2); color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pf-badge { line-height: 0; border-radius: 8px; transition: transform .2s ease; }
+.pf-badge img { height: 40px; width: auto; }
+.pf-badge:hover { transform: translateY(-2px); }
+@media (max-width: 640px) { footer nav { margin-left: 0; } }
 
+/* ---------- People's settings ----------
+   Reduce Motion: everything arrives in place and nothing moves on its own.
+   Reduce Transparency: surfaces turn solid. Increase Contrast: brighter
+   secondary text and edges, quieter art. Forced colours (Windows contrast
+   themes): the art steps aside and controls keep visible edges. */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
+  .js .load, .js .reveal { opacity: 1; transform: none; filter: none; }
+  .page-art img { animation: none; transform: scale(1.04); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .nav-bar, .nav.scrolled .nav-bar, .menu, .glass, .btn-ghost { background: var(--raise); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .surface { background: var(--card); }
+}
+@media (prefers-contrast: more) {
+  :root { --muted: #dcd9e6; --dim: #c6c2d4; --line: rgb(255 255 255 / .28); --line-2: rgb(255 255 255 / .4); --surface: rgb(12 11 17 / .94); }
+  .art-bg img, .ambient img { opacity: calc(var(--a, .6) * .55); }
+}
+@media (forced-colors: active) {
+  .art-bg, .ambient, .page-art, .grain { display: none; }
+  em.iris { background: none; color: CanvasText; -webkit-text-fill-color: CanvasText; }
+  .btn, .nav-bar, .menu, .surface, .glass { border: 1px solid CanvasText; }
+  .btn-primary::before { display: none; }
+}
+/* ======== Shared base: end ======== */
+/* ======== Changelog ======== */
+kbd { font-family: var(--code); font-size: .86em; padding: 1px 7px; border-radius: 7px; background: rgb(255 255 255 / .08); box-shadow: inset 0 0 0 1px var(--line-2), 0 2px 0 rgb(255 255 255 / .08); color: var(--ink); white-space: nowrap; }
+code { padding: 1px 6px; border-radius: 6px; background: rgb(255 255 255 / .08); color: var(--ink); }
 
-@media (max-width: 860px) { .nav-links, .nav-cta { display: none; } .menu-btn { display: flex; } }
-.h1 { font-size: clamp(44px, 6.6vw, 72px); line-height: 1.04; letter-spacing: -0.045em; font-weight: 600; text-wrap: balance; }
-.h1 .soft { color: var(--muted); }
-.h2 { font-size: clamp(34px, 4.4vw, 44px); line-height: 1.06; letter-spacing: -0.04em; font-weight: 600; }
-.sheet { margin: 0 8px; border-radius: 32px; background: var(--sheet); border: 1px solid var(--line); }
-kbd { font-family: var(--code); font-size: .86em; padding: 1px 7px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--nest); box-shadow: 0 2px 0 var(--line-2); color: var(--ink); white-space: nowrap; }
-code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var(--ink); }
-.btn-p-text { color: inherit; }
-
-/* ---------- The changelog ---------- */
-.intro { padding: 80px 0 40px; display: flex; flex-direction: column; align-items: flex-start; gap: 22px; }
+.intro { padding: 168px 0 56px; display: flex; flex-direction: column; align-items: flex-start; gap: 22px; }
 .intro .lede b { color: var(--ink); font-weight: 600; }
 /* Your version: Focal's "Check for Updates…" opens /changelog?have=<version>. Hidden without it. */
-.yours { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; padding: 18px 18px 18px 22px; border-radius: 24px; background: var(--sheet); border: 1px solid var(--line-2); }
+.yours { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; padding: 18px 18px 18px 22px; border-radius: 24px; background: var(--surface-hi); box-shadow: inset 0 0 0 1px var(--line-2); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
 .yours[hidden], .yours a[hidden] { display: none; }
 .yours-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); }
-.is-behind .yours-dot { background: var(--accent); animation: pulse 2.4s ease-out infinite; }
+.is-behind .yours-dot { background: var(--accent); box-shadow: 0 0 0 0 rgb(196 178 255 / .6); animation: ring 2.4s ease-out infinite; }
 .is-current-version .yours-dot { background: var(--green); }
+@keyframes ring { 0% { box-shadow: 0 0 0 0 rgb(196 178 255 / .6); } 70% { box-shadow: 0 0 0 10px rgb(196 178 255 / 0); } 100% { box-shadow: 0 0 0 0 rgb(196 178 255 / 0); } }
 .yours-text { flex: 1 1 18rem; min-width: 0; }
-.yours-title { font-size: 19px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.3; }
+.yours-title { font: 600 19px/1.3 var(--sans); letter-spacing: -.02em; }
 .yours-sub { margin-top: 3px; font-size: 15px; color: var(--muted); }
 .yours .os-win { display: none; }
 [data-os-detected="windows"] .yours .os-win { display: block; }
 [data-os-detected="windows"] .yours .os-mac { display: none; }
+
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 40px; align-items: start; padding-bottom: 96px; }
 .releases { display: flex; flex-direction: column; gap: 16px; }
-.release { position: relative; border-radius: 28px; background: var(--sheet); border: 1px solid var(--line); padding: 28px 32px 26px; transition: border-color .3s ease, opacity .8s var(--ease), transform .8s var(--ease); }
-.release:hover { border-color: var(--line-2); }
-.js .release { opacity: 0; transform: translateY(22px); }
-.js .release.in { opacity: 1; transform: none; }
-.release.is-current, .release:has(.badge.new) { border-color: #4b3e86; box-shadow: inset 0 0 0 1px rgb(169 139 255 / .18); }
-.release.is-current::before, .release:has(.badge.new)::before { content: ""; position: absolute; left: -1px; top: 28px; bottom: 28px; width: 3px; border-radius: 3px; background: var(--violet); }
-.rel-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
-.version { display: inline-flex; align-items: center; min-height: 32px; font: 500 15px/1 var(--code); color: var(--ink); text-decoration: none; padding: 0 11px; border-radius: 10px; background: var(--chip); transition: background-color .2s ease; }
-.version:hover { color: var(--ink); background: var(--line-2); }
+.release { position: relative; border-radius: 28px; padding: 30px 34px 28px; transition: box-shadow .3s ease, opacity .8s var(--ease), transform .8s var(--ease), filter .8s var(--ease); }
+.release:hover { box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 rgb(255 255 255 / .06); }
+.js .release { opacity: 0; transform: translateY(22px); filter: blur(6px); }
+.js .release.in { opacity: 1; transform: none; filter: none; }
+/* The current release, and those new since yours, carry an edge in the iris colours. */
+.release.is-current, .release:has(.badge.new) { box-shadow: inset 0 0 0 1px rgb(196 178 255 / .32), 0 30px 80px -40px rgb(139 108 255 / .45); }
+.release.is-current::before, .release:has(.badge.new)::before { content: ""; position: absolute; left: -1px; top: 30px; bottom: 30px; width: 3px; border-radius: 3px; background: linear-gradient(180deg, #6ad8ec, #5fe3b2, #ffd474, #ff8a5c, #b9a3ff); }
+.rel-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+.version { display: inline-flex; align-items: center; min-height: 32px; font: 500 15px/1 var(--code); color: var(--ink); text-decoration: none; padding: 0 11px; border-radius: 10px; background: rgb(255 255 255 / .08); transition: background-color .2s ease; }
+.version:hover { color: var(--ink); background: rgb(255 255 255 / .14); }
 .badge { font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 999px; white-space: nowrap; }
 .badge.current { background: var(--green); color: #0b0a10; }
-.badge.new { background: var(--hl-violet); color: var(--ink); }
-.badge.mine { background: var(--chip); color: #c9c7d3; }
+.badge.new { background: #3d2f7a; color: var(--ink); }
+.badge.mine { background: rgb(255 255 255 / .1); color: #d6d3e0; }
 .rel-head time { margin-left: auto; font-size: 14px; color: var(--muted); }
-.rel-title { font-size: clamp(24px, 3vw, 30px); line-height: 1.12; letter-spacing: -0.035em; font-weight: 600; text-wrap: balance; }
-.release .rel-summary { margin-top: 8px; font-size: 17px; color: var(--muted); max-width: 64ch; }
-.release h4 { margin: 22px 0 10px; }
-.release h4 span { display: inline-flex; font-size: 12px; font-weight: 600; letter-spacing: .02em; padding: 5px 10px; border-radius: 999px; background: #2c2552; color: #d4c6ff; }
-.release h4[data-kind="fixed"] span { background: #123a30; color: #7fe8c2; }
-.release h4[data-kind="improved"] span { background: #103a45; color: #8edcee; }
-.release h4[data-kind="thanks"] span { background: #3d2a14; color: #ffd08a; }
-.release h4[data-kind="experimental"] span { background: #45183a; color: #ffb3e0; }
+.rel-title { font-size: clamp(30px, 3.4vw, 40px); line-height: 1.04; }
+.release .rel-summary { margin-top: 10px; font-size: 17px; color: var(--muted); max-width: 64ch; }
+.release .rel-summary b { color: var(--ink); font-weight: 600; }
+.release h4 { margin: 24px 0 10px; }
+.release h4 span { display: inline-flex; font-size: 12px; font-weight: 600; letter-spacing: .02em; padding: 5px 10px; border-radius: 999px; background: #2c2552; color: #ddd2ff; }
+.release h4[data-kind="fixed"] span { background: #123a30; color: #86ecc8; }
+.release h4[data-kind="improved"] span { background: #103a45; color: #95e0f0; }
+.release h4[data-kind="thanks"] span { background: #3d2a14; color: #ffd596; }
+.release h4[data-kind="experimental"] span { background: #45183a; color: #ffbde4; }
 .release ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
-.release li { position: relative; padding-left: 20px; font-size: 16px; color: #d9d7e2; max-width: 70ch; }
-.release li::before { content: ""; position: absolute; left: 3px; top: .66em; width: 6px; height: 6px; border-radius: 50%; background: var(--line-2); }
+.release li { position: relative; padding-left: 20px; font-size: 16px; color: #dedbe8; max-width: 70ch; }
+.release li::before { content: ""; position: absolute; left: 3px; top: .66em; width: 6px; height: 6px; border-radius: 50%; background: rgb(255 255 255 / .28); }
 .release li b { color: var(--ink); font-weight: 600; }
 .release .note { margin-top: 14px; font-size: 15px; color: var(--muted); }
 .release .rel-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
-.rel-links a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border-radius: 999px; background: var(--nest); color: var(--ink); font-size: 14px; font-weight: 500; text-decoration: none; transition: background-color .2s ease, transform .25s var(--spring); }
+.rel-links a { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 16px; border-radius: 999px; background: rgb(255 255 255 / .07); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font-size: 14px; font-weight: 500; text-decoration: none; transition: background-color .2s ease, transform .25s var(--spring); }
 .rel-links a::after { content: "↗"; color: var(--muted); display: inline-block; transition: transform .25s var(--spring); }
-.rel-links a:hover { color: var(--ink); background: var(--chip); transform: translateY(-1px); }
+.rel-links a:hover { color: var(--ink); background: rgb(255 255 255 / .12); transform: translateY(-1px); }
 .rel-links a:hover::after { transform: translate(2px, -2px); }
+
 .aside { position: sticky; top: 96px; display: flex; flex-direction: column; gap: 12px; }
-.aside .card { padding: 18px; border-radius: 24px; background: var(--sheet); border: 1px solid var(--line); }
-.card-label { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+.aside .card { padding: 18px; border-radius: 24px; }
+.card-label { font: 500 12px/1.2 var(--code); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); margin-bottom: 14px; }
 .now { display: flex; align-items: center; gap: 14px; }
 .now img { width: 48px; height: 48px; }
-.now-version { font: 600 26px/1 var(--sans); letter-spacing: -.03em; }
+.now-version { font: 400 34px/1 var(--serif); letter-spacing: -.01em; }
 .now-date { font-size: 14px; color: var(--muted); margin-top: 4px; }
 .toc { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .toc a { display: grid; grid-template-columns: 52px 1fr; gap: 8px; align-items: baseline; padding: 8px 10px; border-radius: 12px; color: var(--muted); text-decoration: none; font-size: 14px; transition: background-color .2s ease, color .2s ease; }
-.toc a:hover, .toc a[aria-current] { background: var(--nest); color: var(--ink); }
+.toc a:hover, .toc a[aria-current] { background: rgb(255 255 255 / .08); color: var(--ink); }
 .toc .v { font: 500 13px/1.4 var(--code); color: var(--accent); }
 .toc .more { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 .toc .more a { display: flex; justify-content: space-between; }
 .toc .arrow { transition: transform .3s var(--spring); }
 .toc .more a:hover .arrow { transform: translateY(3px); }
-/* How releases work */
-.policy { padding: 88px 0; margin-bottom: 8px; }
-.policy > .wrap { display: flex; flex-direction: column; gap: 28px; }
+
+/* How releases work: a panel over the art. */
+.policy { padding-bottom: 24px; }
+.policy-in { overflow: hidden; border-radius: 36px; padding: clamp(32px, 6vw, 80px); background: #0c0b12; box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 28px; }
 .policy .eyebrow { align-self: flex-start; }
 .kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; }
-.kind { padding: 24px; border-radius: 24px; background: var(--nest); display: flex; flex-direction: column; gap: 8px; }
-.kind.in { transition: opacity .8s var(--ease), transform .4s var(--spring); }
+.kind { padding: 24px; border-radius: 24px; display: flex; flex-direction: column; gap: 8px; }
+.kind.in { transition: opacity .8s var(--ease), transform .4s var(--spring), filter .8s var(--ease); }
 .kind.in:hover { transform: translateY(-4px); }
 .kind .eg { font: 500 40px/1 var(--code); letter-spacing: -.02em; margin-bottom: 10px; display: flex; align-items: flex-end; }
-.roll { display: inline-block; height: 1em; overflow: hidden; color: var(--accent); }
+/* Sized in lh, so the digit stays whole when people widen the line height. */
+.roll { display: inline-block; height: 1lh; overflow: hidden; color: var(--accent); }
 .roll i { display: flex; flex-direction: column; font-style: normal; transition: transform .7s var(--spring) .45s; }
-.roll span { display: block; height: 1em; }
+.roll i span { display: block; height: 1lh; }
 /* The number that goes up rolls over once the card is in view. */
-.kind.in .roll i, .no-js .roll i { transform: translateY(-1em); }
-.kind h3 { font-size: 19px; font-weight: 600; }
+.kind.in .roll i, html:not(.js) .roll i { transform: translateY(-1lh); }
+.kind h3 { font-size: 19px; }
 .kind p { font-size: 16px; color: var(--muted); }
-.policy .sub { font-size: 22px; font-weight: 600; letter-spacing: -.02em; margin-top: 12px; }
+.policy .sub { font: 400 30px/1.1 var(--serif); margin-top: 12px; }
 .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; counter-reset: s; }
-.steps li { counter-increment: s; padding: 20px; border-radius: 20px; background: var(--nest); font-size: 16px; color: #d9d7e2; display: flex; gap: 14px; transition: background-color .2s ease, opacity .8s var(--ease), transform .8s var(--ease); }
-.steps li:hover { background: var(--chip); }
-.steps li::before { content: counter(s); flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--page); border: 1px solid var(--line-2); display: flex; align-items: center; justify-content: center; font: 500 13px/1 var(--code); color: var(--accent); }
+.steps li { counter-increment: s; padding: 20px; border-radius: 20px; font-size: 16px; color: #dedbe8; display: flex; gap: 14px; transition: box-shadow .2s ease, opacity .8s var(--ease), transform .8s var(--ease), filter .8s var(--ease); }
+.steps li:hover { box-shadow: inset 0 0 0 1px var(--line-2); }
+.steps li::before { content: counter(s); flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--page); box-shadow: inset 0 0 0 1px var(--line-2); display: flex; align-items: center; justify-content: center; font: 500 13px/1 var(--code); color: var(--accent); }
 .upd { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 12px; }
-.upd p { padding: 22px 24px; border-radius: 20px; background: var(--nest); font-size: 16px; color: #d9d7e2; }
+.upd p { padding: 22px 24px; border-radius: 20px; font-size: 16px; color: #dedbe8; }
 .upd b { color: var(--ink); }
-@media (prefers-reduced-motion: reduce) { .js .release { opacity: 1; transform: none; } }
+
 @media (max-width: 900px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   .aside { position: static; order: -1; }
   .aside nav.card { display: none; }
 }
 @media (max-width: 600px) {
-  .intro { padding-top: 56px; }
-  .release { padding: 22px 20px 20px; border-radius: 24px; }
+  .intro { padding-top: 132px; }
+  .release { padding: 24px 20px 22px; border-radius: 24px; }
   .rel-head time { margin-left: 0; width: 100%; }
-  .yours-btn { width: 100%; justify-content: center; }
-  .policy { padding-block: 64px; }
+  .yours-btn { width: 100%; }
 }
-
-/* ---------- Reduced motion: everything arrives in place, nothing moves on its own ---------- */
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
-  .js .load, .js .reveal { opacity: 1; transform: none; }
-  .js .hero .hl { background-size: 100% 84%; }
-  .sheet-frame { transform: none !important; }
-}
+@media (prefers-reduced-motion: reduce) { .js .release { opacity: 1; transform: none; filter: none; } .roll i { transform: translateY(-1lh); } }
 </style>
 <script>
 // The visitor's system, before first paint (see index.html).
@@ -318,10 +359,12 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
+<div class="ambient" aria-hidden="true" style="--a:.32;--pos:70% 40%;--mask:radial-gradient(ellipse 80% 70% at 75% 55%, #000, transparent)"><img src="img/art/tide.webp" srcset="img/art/tide-sm.webp 1200w, img/art/tide.webp 2400w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
+<div class="page-art" aria-hidden="true" style="--pos:50% 40%;--a:.8;--h:clamp(560px, 80vh, 860px);--scrim:radial-gradient(ellipse 68% 72% at 25% 45%, rgb(7 6 11 / .88), rgb(7 6 11 / .5) 64%, transparent 92%)"><img src="img/art/aurora.webp" srcset="img/art/aurora-sm.webp 1200w, img/art/aurora.webp 2400w" sizes="100vw" alt="" fetchpriority="high" decoding="async"></div>
 
 <header class="nav" id="nav">
   <div class="nav-bar">
-    <a class="brand" href="/" aria-label="Focal, home"><img src="img/icon-256.png" alt="" width="36" height="36">Focal</a>
+    <a class="brand" href="/" aria-label="Focal, home"><img src="img/icon-256.png" alt="" width="34" height="34">Focal</a>
     <nav class="nav-links" aria-label="Sections"><a href="/#demo">Product</a><a href="/#features">Features</a><a href="/#privacy">Privacy</a><a href="/#faq">FAQ</a><a href="/changelog" aria-current="page">Changelog</a></nav>
     <a class="btn btn-primary btn-sm nav-cta" href="/#get">Download</a>
     <button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu" aria-label="Menu">
@@ -334,8 +377,8 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
 
 <main id="main">
   <div class="wrap intro">
-    <p class="eyebrow load" style="--d:0"><i aria-hidden="true"></i>Changelog</p>
-    <h1 class="h1 load" style="--d:1">What's <span class="hl hl-v">new</span> in Focal.</h1>
+    <p class="eyebrow load" style="--d:0">Changelog</p>
+    <h1 class="h1 load" style="--d:1">What's <em class="iris">new</em> in Focal.</h1>
     <p class="lede load" style="--d:2">Every release, newest first. The current version is <b data-current-version>1.10.0</b>. Each release lists what changed and who helped, and the end of the page explains when and how releases are made.</p>
     <section class="yours load" style="--d:3" id="yours" hidden aria-labelledby="yours-title">
       <span class="yours-dot" aria-hidden="true"></span>
@@ -351,12 +394,12 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
     <div>
       <!-- Newest first. For a release, in its release PR, which is merged
            only after the release is published (docs/releasing.md): add
-           an <article class="release is-current"> at the top with
+           an <article class="release surface is-current"> at the top with
            data-version, hide the "Current" badge of the one below and take
            is-current off it, and update the version in the intro and the
            side card. -->
       <div class="releases">
-        <article class="release is-current" id="v1.10.0" data-version="1.10.0" data-date="21 December 2026" aria-labelledby="v1.10.0-title">
+        <article class="release surface is-current" id="v1.10.0" data-version="1.10.0" data-date="21 December 2026" aria-labelledby="v1.10.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.10.0">1.10.0</a>
             <span class="badge current">Current</span>
@@ -386,7 +429,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
           </ul>
           <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.10.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.9.0...v1.10.0">Every change since 1.9.0</a></p>
         </article>
-        <article class="release" id="v1.9.0" data-version="1.9.0" data-date="19 December 2026" aria-labelledby="v1.9.0-title">
+        <article class="release surface" id="v1.9.0" data-version="1.9.0" data-date="19 December 2026" aria-labelledby="v1.9.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.9.0">1.9.0</a>
             <span class="badge current" hidden>Current</span>
@@ -403,7 +446,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
           </ul>
           <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.9.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.8.1...v1.9.0">Every change since 1.8.1</a></p>
         </article>
-        <article class="release" id="v1.8.1" data-version="1.8.1" data-date="17 December 2026" aria-labelledby="v1.8.1-title">
+        <article class="release surface" id="v1.8.1" data-version="1.8.1" data-date="17 December 2026" aria-labelledby="v1.8.1-title">
           <div class="rel-head">
             <a class="version" href="#v1.8.1">1.8.1</a>
             <span class="badge current" hidden>Current</span>
@@ -418,7 +461,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
           </ul>
           <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.8.1">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.8.0...v1.8.1">Every change since 1.8.0</a></p>
         </article>
-        <article class="release" id="v1.8.0" data-version="1.8.0" data-date="16 December 2026" aria-labelledby="v1.8.0-title">
+        <article class="release surface" id="v1.8.0" data-version="1.8.0" data-date="16 December 2026" aria-labelledby="v1.8.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.8.0">1.8.0</a>
             <span class="badge current" hidden>Current</span>
@@ -440,7 +483,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
           </ul>
           <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.8.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.7.0...v1.8.0">Every change since 1.7.0</a></p>
         </article>
-        <article class="release" id="v1.7.0" data-version="1.7.0" data-date="15 December 2026" aria-labelledby="v1.7.0-title">
+        <article class="release surface" id="v1.7.0" data-version="1.7.0" data-date="15 December 2026" aria-labelledby="v1.7.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.7.0">1.7.0</a>
             <span class="badge current" hidden>Current</span>
@@ -464,7 +507,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
           </ul>
           <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.7.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.6.0...v1.7.0">Every change since 1.6.0</a></p>
         </article>
-        <article class="release" id="v1.6.0" data-version="1.6.0" data-date="12 December 2026" aria-labelledby="v1.6.0-title">
+        <article class="release surface" id="v1.6.0" data-version="1.6.0" data-date="12 December 2026" aria-labelledby="v1.6.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.6.0">1.6.0</a>
             <span class="badge current" hidden>Current</span>
@@ -488,7 +531,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
           </ul>
           <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.6.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.5.0...v1.6.0">Every change since 1.5.0</a></p>
         </article>
-        <article class="release" id="v1.5.0" data-version="1.5.0" data-date="10 December 2026" aria-labelledby="v1.5.0-title">
+        <article class="release surface" id="v1.5.0" data-version="1.5.0" data-date="10 December 2026" aria-labelledby="v1.5.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.5.0">1.5.0</a>
             <span class="badge current" hidden>Current</span>
@@ -506,7 +549,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
           </ul>
           <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.5.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.4.0...v1.5.0">Every change since 1.4.0</a></p>
         </article>
-        <article class="release" id="v1.4.0" data-version="1.4.0" data-date="10 December 2026" aria-labelledby="v1.4.0-title">
+        <article class="release surface" id="v1.4.0" data-version="1.4.0" data-date="10 December 2026" aria-labelledby="v1.4.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.4.0">1.4.0</a>
             <span class="badge current" hidden>Current</span>
@@ -526,7 +569,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
           </ul>
           <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.4.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.3.0...v1.4.0">Every change since 1.3.0</a></p>
         </article>
-        <article class="release" id="v1.3.0" data-version="1.3.0" data-date="7 December 2026" aria-labelledby="v1.3.0-title">
+        <article class="release surface" id="v1.3.0" data-version="1.3.0" data-date="7 December 2026" aria-labelledby="v1.3.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.3.0">1.3.0</a>
             <span class="badge current" hidden>Current</span>
@@ -546,7 +589,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
           </ul>
           <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.3.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.2.0...v1.3.0">Every change since 1.2.0</a></p>
         </article>
-        <article class="release" id="v1.2.0" data-version="1.2.0" data-date="6 December 2026" aria-labelledby="v1.2.0-title">
+        <article class="release surface" id="v1.2.0" data-version="1.2.0" data-date="6 December 2026" aria-labelledby="v1.2.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.2.0">1.2.0</a>
             <span class="badge current" hidden>Current</span>
@@ -560,7 +603,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
           </ul>
           <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.2.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.1.0...v1.2.0">Every change since 1.1.0</a></p>
         </article>
-        <article class="release" id="v1.1.0" data-version="1.1.0" data-date="6 December 2026" aria-labelledby="v1.1.0-title">
+        <article class="release surface" id="v1.1.0" data-version="1.1.0" data-date="6 December 2026" aria-labelledby="v1.1.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.1.0">1.1.0</a>
             <span class="badge current" hidden>Current</span>
@@ -585,7 +628,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
           </ul>
           <p class="rel-links"><a href="https://github.com/ellaboevans/focal/releases/tag/v1.1.0">Release on GitHub</a><a href="https://github.com/ellaboevans/focal/compare/v1.0.0...v1.1.0">Every change since 1.0.0</a></p>
         </article>
-        <article class="release" id="v1.0.0" data-version="1.0.0" data-date="6 December 2026" aria-labelledby="v1.0.0-title">
+        <article class="release surface" id="v1.0.0" data-version="1.0.0" data-date="6 December 2026" aria-labelledby="v1.0.0-title">
           <div class="rel-head">
             <a class="version" href="#v1.0.0">1.0.0</a>
             <span class="badge current" hidden>Current</span>
@@ -613,7 +656,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
     </div>
 
     <aside class="aside" aria-label="Versions">
-      <div class="card">
+      <div class="card surface">
         <div class="card-label">Current version</div>
         <div class="now">
           <img src="img/icon-256.png" width="48" height="48" alt="">
@@ -623,7 +666,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
           </div>
         </div>
       </div>
-      <nav class="card" aria-label="Releases">
+      <nav class="card surface" aria-label="Releases">
         <div class="card-label">Releases</div>
         <ul class="toc">
           <li><a href="#v1.10.0"><span class="v">1.10.0</span><span>Focus sessions, and an experimental onlooker guard</span></a></li>
@@ -644,49 +687,51 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
     </aside>
   </div>
 
-  <section class="sheet policy" id="how-releases-work" aria-labelledby="policy-title">
-    <div class="wrap">
-      <p class="eyebrow reveal"><i aria-hidden="true"></i>How releases work</p>
+  <section class="policy wrap" id="how-releases-work" aria-labelledby="policy-title">
+    <div class="policy-in scene">
+      <div class="art-bg" aria-hidden="true" style="--a:.6;--pos:70% 40%;--mask:linear-gradient(110deg, transparent 30%, #000 85%)"><img src="img/art/dusk.webp" srcset="img/art/dusk-sm.webp 1200w, img/art/dusk.webp 2400w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
+      <p class="eyebrow reveal">How releases work</p>
       <h2 class="h2 reveal" id="policy-title">When a new version comes out. <span class="muted">And what it goes through first.</span></h2>
       <p class="lede reveal">Focal's versions are numbered <code>major.minor.patch</code>. Which number goes up tells you what kind of release it is.</p>
       <div class="kinds">
-          <div class="kind reveal">
-            <div class="eg">1.1.<b class="roll" aria-label="1"><i aria-hidden="true"><span>0</span><span>1</span></i></b></div>
+          <div class="kind surface reveal">
+            <div class="eg">1.1.<b class="roll"><span class="sr-only">1</span><i aria-hidden="true"><span>0</span><span>1</span></i></b></div>
             <h3>Patch: fixes</h3>
             <p>Bug fixes only, released soon after an important fix is ready: something broken, a crash or a security problem.</p>
           </div>
-          <div class="kind reveal">
-            <div class="eg">1.<b class="roll" aria-label="2"><i aria-hidden="true"><span>1</span><span>2</span></i></b>.0</div>
+          <div class="kind surface reveal">
+            <div class="eg">1.<b class="roll"><span class="sr-only">2</span><i aria-hidden="true"><span>1</span><span>2</span></i></b>.0</div>
             <h3>Minor: new features</h3>
             <p>New features and improvements, released when a set of them is ready. There's no fixed schedule. Your settings carry over.</p>
           </div>
-          <div class="kind reveal">
-            <div class="eg"><b class="roll" aria-label="2"><i aria-hidden="true"><span>1</span><span>2</span></i></b>.0.0</div>
+          <div class="kind surface reveal">
+            <div class="eg"><b class="roll"><span class="sr-only">2</span><i aria-hidden="true"><span>1</span><span>2</span></i></b>.0.0</div>
             <h3>Major: big changes</h3>
             <p>Rare. Only for a change you'd need to know about first, such as a new settings format or a newer minimum version of macOS or Windows.</p>
           </div>
         </div>
       <h3 class="sub reveal">What every release goes through</h3>
       <ol class="steps">
-          <li class="reveal">The changes are merged into the main branch on GitHub, reviewed in a pull request.</li>
-          <li class="reveal">One app is built for Apple silicon and Intel Macs, signed with an Apple Developer ID.</li>
-          <li class="reveal">Apple notarizes it, checking it for malicious software, and the disk image around it too.</li>
-          <li class="reveal">The Windows installer is built from the same code. During the beta it isn't code-signed.</li>
-          <li class="reveal">It's published as a GitHub release, tagged with its version and listing each download's SHA-256 checksum.</li>
-          <li class="reveal">It's added to this page, and the site's download buttons fetch it from then on.</li>
+          <li class="surface reveal">The changes are merged into the main branch on GitHub, reviewed in a pull request.</li>
+          <li class="surface reveal">One app is built for Apple silicon and Intel Macs, signed with an Apple Developer ID.</li>
+          <li class="surface reveal">Apple notarizes it, checking it for malicious software, and the disk image around it too.</li>
+          <li class="surface reveal">The Windows installer is built from the same code. During the beta it isn't code-signed.</li>
+          <li class="surface reveal">It's published as a GitHub release, tagged with its version and listing each download's SHA-256 checksum.</li>
+          <li class="surface reveal">It's added to this page, and the site's download buttons fetch it from then on.</li>
         </ol>
       <h3 class="sub reveal">Updating</h3>
       <div class="upd">
-        <p class="reveal">From version 1.5.0, Focal checks for updates itself, once a day, by fetching one small file from this site. It sends nothing about you. When a new version is out, the icon in the menu bar or the taskbar's notification area gets a dot, and its menu offers <b>Update to Focal x.y.z…</b>, which shows what's new and installs it with one click. Nothing installs on its own. <b>Check for Updates…</b> checks straight away, and the switch under General in Focal's settings turns the daily check off.</p>
-        <p class="reveal">Versions 1.2.0 to 1.4.0 don't check themselves: their <b>Check for Updates…</b> opens this page in your browser, and the page tells you whether a newer version is out. To update on a Mac, download the newest version from the <a href="/#get">home page</a> and replace Focal in Applications. On Windows, download the newest installer and run it: it closes Focal, updates it and starts it again. Either way, your settings stay where they are. To hear about new versions, choose Watch › Custom › Releases on <a href="https://github.com/ellaboevans/focal">GitHub</a>.</p>
+        <p class="surface reveal">From version 1.5.0, Focal checks for updates itself, once a day, by fetching one small file from this site. It sends nothing about you. When a new version is out, the icon in the menu bar or the taskbar's notification area gets a dot, and its menu offers <b>Update to Focal x.y.z…</b>, which shows what's new and installs it with one click. Nothing installs on its own. <b>Check for Updates…</b> checks straight away, and the switch under General in Focal's settings turns the daily check off.</p>
+        <p class="surface reveal">Versions 1.2.0 to 1.4.0 don't check themselves: their <b>Check for Updates…</b> opens this page in your browser, and the page tells you whether a newer version is out. To update on a Mac, download the newest version from the <a href="/#get">home page</a> and replace Focal in Applications. On Windows, download the newest installer and run it: it closes Focal, updates it and starts it again. Either way, your settings stay where they are. To hear about new versions, choose Watch › Custom › Releases on <a href="https://github.com/ellaboevans/focal">GitHub</a>.</p>
       </div>
     </div>
   </section>
 </main>
 
 <footer>
+  <div class="art-bg" aria-hidden="true" style="--a:.6;--pos:50% 30%"><img src="img/art/ember.webp" srcset="img/art/ember-sm.webp 1200w, img/art/ember.webp 2400w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
   <div class="wrap" id="community">
-    <span>Focal · MIT licence</span>
+    <span class="fb"><img src="img/icon-256.png" alt="" width="26" height="26">Focal · MIT licence</span>
     <a class="pf-badge" href="https://productsfarm.com/product/focal" target="_blank" rel="noopener"><img src="https://productsfarm.com/api/badge/focal" alt="Focal on ProductsFarm (opens in a new tab)" width="220" height="48" loading="lazy" decoding="async"></a>
     <nav aria-label="Footer">
       <a class="gh-star" href="https://github.com/ellaboevans/focal">GitHub<span class="gh-count" hidden></span></a>
@@ -747,6 +792,7 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var
   {
     document.querySelectorAll(".release h4").forEach((h) => {
       h.dataset.kind = h.textContent.trim().toLowerCase();
+      h.setAttribute("aria-level", "3");
       h.innerHTML = `<span>${h.innerHTML}</span>`;
     });
     const io = new IntersectionObserver((entries) => {

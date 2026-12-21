@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<!-- Focal's abstract art: soft folds of light in the iris colours (cyan, green,
+     amber, ember, violet) on near-black, with film grain. Procedural, like the
+     icon: no source images. render.sh draws each preset at its size and saves
+     it as WebP in site/img/art/ (and PNG for the DMG background).
+     Open art.html?preset=hero in a browser to preview one. -->
+<html><head><meta charset="utf-8"><style>
+html, body { margin: 0; background: #07060b; overflow: hidden; }
+canvas { display: block; }
+</style></head><body>
+<canvas id="c"></canvas>
+<script>
+// Each preset: size in CSS pixels, a seed, the scale of the folds, where the
+// light sits (centre, as a fraction of the width and height; spread), the
+// angle of the band it follows, how bright it is, where in the iris
+// colours it starts (hue) and how much of the loop it spans (range, 1 = all).
+const PRESETS = {
+  hero:   { w: 1600, h: 1000, seed: 3.1,  scale: 1.35, cx: 0.5,  cy: 0.86, spread: 0.62, angle: -0.18, gain: 1.15, hue: 0.0 },
+  aurora: { w: 1600, h: 1000, seed: 11.7, scale: 1.1,  cx: 0.66, cy: 0.42, spread: 0.8,  angle: 0.5,   gain: 1.25, hue: 0.35 },
+  ember:  { w: 1600, h: 1000, seed: 27.4, scale: 1.25, cx: 0.5,  cy: 0.5,  spread: 0.7,  angle: -0.6,  gain: 1.05, hue: 0.62 },
+  dusk:   { w: 1600, h: 1000, seed: 41.3, scale: 1.2,  cx: 0.4,  cy: 0.55, spread: 0.75, angle: 0.35,  gain: 1.15, hue: 0.36, range: 0.45 },
+  tide:   { w: 1600, h: 1000, seed: 63.9, scale: 1.3,  cx: 0.6,  cy: 0.5,  spread: 0.7,  angle: -0.4,  gain: 1.2,  hue: 0.66, range: 0.35 },
+  dmg:    { w: 660,  h: 422,  seed: 8.6,  scale: 1.5,  cx: 0.5,  cy: 0.55, spread: 0.75, angle: -0.25, gain: 0.95, hue: 0.15 },
+};
+const name = new URLSearchParams(location.search).get("preset") || "hero";
+const P = PRESETS[name];
+const dpr = Number(new URLSearchParams(location.search).get("scale")) || 1;
+const c = document.getElementById("c");
+c.width = P.w * dpr; c.height = P.h * dpr;
+c.style.width = P.w + "px"; c.style.height = P.h + "px";
+const gl = c.getContext("webgl", { preserveDrawingBuffer: true, antialias: false });
+
+const vs = `attribute vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }`;
+const fs = `
+precision highp float;
+uniform vec2 res;
+uniform float seed, scale, spread, angle, gain, hue, range;
+uniform vec2 centre;
+
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * f * (f * (f * 6. - 15.) + 10.);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+}
+float fbm(vec2 p) {
+  float v = 0., a = .5;
+  mat2 m = mat2(1.6, 1.2, -1.2, 1.6);
+  for (int i = 0; i < 3; i++) { v += a * noise(p); p = m * p; a *= .5; }
+  return v;
+}
+// The warped field: smooth, folded, like silk.
+float field(vec2 p, out vec2 q, out vec2 r) {
+  q = vec2(fbm(p + seed), fbm(p + vec2(5.2, 1.3) + seed));
+  r = vec2(fbm(p + 1.9 * q + vec2(1.7, 9.2)), fbm(p + 1.9 * q + vec2(8.3, 2.8)));
+  return fbm(p + 2.1 * r);
+}
+// The iris, as a loop of colours: cyan, green, amber, ember, violet.
+vec3 iris(float t) {
+  t = fract(t);
+  vec3 c0 = vec3(.13, .72, .84), c1 = vec3(.22, .85, .63), c2 = vec3(1., .79, .29),
+       c3 = vec3(.95, .33, .17), c4 = vec3(.55, .42, 1.);
+  float s = t * 5.;
+  if (s < 1.) return mix(c0, c1, s);
+  if (s < 2.) return mix(c1, c2, s - 1.);
+  if (s < 3.) return mix(c2, c3, s - 2.);
+  if (s < 4.) return mix(c3, c4, s - 3.);
+  return mix(c4, c0, s - 4.);
+}
+void main() {
+  vec2 uv = vec2(gl_FragCoord.x / res.x, 1. - gl_FragCoord.y / res.y); // top-down, like CSS
+  vec2 st = (gl_FragCoord.xy - .5 * res) / res.y;
+  vec2 p = st * scale * 1.2;
+  vec2 q, r;
+  float f = field(p, q, r);
+  // Light the folds: a normal from the field's slope, lit from the top left.
+  float e = 3. / res.y;
+  vec2 q2, r2;
+  float fx = field(p + vec2(e, 0.), q2, r2), fy = field(p + vec2(0., e), q2, r2);
+  vec3 n = normalize(vec3((f - fx) / e * .22, (f - fy) / e * .22, 1.));
+  vec3 L = normalize(vec3(-.5, .6, .7));
+  float diff = clamp(dot(n, L), 0., 1.);
+  float spec = pow(clamp(dot(reflect(-L, n), vec3(0, 0, 1)), 0., 1.), 40.);
+
+  // Where the light lives: a soft band through the centre, at an angle.
+  vec2 d = uv - centre; d.x *= res.x / res.y;
+  float ca = cos(angle), sa = sin(angle);
+  vec2 rd = vec2(ca * d.x - sa * d.y, sa * d.x + ca * d.y);
+  float band = exp(-pow(rd.y / (spread * .42), 2.)) * exp(-pow(rd.x / (spread * 1.6), 2.));
+  float mask = band * smoothstep(.18, .72, f + .3 * band);
+  // Fine threads of light along the folds, like the sheen on silk.
+  float thread = pow(.5 + .5 * sin(f * 26. + r.y * 6.), 22.) * smoothstep(.2, .9, mask);
+
+  vec3 col = iris(hue + (r.x * 1.1 + q.y * .4) * range);
+  vec3 deep = vec3(.027, .024, .043);
+  vec3 lit = col * (.32 + 1.15 * diff) + spec * mix(col, vec3(1.), .55) * 1.1 + thread * mix(col, vec3(1.), .45) * .55;
+  vec3 c = mix(deep, lit, clamp(mask * gain * 1.35, 0., 1.));
+  // A faint second glow so the dark isn't flat.
+  c += iris(hue + .6) * .05 * exp(-dot(d, d) * 2.5);
+  // Vignette and grain.
+  c *= 1. - .35 * pow(length((uv - .5) * vec2(1.1, 1.)), 2.2);
+  c += (hash(gl_FragCoord.xy + seed) - .5) * .035;
+  gl_FragColor = vec4(pow(max(c, 0.), vec3(.95)), 1.);
+}`;
+const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs));
+gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+gl.linkProgram(prog); gl.useProgram(prog);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+const a = gl.getAttribLocation(prog, "a");
+gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+const u = (n) => gl.getUniformLocation(prog, n);
+gl.viewport(0, 0, c.width, c.height);
+gl.uniform2f(u("res"), c.width, c.height);
+gl.uniform1f(u("seed"), P.seed); gl.uniform1f(u("scale"), P.scale);
+gl.uniform1f(u("spread"), P.spread); gl.uniform1f(u("angle"), P.angle);
+gl.uniform1f(u("gain"), P.gain); gl.uniform1f(u("hue"), P.hue); gl.uniform1f(u("range"), P.range ?? 1);
+gl.uniform2f(u("centre"), P.cx, P.cy);
+gl.drawArrays(gl.TRIANGLES, 0, 3);
+document.title = "done";
+</script>
+</body></html>
