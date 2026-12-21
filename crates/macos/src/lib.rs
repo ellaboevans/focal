@@ -8,6 +8,7 @@ mod barrier;
 mod capture;
 mod displays;
 mod focus;
+mod onlooker;
 mod guard;
 mod hidden;
 mod hide_draw;

@@ -85,6 +85,22 @@ pub fn set_curtain(on: bool) {
     CURTAIN.set(on);
 }
 
+thread_local! {
+    /// Windows of Focal's that stay in front of the curtain: the onlooker
+    /// guard's note (`curtain_note`). The curtain goes directly below the
+    /// lowest of them instead of to the very top, so placing it again
+    /// (another app's topmost window came forward, which happens every
+    /// look while one is shown) never covers the note, not even for a
+    /// frame: a note raised after the curtain each time blinks.
+    static ABOVE_CURTAIN: Cell<Option<HWND>> = const { Cell::new(None) };
+}
+
+/// The window the curtain goes directly below while it is up (`None`: to
+/// the top of the topmost windows).
+pub fn set_above_curtain(hwnd: Option<HWND>) {
+    ABOVE_CURTAIN.set(hwnd);
+}
+
 /// Guest Lock (ADR-038): during a lock the overlays take every click (and
 /// each asks for the owner) instead of letting it through. A layered
 /// window with `WS_EX_TRANSPARENT` passes clicks on whatever its hit test
@@ -878,7 +894,10 @@ impl Overlay {
             } else if self.topmost() && shown_above_but_menus(self.hwnd, between).is_none() {
                 return Placed::Already;
             }
-            if let Err(e) = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) {
+            // Below the guard's note, if it is up (still in the topmost
+            // band: the note is topmost); else to the top.
+            let after = ABOVE_CURTAIN.get().filter(|n| IsWindowVisible(*n).as_bool()).unwrap_or(HWND_TOPMOST);
+            if let Err(e) = SetWindowPos(self.hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) {
                 log::warn!("overlay placement failed: {e}");
             }
             raise_menus();

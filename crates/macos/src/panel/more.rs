@@ -56,6 +56,14 @@ pub enum Field {
     /// the menu-bar icon.
     FocusSound,
     FocusMinutes,
+    /// The onlooker guard (ADR-044, experimental): on or off, faces
+    /// looking only, only on battery, frames before hiding, and seconds
+    /// before showing again.
+    OnlookerGuard,
+    GuardLooking,
+    GuardBattery,
+    GuardFrames,
+    GuardClear,
 }
 
 enum Kind {
@@ -132,7 +140,7 @@ fn seconds(v: i64) -> String {
 }
 
 /// Every row, by tag: a control's tag is its index here.
-const ROWS: [Row; 29] = [
+const ROWS: [Row; 34] = [
     Row { field: Field::BlurFree, title: "Blur-free", detail: Some("Tint and monochrome only, no blur"), kind: Kind::Switch },
     Row { field: Field::TintOpacity, title: "Tint", detail: None, kind: Kind::Slider(0, 100, percent) },
     Row { field: Field::Mono, title: "Monochrome", detail: None, kind: Kind::Slider(0, 100, percent) },
@@ -217,10 +225,27 @@ const ROWS: [Row; 29] = [
         detail: Some("The ring round the icon shows it anyway"),
         kind: Kind::Switch,
     },
+    // The guard's caption is its state, set in `update`.
+    Row { field: Field::OnlookerGuard, title: "Onlooker guard", detail: Some("Off"), kind: Kind::Switch },
+    Row { field: Field::GuardLooking, title: "Only faces looking at the screen", detail: Some("Not people walking past in profile"), kind: Kind::Switch },
+    Row { field: Field::GuardBattery, title: "Only on battery power", detail: Some("Out and about, not at your desk"), kind: Kind::Switch },
+    Row { field: Field::GuardFrames, title: "Frames in a row", detail: None, kind: Kind::Slider(1, 10, guard_frames) },
+    Row { field: Field::GuardClear, title: "Shows again after", detail: None, kind: Kind::Slider(1, 60, whole_seconds) },
 ];
 
+/// The Experimental card's explanation, above its switches.
+const EXPERIMENTAL_NOTE: &str = "Still being tried out. The onlooker guard watches your Mac's built-in camera and hides everything, as Hide Everything does, while a second face is in view. It shows the screen again a few seconds after they've gone, or when you press Hide Everything's shortcut (then it rests a minute).\n\nIt asks for camera access when you turn it on, and the camera light stays on while it watches. Frames are looked at on this Mac, in memory, and never stored, sent or logged. It uses about a tenth of one core and some battery. It can't see anyone outside the camera's view, and can't tell who is who: the closest face counts as yours.";
+
+/// The guard's "frames in a row", with how long that is.
+fn guard_frames(v: i64) -> String {
+    format!("{v} · {:.1} s", v as f64 / focal_core::onlooker::FPS)
+}
+fn whole_seconds(v: i64) -> String {
+    format!("{v} s")
+}
+
 /// Sections of `ROWS`, by index range; `None` titles continue a card.
-const SECTIONS: [(&str, std::ops::Range<usize>); 7] = [
+const SECTIONS: [(&str, std::ops::Range<usize>); 8] = [
     ("LOOK", 0..6),
     ("GRADIENT", 6..9),
     ("TEXTURE", 9..11),
@@ -228,6 +253,7 @@ const SECTIONS: [(&str, std::ops::Range<usize>); 7] = [
     ("GESTURES", 16..22),
     ("GENERAL", 22..27),
     ("FOCUS SESSIONS", 27..29),
+    ("EXPERIMENTAL", 29..34),
 ];
 
 pub fn field(tag: isize) -> Option<Field> {
@@ -267,6 +293,11 @@ pub fn value(s: &Settings, f: Field) -> i64 {
         Field::ClickMenu => b(s.general.menu_bar_click == ClickAction::Menu),
         Field::FocusSound => b(s.focus.sound),
         Field::FocusMinutes => b(s.focus.menu_bar_minutes),
+        Field::OnlookerGuard => b(s.experimental.onlooker_guard),
+        Field::GuardLooking => b(s.onlooker_guard.only_looking),
+        Field::GuardBattery => b(s.onlooker_guard.battery_only),
+        Field::GuardFrames => s.onlooker_guard.frames,
+        Field::GuardClear => s.onlooker_guard.clear_after,
     }
 }
 
@@ -304,6 +335,11 @@ pub fn apply(s: &mut Settings, f: Field, v: i64) {
         Field::ClickMenu => s.general.menu_bar_click = if on { ClickAction::Menu } else { ClickAction::Toggle },
         Field::FocusSound => s.focus.sound = on,
         Field::FocusMinutes => s.focus.menu_bar_minutes = on,
+        Field::OnlookerGuard => s.experimental.onlooker_guard = on,
+        Field::GuardLooking => s.onlooker_guard.only_looking = on,
+        Field::GuardBattery => s.onlooker_guard.battery_only = on,
+        Field::GuardFrames => s.onlooker_guard.frames = v,
+        Field::GuardClear => s.onlooker_guard.clear_after = v,
     }
 }
 
@@ -741,6 +777,9 @@ pub struct More {
     /// The capture switch's caption, and the state it last said.
     capture_detail: Option<Retained<NSTextField>>,
     capture_shown: Option<Capture>,
+    /// The onlooker guard switch's caption, and the state it last said.
+    guard_detail: Option<Retained<NSTextField>>,
+    guard_shown: Option<String>,
     /// Whether the blur could be drawn when the Blur-free row was last shown.
     blur_unavailable: Option<bool>,
     /// Corner Peek's caption, which warns of a clashing macOS Hot Corner.
@@ -819,6 +858,7 @@ impl More {
         let mut subs = vec![header_sub.clone()];
         let mut blur_free_detail = None;
         let mut capture_detail = None;
+        let mut guard_detail = None;
         let mut corner_detail = None;
         let mut dark_look_detail = None;
         let mut icons = vec![];
@@ -918,6 +958,16 @@ impl More {
                     &mut y,
                 );
             }
+            if title == "EXPERIMENTAL" {
+                // What the guard does and costs, before its switch.
+                let l = NSTextField::wrappingLabelWithString(&NSString::from_str(EXPERIMENTAL_NOTE), mtm);
+                l.setFont(Some(&NSFont::systemFontOfSize_weight(12.0, unsafe { NSFontWeightRegular })));
+                l.setPreferredMaxLayoutWidth(ROW_W);
+                l.setSelectable(false);
+                let h = l.fittingSize().height.ceil().max(16.0);
+                subs.push(l.clone());
+                put(h, vec![(as_view(&l), rect(0.0, 0.0, ROW_W, h))], &mut y);
+            }
             for i in range.clone() {
                 let row = &ROWS[i];
                 let l = label(mtm, row.title, 14.0, unsafe { objc2_app_kit::NSFontWeightMedium });
@@ -951,6 +1001,9 @@ impl More {
                             }
                             if row.field == Field::ShowInCaptures {
                                 capture_detail = Some(dl.clone());
+                            }
+                            if row.field == Field::OnlookerGuard {
+                                guard_detail = Some(dl.clone());
                             }
                             if row.field == Field::DarkLook {
                                 dark_look_detail = Some(dl.clone());
@@ -1233,6 +1286,8 @@ impl More {
             blur_free_detail,
             blur_unavailable: None,
             capture_detail,
+            guard_detail,
+            guard_shown: None,
             capture_shown: None,
             corner_detail,
             corner_shown: None,
@@ -2463,6 +2518,7 @@ impl More {
         looks: &[Entry],
         hidden: (&[(String, usize)], bool),
         capture: Capture,
+        guard: focal_core::onlooker::State,
         look: (bool, bool),
         p: &Palette,
     ) {
@@ -2537,6 +2593,19 @@ impl More {
                             l.setStringValue(&NSString::from_str(caption));
                         }
                         self.capture_shown = Some(capture);
+                    }
+                    // The guard's state, under its switch.
+                    if row.field == Field::OnlookerGuard {
+                        let text = guard.describe();
+                        if self.guard_shown.as_deref() != Some(text.as_str()) {
+                            let help = guard.help().map_or_else(|| text.clone(), |h| format!("{text}. {h}"));
+                            sw.setAccessibilityHelp(Some(&NSString::from_str(&help)));
+                            if let Some(l) = &self.guard_detail {
+                                l.setStringValue(&NSString::from_str(&text));
+                                l.setToolTip(Some(&NSString::from_str(&help)));
+                            }
+                            self.guard_shown = Some(text);
+                        }
                     }
                 }
                 Control::Slider(sl, l, fmt) => {

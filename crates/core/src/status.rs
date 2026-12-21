@@ -15,6 +15,9 @@ pub fn describe(status: &Status) -> String {
     if status.locked {
         return "Locked to a window".into();
     }
+    if status.curtain_by_guard {
+        return format!("Everything is hidden: {}", crate::onlooker::NOTE.to_lowercase());
+    }
     if status.curtain {
         return "Everything is hidden".into();
     }
@@ -148,7 +151,7 @@ pub fn tooltip(status: &Status, toggle_hint: Option<&str>) -> String {
         return "Focal: Locked to a window. Click to unlock.".into();
     }
     if status.curtain {
-        return "Focal: Everything is hidden".into();
+        return format!("Focal: {}", describe(status));
     }
     let text = describe(status);
     match toggle_hint {
@@ -241,6 +244,14 @@ pub fn json(status: &Status, settings: &Settings) -> Value {
         "phone_remote": settings.general.phone_remote,
         "blur_on": crate::settings::blur_on_name(settings.displays.blur_on),
         "captures": captures(status.capture, settings),
+        // The onlooker guard (ADR-044, experimental): whether it is on, and
+        // what it is doing. Never how many faces it sees.
+        "onlooker_guard": json!({
+            "on": settings.experimental.onlooker_guard,
+            "state": status.onlooker.name(),
+            "paused_seconds": match status.onlooker { crate::onlooker::State::Paused(s) => Some(s.ceil() as u64), _ => None },
+            "curtain": status.curtain_by_guard,
+        }),
         // A focus session (ADR-043), or null.
         "focus": status.focus.map(|f| json!({
             "minutes": f.minutes,
@@ -302,6 +313,8 @@ mod tests {
             active_display: None,
             capture: Capture::Shown,
             focus: None,
+            onlooker: crate::onlooker::State::Off,
+            curtain_by_guard: false,
         }
     }
 

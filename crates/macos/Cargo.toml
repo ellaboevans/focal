@@ -12,7 +12,12 @@ serde_json.workspace = true
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
-objc2-core-foundation = { version = "0.3", features = ["CFArray", "CFString", "CFCGTypes", "CFDictionary"] }
+objc2-core-foundation = { version = "0.3", features = ["CFArray", "CFString", "CFCGTypes", "CFDictionary", "CFNumber"] }
+# The onlooker guard (ADR-044): the built-in camera and Vision's face rectangles.
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureSession", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureVideoDataOutput", "AVMediaFormat", "AVCaptureSessionPreset", "block2", "dispatch2", "objc2-core-media", "objc2-core-video"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMSampleBuffer", "CMTime", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
+objc2-vision = { version = "0.3", default-features = false, features = ["std", "VNRequest", "VNDetectFaceRectanglesRequest", "VNRequestHandler", "VNObservation", "VNFaceObservationAccepting", "VNTypes", "objc2-core-video", "objc2-core-foundation", "objc2-image-io"] }
 objc2-core-graphics = { version = "0.3", features = ["CGPath", "CGAffineTransform", "CGWindow", "CGDirectDisplay", "CGDisplayConfiguration", "CGColor", "CGColorSpace", "CGContext", "CGBitmapContext", "CGImage"] }
 objc2-quartz-core = { version = "0.3", features = ["CALayer", "CAGradientLayer", "CAShapeLayer", "CATransaction", "CADisplayLink", "objc2-core-graphics"] }
 libc = "0.2"

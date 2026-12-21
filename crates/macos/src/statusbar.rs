@@ -79,6 +79,12 @@ define_class!(
             app::dispatch(Command::Curtain(focal_core::remote::Switch::Toggle));
         }
 
+        /// "Onlooker Guard: …", shown only while it is on: turn it off.
+        #[unsafe(method(guardOff:))]
+        fn guard_off(&self, _sender: Option<&AnyObject>) {
+            app::guard_off();
+        }
+
         #[unsafe(method(hidePart:))]
         fn hide_part(&self, _sender: Option<&AnyObject>) {
             app::dispatch(Command::HidePart);
@@ -189,6 +195,9 @@ pub struct StatusBar {
     curtain: Retained<NSMenuItem>,
     /// "Hide Part of This Window": draw hidden parts over it.
     hide_part: Retained<NSMenuItem>,
+    /// The onlooker guard (ADR-044), with what it is doing: shown only
+    /// while it is on, so a lit camera light is never unexplained.
+    guard: Retained<NSMenuItem>,
     /// "Presenter Mode", ticked while it is on.
     presenter: Retained<NSMenuItem>,
     lock: Retained<NSMenuItem>,
@@ -329,6 +338,11 @@ impl StatusBar {
         curtain.setToolTip(Some(ns_string!(
             "Blurs every screen at once, the window in front and pinned windows too. The same shortcut shows everything again; nothing to unlock."
         )));
+        let guard = item(mtm, "Onlooker Guard", Some(sel!(guardOff:)), &target);
+        guard.setToolTip(Some(ns_string!(
+            "Experimental: watches the built-in camera and hides everything while a second face is in view. Choose it to turn it off; More settings › Experimental turns it on."
+        )));
+        guard.setHidden(true);
         let hide_part = item(mtm, "Hide Part of This Window", Some(sel!(hidePart:)), &target);
         hide_part.setToolTip(Some(ns_string!(
             "Draw boxes over parts of the window in front. They stay blurred whenever this app's windows show, with the blur on or off. More settings lists and removes them."
@@ -344,11 +358,11 @@ impl StatusBar {
         updates.setToolTip(Some(ns_string!("Looks for a newer version of Focal")));
         let quit = item(mtm, "Quit Focal", Some(sel!(quit:)), &target);
         let items = [
-            &state, &end_focus, &toggle, &focus_for, &looks, &presenter, &ignore, &pin, &unpin_all, &curtain, &hide_part, &lock, &login, &settings,
-            &version, &updates, &quit,
+            &state, &end_focus, &toggle, &focus_for, &looks, &presenter, &ignore, &pin, &unpin_all, &curtain, &guard, &hide_part, &lock, &login,
+            &settings, &version, &updates, &quit,
         ];
         for (i, mi) in items.into_iter().enumerate() {
-            if matches!(i, 2 | 6 | 9 | 12 | 14) {
+            if matches!(i, 2 | 6 | 9 | 13 | 15) {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }
             menu.addItem(mi);
@@ -373,6 +387,7 @@ impl StatusBar {
             unpin_all,
             curtain,
             hide_part,
+            guard,
             presenter,
             lock,
             login,
@@ -502,6 +517,14 @@ impl StatusBar {
         };
         self.hide_part.setTitle(&NSString::from_str(&hide_part));
         self.hide_part.setEnabled(m.hide_part_enabled);
+        // The onlooker guard, while it is on: what it is doing, ticked.
+        use focal_core::onlooker::State;
+        let guard_on = !matches!(status.onlooker, State::Off | State::Unavailable);
+        self.guard.setHidden(!guard_on);
+        if guard_on {
+            self.guard.setTitle(&NSString::from_str(&format!("Onlooker Guard: {}", status.onlooker.describe())));
+            self.guard.setState(NSControlStateValueOn);
+        }
         self.lock.setTitle(&NSString::from_str(&format!("Lock to This Window    {}", crate::app::lock_hint())));
         // Not under the curtain: a lock would show the window in front.
         self.lock.setEnabled(m.pin_enabled && !status.locked && !status.curtain);

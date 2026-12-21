@@ -123,6 +123,16 @@ struct Controller {
     panel: Panel,
     /// The focus session's card: the question, or Custom's minutes.
     focus_card: panel::FocusCard,
+    /// The onlooker guard's camera, while it runs (ADR-044).
+    guard_camera: Option<crate::onlooker::Camera>,
+    /// Camera access was asked for since the guard was turned on.
+    guard_asked: bool,
+    /// When the camera last failed to start (the adapter's clock).
+    guard_failed_at: f64,
+    /// When camera access, the battery and the lid were last read.
+    guard_read_at: f64,
+    /// "Someone else is looking", on the curtain the guard put up.
+    curtain_note: panel::CurtainNote,
     /// The gradient edge and monochrome amount to restore when the panel
     /// turns them back on.
     memory: Memory,
@@ -452,6 +462,41 @@ pub fn focus_action(op: focal_core::focus::Op) {
     });
     if done.is_none() {
         DispatchQueue::main().exec_async(move || focus_action(op));
+    }
+}
+
+/// How often the guard reads camera access, the battery and the lid (s),
+/// while it is on.
+const GUARD_READ: f64 = 2.0;
+/// After the camera fails to start, wait this long before trying again (s).
+const GUARD_RETRY: f64 = 10.0;
+
+/// A frame's faces from the onlooker guard's camera, on the main queue.
+/// Dropped if the controller is busy: the next comes a third of a second
+/// later.
+fn guard_frame(faces: Vec<focal_core::onlooker::Face>) {
+    with(|c| c.guard_frame(&faces));
+}
+
+/// macOS's answer to "Focal would like to access the camera".
+fn guard_access_answered(granted: bool) {
+    if with(move |c| c.guard_answered(granted)).is_none() {
+        DispatchQueue::main().exec_async(move || guard_access_answered(granted));
+    }
+}
+
+/// "Onlooker Guard" in the menu-bar menu: turn it off. (It is turned on in
+/// More settings › Experimental, where it is explained.)
+pub fn guard_off() {
+    let done = with(|c| {
+        let mut view = c.editable();
+        view.experimental.onlooker_guard = false;
+        c.change_settings(view);
+        panel::announce(c.mtm, "The onlooker guard is off; the camera is off.");
+        c.update_status(true);
+    });
+    if done.is_none() {
+        DispatchQueue::main().exec_async(guard_off);
     }
 }
 
@@ -911,7 +956,91 @@ impl Controller {
         }
         crate::updater::follow(self.engine.settings().general.check_for_updates);
         self.follow_phone();
+        self.follow_guard();
         self.render();
+    }
+
+    /// The onlooker guard (ADR-044): read what decides whether the camera
+    /// may run, ask for camera access the first time it is needed, and
+    /// start or stop the camera as the engine says. The camera stops at
+    /// once when the displays sleep, the session locks or switches out, or
+    /// the lid closes (`onlooker::State`).
+    fn follow_guard(&mut self) {
+        use focal_core::onlooker::State;
+        let on = self.engine.settings().experimental.onlooker_guard;
+        let now = self.now();
+        if !on {
+            self.guard_asked = false;
+        } else if now - self.guard_read_at >= GUARD_READ {
+            self.guard_read_at = now;
+            self.engine.set_onlooker_conditions(crate::onlooker::conditions());
+        }
+        let state = self.engine.onlooker_state();
+        // Only now, with the guard turned on, is the camera asked for.
+        if state == State::Asking && !self.guard_asked {
+            self.guard_asked = true;
+            log::info!("onlooker guard: asking for camera access");
+            crate::onlooker::ask(guard_access_answered);
+        }
+        let mut changed = false;
+        match (state.camera(), self.guard_camera.is_some()) {
+            (true, false) if now - self.guard_failed_at >= GUARD_RETRY => match crate::onlooker::Camera::start(guard_frame) {
+                Ok(camera) => self.guard_camera = Some(camera),
+                Err(why) => {
+                    self.guard_failed_at = now;
+                    log::warn!("onlooker guard: the camera didn't start: {why}");
+                }
+            },
+            (false, true) => {
+                if let Some(camera) = self.guard_camera.take() {
+                    camera.stop();
+                }
+                for action in self.engine.onlooker_camera_stopped() {
+                    self.run_action(action);
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+        // The note goes with whose curtain it is.
+        let note = self.engine.curtain_by_guard();
+        if note != self.curtain_note.is_shown() {
+            if note {
+                self.curtain_note.show(self.mtm);
+            } else {
+                self.curtain_note.hide();
+            }
+        }
+        if changed {
+            self.render();
+        }
+    }
+
+    /// A frame's faces: the engine decides; the curtain follows.
+    fn guard_frame(&mut self, faces: &[focal_core::onlooker::Face]) {
+        let actions = self.engine.onlooker_frame(faces, self.now());
+        if actions.is_empty() {
+            return;
+        }
+        for action in actions {
+            self.run_action(action);
+        }
+        self.follow_guard();
+        self.render();
+        self.update_status(false);
+    }
+
+    fn guard_answered(&mut self, granted: bool) {
+        log::info!("onlooker guard: camera access {}", if granted { "allowed" } else { "not allowed" });
+        self.guard_read_at = f64::NEG_INFINITY;
+        self.follow_guard();
+        if granted {
+            panel::announce(self.mtm, "The onlooker guard is watching. The camera light is on while it does.");
+        } else {
+            objc2_app_kit::NSBeep();
+            panel::announce(self.mtm, "Focal can't use the camera, so the onlooker guard can't watch. Allow Focal in System Settings, Privacy and Security, Camera.");
+        }
+        self.update_status(true);
     }
 
     /// Start or stop listening for phones as the setting changes.
@@ -1264,6 +1393,10 @@ impl Controller {
                 self.update_status(true);
             }
             Action::Quit => {
+                if let Some(camera) = self.guard_camera.take() {
+                    camera.stop();
+                }
+                self.curtain_note.hide();
                 self.end_hide_draw();
                 self.hidden_parts.close();
                 self.barrier.take_down();
@@ -1826,6 +1959,7 @@ impl Controller {
             d.hide_others(now);
         }
         if !up {
+            self.curtain_note.hide();
             panel::announce(self.mtm, "Everything shows again.");
             return;
         }
@@ -1845,6 +1979,12 @@ impl Controller {
             Some(hk) => format!("{} shows it again.", panel::spoken_shortcut(&hk.to_string())),
             None => "Hide Everything in Focal's menu shows it again.".to_string(),
         };
+        // Put up by the onlooker guard: the note says why.
+        if self.engine.curtain_by_guard() {
+            self.curtain_note.show(self.mtm);
+            panel::announce(self.mtm, &format!("{}. Everything is hidden until they've gone. {again}", focal_core::onlooker::NOTE));
+            return;
+        }
         panel::announce(self.mtm, &format!("Everything is hidden. {again}"));
     }
 
@@ -2355,6 +2495,7 @@ impl Controller {
             hide_part_hint: self.engine.resolved().hotkeys.hide_part.map(|h| h.to_string()),
             focus: status.focus.map(|f| f.minutes_left),
             focus_enabled: focal_core::status::menu_text(&status).focus_enabled,
+            onlooker: status.onlooker,
         }
     }
 
@@ -2369,6 +2510,10 @@ impl Controller {
     fn remote(&mut self, request: Request, source: Source) -> Result<serde_json::Value, String> {
         // `focal://quit` typed in a locked browser must do nothing (ADR-038).
         self.engine.lock().check_request(&request)?;
+        // The camera is turned on at the Mac, never by a link (ADR-044).
+        if let Some(why) = focal_core::onlooker::refusal(&request, source) {
+            return Err(why.into());
+        }
         // `focal off` while presenting says why it did nothing.
         if let Request::Command(command) = &request
             && let Some(why) = self.engine.presenting_refusal(command)
@@ -3475,6 +3620,7 @@ impl Controller {
             self.lock_tick();
         }
         self.focus_tick();
+        self.follow_guard();
         self.update_mc_watch();
         self.request_observation();
     }
@@ -3586,6 +3732,11 @@ pub fn run() {
         status: StatusBar::new(mtm),
         panel: Panel::new(mtm),
         focus_card: panel::FocusCard::new(mtm),
+        guard_camera: None,
+        guard_asked: false,
+        guard_failed_at: f64::NEG_INFINITY,
+        guard_read_at: f64::NEG_INFINITY,
+        curtain_note: panel::CurtainNote::default(),
         memory,
         save_timer: None,
         written: SaveEcho::default(),

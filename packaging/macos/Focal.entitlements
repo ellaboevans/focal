@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The hardened runtime's exceptions Focal.app asks for. Only one: the
+  camera, for the experimental onlooker guard (ADR-044). It doesn't grant
+  access by itself: macOS still asks the owner, and only when the guard is
+  turned on. Without it, the hardened runtime refuses the camera without
+  asking.
+-->
+<plist version="1.0"><dict>
+<key>com.apple.security.device.camera</key><true/>
+</dict></plist>

@@ -357,6 +357,8 @@ mod tests {
             active_display: None,
             capture: crate::plan::Capture::Shown,
             focus: None,
+            onlooker: crate::onlooker::State::Off,
+            curtain_by_guard: false,
         }
     }
 

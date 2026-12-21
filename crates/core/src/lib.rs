@@ -15,6 +15,7 @@ pub mod geometry;
 pub mod hidden;
 pub mod hotkey;
 pub mod lock;
+pub mod onlooker;
 pub mod looks;
 pub mod phone;
 pub mod plan;

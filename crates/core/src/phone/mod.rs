@@ -18,7 +18,7 @@
 //! Everything here is pure: the adapter owns the listener and the clock.
 
 pub mod http;
-mod ops;
+pub(crate) mod ops;
 
 pub use ops::{Op, allowed, apply_set, state};
 

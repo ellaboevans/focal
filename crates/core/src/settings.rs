@@ -39,6 +39,23 @@ pub struct Settings {
     /// Focus sessions (ADR-043): the look to draw, the sound, the minutes
     /// by the icon. Nothing about a session itself is saved.
     pub focus: crate::focus::FocusSettings,
+    /// Features still being tried out (ADR-030), each off by default.
+    pub experimental: Experimental,
+    /// The onlooker guard's tunables (`onlooker`, ADR-044). Whether it is
+    /// on is `experimental.onlooker_guard`.
+    pub onlooker_guard: crate::onlooker::GuardSettings,
+}
+
+/// `[experimental]` (ADR-030): features still being tried out. Each flag
+/// is off by default, and turning one off returns exactly to how Focal
+/// was without it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Experimental {
+    /// The onlooker guard (ADR-044): watch the built-in camera and put the
+    /// privacy curtain up while a second face is in view. macOS only; it
+    /// asks for camera access when turned on.
+    pub onlooker_guard: bool,
 }
 
 /// How a guest lock locks (ADR-038). Which windows is chosen each time,
@@ -335,6 +352,8 @@ impl Default for Settings {
             presenter: Default::default(),
             hidden: Vec::new(),
             focus: Default::default(),
+            experimental: Experimental::default(),
+            onlooker_guard: Default::default(),
         }
     }
 }
@@ -476,6 +495,12 @@ impl Settings {
             *name = crate::presenter::clean_shortcut_name(name);
         }
         self.focus.look = self.focus.look.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.onlooker_guard.validate(&mut warnings);
+        // A file shared with a Mac can say it; here there's no guard yet.
+        if self.experimental.onlooker_guard && !crate::platform::ONLOOKER_GUARD {
+            warnings.push(format!("experimental.onlooker_guard = true: {}; it stays off", crate::onlooker::NOT_HERE));
+            self.experimental.onlooker_guard = false;
+        }
         for (name, value, lo, hi) in [
             ("gestures.sensitivity", &mut self.gestures.sensitivity, 1, 10),
             ("guest_lock.time_limit", &mut self.guest_lock.time_limit, 0, MAX_TIME_LIMIT),
@@ -715,6 +740,17 @@ end_shortcut = ""           # the same, when it turns off
 look = ""                   # a saved look to use during sessions; "" for the look in use
 sound = true                # a soft sound when a session's time is up
 menu_bar_minutes = false    # show the minutes left next to the menu-bar icon
+
+[experimental]
+# Features still being tried out (ADR-030). Each is off until you turn it on.
+onlooker_guard = false      # watch the built-in camera and hide everything while a second face is in view (asks for camera access)
+
+[onlooker_guard]
+# Frames are looked at in memory and never stored, sent or logged. The camera light is on while it watches.
+frames = 2                  # a second face in this many frames in a row (3 a second) hides the screen; 1–10
+clear_after = 3             # seconds with only you in view until it shows again; 1–60
+only_looking = true         # count only faces turned towards the screen, not people walking past
+battery_only = false        # watch only while on battery power
 "##
 );
 
@@ -756,6 +792,17 @@ time_limit = 0              # minutes until the locked window is covered too; 0:
 look = ""                   # a saved look to use during sessions; "" for the look in use
 sound = true                # a soft sound when a session's time is up
 menu_bar_minutes = false    # show the minutes left on the tray icon
+
+[experimental]
+# Features still being tried out (ADR-030). Each is off until you turn it on.
+onlooker_guard = false      # watch the front camera and hide everything while a second face is in view
+
+[onlooker_guard]
+# Frames are looked at in memory and never stored, sent or logged. The camera light is on while it watches.
+frames = 2                  # a second face in this many frames in a row (3 a second) hides the screen; 1–10
+clear_after = 3             # seconds with only you in view until it shows again; 1–60
+only_looking = true         # Windows can't tell which way a face is turned, so every face counts there
+battery_only = false        # watch only while on battery power
 "##
 );
 
@@ -1043,6 +1090,7 @@ pub fn set_all(text: &str, s: &Settings) -> Result<String, String> {
     // Hidden parts, the same way: no tables until there is one.
     crate::hidden::write(&mut doc, &s.hidden);
     crate::focus::write(&mut doc, &s.focus);
+    crate::onlooker::write(&mut doc, s.experimental.onlooker_guard, &s.onlooker_guard);
     Ok(doc.to_string())
 }
 
